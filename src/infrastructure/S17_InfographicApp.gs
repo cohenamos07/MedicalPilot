@@ -1,6 +1,6 @@
 /**
  * @file        S17_InfographicApp.gs
- * @version 1.6.0 | @updated 25/11/2026 21:42 | @service S17
+ * @version 1.7.0 | @updated 28/11/2026 19:35 | @service S17
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S17_InfographicApp.gs
  * @description יישום האינפוגרפיקה לרופא (Task #260) — צד השרת. בונה את נתוני
  *              התצוגה מהקודים בלבד (לא מקריאת המסמך): כל שורות יומן_מצב_רפואי,
@@ -37,6 +37,9 @@
  *              שיוך_איברים (CI-CM) — איבר ראשי ומשניים לכל פריט; s17_buildLab מוסיפה לכל
  *              בדיקה organ, secondary ו-linkFrom בירושה: קוד הבדיקה ← פאנל ← Medical_System;
  *              s17_buildPayload מוסיפה לכל רשומה secondary (עמודה 30 Secondary_Organs).
+ *              [v1.7.0] היסטוריה ורקע (Task #271 ב1): s17_buildPayload מוסיפה לכל רשומה
+ *              itemStatus (Item_Status) ו-relation (Family_Relation) — לאריחי IPS בלשונית
+ *              מצב נוכחי ולאזור "היסטוריה ורקע" במצב אירוע (App_Infographic.html v1.7.0).
  * @impacts     קריאה בלבד: יומן_מצב_רפואי ובדיקות_דם (כל השורות משורה 5, עמודות
  *              לפי שם הכותרת בשורה 4), מיפוי_קודים (בלוקים: איברים A, קוד אירוע E,
  *              התמחות J, חומרה O, ודאות Y, מצב איבר AD, צד AI, מאפייני מעבדה BG,
@@ -63,6 +66,8 @@
  *              (לפי כותרת שורה 4).
  *              [v1.6.0] קריאה בלבד נוספת: מיפוי_קודים — בלוק שיוך_איברים CI-CM;
  *              יומן_מצב_רפואי — עמודה Secondary_Organs.
+ *              [v1.7.0] קריאה בלבד נוספת: יומן_מצב_רפואי — עמודות Item_Status ו-Family_Relation
+ *              (לפי שם הכותרת בשורה 4).
  * @callers     יישום ווב (doGet) | אייקון בגליון יומן_אירועים_רפואי, תא E2
  *              (runInfographicAppIconEvents) | הרצה ידנית מהעורך
  *              (setupInfographicAppIconEvents) | App_Infographic.html
@@ -73,6 +78,10 @@
  *              s17_buildLab | [v1.3.0] s17_readSheetObjects | s17_buildNow |
  *              s17_buildGen | [v1.4.0] s17_buildProfile | [v1.5.0] s17_countSourceDocs |
  *              [v1.6.0] s17_readOrganLinks
+ * @changes     [v1.7.0] Task #271 ב1 — s17_buildPayload: לכל רשומה נוספו rec.itemStatus ו-rec.relation
+ *              (עמודות 31-32, לפי שם הכותרת). קריאה בלבד. אומת: diff מדויק מול העורך, node --check,
+ *              ובדיקה בפועל (אריחי IPS: חיסונים לא תועד, gastric band חלף, non-smoker נשלל,
+ *              היסטוריה משפחתית 16 לפי קרבה).
  * @changes     [v1.6.0] Task #269 שלב 8 — נוספה s17_readOrganLinks; s17_buildLab — איבר מטרה
  *              ואיברי ייחוס לכל בדיקה בירושה; s17_buildPayload — rec.secondary. קריאה בלבד.
  *              אומת: diff מדויק מול העורך, node --check, ובדיקה בפועל (סמן לבלב ×3 → ייחוס כליות).
@@ -637,6 +646,9 @@ function s17_buildPayload(requestedDocKey) {
       // [Task #269] איברי ייחוס (משניים) — עמודה 30, קודי איבר מופרדים בפסיק
       rec.secondary     = readExtra(rowValues, "Secondary_Organs").split(",")
         .map(function(s) { return s.trim(); }).filter(Boolean);
+      // [Task #271 ב1] סטטוס הפריט וקרבה — לאריחי היסטוריה ורקע (IPS) ולמצב אירוע
+      rec.itemStatus    = readExtra(rowValues, "Item_Status");
+      rec.relation      = readExtra(rowValues, "Family_Relation");
       rec.verified      = rec.recordStatus === "מאומת";
       records.push(rec);
     });
