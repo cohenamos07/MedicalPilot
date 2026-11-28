@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — S16_ValidateMedicalStatus.gs
- * @version     2.6.0 | @updated 15/11/2026 17:38 | @service S16
+ * @version     2.7.0 | @updated 28/11/2026 19:27 | @service S16
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S16_ValidateMedicalStatus.gs
  * @description שער אימות אנושי לכל קודי הסיווג בגליון יומן_מצב_רפואי (21
  *              עמודות, task214a): קוד מערכת גוף (Medical_System) — select
@@ -30,6 +30,9 @@
  *              מקובצת לפי מערכת (בלי האיבר הראשי), הסרה, וכפתור "הצע" שקורא ל-Gemini
  *              (רק בלחיצה, קודים מבלוק A-D בלבד). Organ_Code(22) = איבר המטרה. וגם
  *              השלמת ממצא (עמודות 27-29: מונח, גודל, גורם) — שדות טקסט (Task #240).
+ *              [v2.7.0] היסטוריה ורקע (עמודות 31-32) — סטטוס הפריט (select סגור:
+ *              פעיל/חלף/כרוני/נשלל) וקרבה (select סגור), מוצגים בשורת משפחת אירוע A9
+ *              (הקרבה רק ב-A9A) או כשכבר שמור ערך; באישור נקבעים לפי קוד האירוע שאושר.
  * @impacts     יומן_מצב_רפואי: קורא שורה בודדת (21 עמודות), כותב
  *              Medical_System(18), Event_Code(11)+Event_Description(12),
  *              Specialty_Name(9)+Specialty_Code(19),
@@ -66,6 +69,10 @@
  *              בלי האיבר הראשי ובלי כפילות, מופרדים בפסיק. s16_suggestSecondaryOrgans
  *              קורא את השורה ואת בלוק A-D ולא כותב דבר. תלות חדשה: S15_EnrichCatalog.gs
  *              (_s15_callGemini והגדרות S15_GEMINI_*).
+ *              [v2.7.0] קורא עד עמודה 32 וכותב Item_Status(31) + Family_Relation(32)
+ *              באישור — רק ערך מהרשימות הסגורות (S13_ITEM_STATUSES / S13_FAMILY_RELATIONS,
+ *              S13_ExtractMedical.gs). קוד אירוע שאושר ואינו A9 → שתי העמודות מתרוקנות
+ *              (גם אם האזור לא נשלח, ורק אם העמודות קיימות); A9 שאינו A9A → הקרבה מתרוקנת.
  * @callers     ViewEngine.gs (אייקון "[ S16 אימות ]", MEDICAL_STATUS_ICON_MAP —
  *              script: "showS16Sidebar")
  * @functions   showS16Sidebar | _s16_buildPayload | _s16_buildFieldPayload |
@@ -75,6 +82,17 @@
  *              _s16_keywordMatches | _s16_findKeywordSuggestion |
  *              _s16_buildOrganStatePayload | _s16_buildAllergyPayload
  *              [v2.6.0] s16_suggestSecondaryOrgans
+ *              [v2.7.0] _s16_buildHistoryPayload
+ * @changes     [v2.7.0] Task #271 ב1 — היסטוריה ורקע בחלון האימות. קבועים: S16_COL_ITEM_STATUS=31,
+ *              S16_COL_FAMILY_RELATION=32, S16_HISTORY_EVENT_CODE_PREFIX="A9", S16_FAMILY_EVENT_CODE="A9A".
+ *              _s16_buildHistoryPayload (חדשה) — האזור מוצג בשורת A9 או כשיש ערך, שדה הקרבה רק ב-A9A
+ *              או כשיש בו ערך, הרשימות מ-S13. _s16_buildPayload — קריאה עד עמודה 32 ושדה history.
+ *              s16_approve — פרמטר 13 history: ערך שאינו ריק חייב להיות מהרשימה הסגורה; תיקון באג
+ *              (28/11): הסטטוס והקרבה נקבעים לפי קוד האירוע שאושר בפועל — קוד שאינו A9 מרוקן את
+ *              שתי העמודות גם כשהאזור לא נשלח (writeHistory הפך ל-let), A9 שאינו A9A מרוקן את הקרבה
+ *              (לפני כן אחרי החלפת קוד מ-A9 לקוד אחר נשאר הסטטוס הישן). אומת מול הקוד החי (diff
+ *              מדויק, node --check) ובבדיקה בפועל: יומן_מצב_רפואי 59-64 (חלק היסטוריה ורקע, קרבה
+ *              63 → דוד); 67 ו-72 (A6B) — AE67/AE72 התרוקנו באישור חוזר; 66 (A9D) — "חלף" נשמר.
  * @changes     [v2.6.0] Task #269 (שלב 5) + Task #240 — איברי ייחוס ושדות ממצא בחלון
  *              האימות. קבועים: S16_COL_FINDING_TERM/SIZE/CAUSE=27-29,
  *              S16_COL_SECONDARY_ORGANS=30, S16_SECONDARY_MAX_SUGGEST=4. _s16_buildPayload —
@@ -275,6 +293,16 @@ const S16_COL_FINDING_CAUSE            = 29;
 // בחירה בתגיות בחלון; כפתור "הצע" קורא ל-Gemini (רק בלחיצה).
 const S16_COL_SECONDARY_ORGANS         = 30;
 const S16_SECONDARY_MAX_SUGGEST        = 4;
+
+// [Task #271 ב1] היסטוריה ורקע — עמודות 31-32 ביומן_מצב_רפואי (מבנה 32 עמודות):
+// סטטוס הפריט (פעיל/חלף/כרוני/נשלל) וקרבה. האזור בחלון — בשורת משפחת אירוע A9.
+const S16_COL_ITEM_STATUS              = 31;
+const S16_COL_FAMILY_RELATION          = 32;
+const S16_HISTORY_EVENT_CODE_PREFIX    = "A9";
+const S16_FAMILY_EVENT_CODE            = "A9A";
+// [Task #282] מצב קליני של אבחנה — אותה עמודת סטטוס (31) גם בשורת משפחת אירוע A8
+// (אבחנה, מחלת רקע); באזור בחלון — כותרת "מצב קליני" ובלי שדה קרבה.
+const S16_DIAGNOSIS_EVENT_CODE_PREFIX  = "A8";
 // ══════════════════════════════════════════════════════════════════
 // נקודת כניסה — פתיחת חלון אימות
 // ══════════════════════════════════════════════════════════════════
@@ -529,6 +557,32 @@ function _s16_buildAllergyPayload(rowValues) {
 }
 
 // ══════════════════════════════════════════════════════════════════
+// [Task #271 ב1] היסטוריה ורקע — סטטוס הפריט (עמודה 31) וקרבה (עמודה 32).
+// האזור מוצג בחלון רק בשורת משפחת אירוע A9, או כשכבר יש ערך באחת העמודות;
+// שדה הקרבה — רק בשורת A9A (היסטוריה משפחתית) או כשכבר יש בו ערך.
+// הרשימות הסגורות — S13_ITEM_STATUSES / S13_FAMILY_RELATIONS (S13_ExtractMedical.gs).
+// [Task #282] האזור מוצג גם בשורת אבחנה A8 (isDiagnosis — כותרת "מצב קליני" בחלון).
+// ══════════════════════════════════════════════════════════════════
+
+function _s16_buildHistoryPayload(rowValues, cellText) {
+  const eventCode  = (rowValues[S16_COL_EVENT_CODE - 1] || "").toString().trim();
+  const itemStatus = cellText(S16_COL_ITEM_STATUS);
+  const relation   = cellText(S16_COL_FAMILY_RELATION);
+  const isHistory  = eventCode.indexOf(S16_HISTORY_EVENT_CODE_PREFIX) === 0;
+  const isDiagnosis = eventCode.indexOf(S16_DIAGNOSIS_EVENT_CODE_PREFIX) === 0;
+  if (!isHistory && !isDiagnosis && !itemStatus && !relation) return { show: false };
+  return {
+    show:            true,
+    isDiagnosis:     isDiagnosis && !relation,
+    isFamily:        eventCode === S16_FAMILY_EVENT_CODE || !!relation,
+    itemStatus:      itemStatus,
+    relation:        relation,
+    statusOptions:   (typeof S13_ITEM_STATUSES    !== "undefined") ? S13_ITEM_STATUSES    : [],
+    relationOptions: (typeof S13_FAMILY_RELATIONS !== "undefined") ? S13_FAMILY_RELATIONS : []
+  };
+}
+
+// ══════════════════════════════════════════════════════════════════
 // בניית Payload — נתוני שורה מלאים לממשק
 // ══════════════════════════════════════════════════════════════════
 
@@ -543,7 +597,8 @@ function _s16_buildPayload(ss, sheet, row) {
     // [Task #224] הורחב לעמודה 24 (מצב וצד איבר) — אותו עיקרון.
     // [Task #262] הורחב לעמודה 26 (חומר גורם ותגובה) — אותו עיקרון.
     // [Task #269/#240] הורחב לעמודה 30 (ממצא 27-29 + איברים משניים 30) — אותו עיקרון.
-    const readWidth = Math.min(S16_COL_SECONDARY_ORGANS, sheet.getMaxColumns());
+    // [Task #271 ב1] הורחב לעמודה 32 (סטטוס פריט 31 + קרבה 32) — אותו עיקרון.
+    const readWidth = Math.min(S16_COL_FAMILY_RELATION, sheet.getMaxColumns());
     const cellText  = function(col) { return col <= readWidth ? (rowValues[col - 1] || "").toString().trim() : ""; };
     const rowValues = sheet.getRange(row, 1, 1, readWidth).getValues()[0];
 
@@ -636,6 +691,7 @@ function _s16_buildPayload(ss, sheet, row) {
         size:  cellText(S16_COL_FINDING_SIZE),
         cause: cellText(S16_COL_FINDING_CAUSE)
       },
+      history:          _s16_buildHistoryPayload(rowValues, cellText), // [Task #271 ב1]
       fields:           fields
     };
 
@@ -698,7 +754,7 @@ function s16_loadRowByNumber(row) {
 //             undefined/null = השדות לא הוצגו בחלון — העמודות לא נכתבות כלל.
 // ══════════════════════════════════════════════════════════════════
 
-function s16_approve(row, systemCode, certaintyCode, fieldValues, organCode, recommendation, organStateCode, organSideCode, allergenCode, reaction, secondaryOrgans, finding) {
+function s16_approve(row, systemCode, certaintyCode, fieldValues, organCode, recommendation, organStateCode, organSideCode, allergenCode, reaction, secondaryOrgans, finding, history) {
   try {
     if (!systemCode || !S13_BODY_SYSTEMS[systemCode]) {
       return { success: false, msg: "⚠️ קוד מערכת לא תקין: " + systemCode };
@@ -766,6 +822,39 @@ function s16_approve(row, systemCode, certaintyCode, fieldValues, organCode, rec
       return { success: false, msg: "⚠️ חסרות עמודות Finding_Term/Finding_Size/Finding_Cause (עמודות 27-29) בגליון " + MEDICAL_STATUS_SHEET_NAME };
     }
 
+    // [Task #271 ב1] סטטוס הפריט וקרבה (עמודות 31-32) — נכתבים רק אם נשלחו מהחלון.
+    // ערך שאינו ריק חייב להיות מהרשימה הסגורה (S13_ITEM_STATUSES / S13_FAMILY_RELATIONS).
+    let writeHistory = (history !== undefined && history !== null);
+    let itemStatus = "", relation = "";
+    if (writeHistory) {
+      if (sheet.getMaxColumns() < S16_COL_FAMILY_RELATION) {
+        return { success: false, msg: "⚠️ חסרות עמודות Item_Status/Family_Relation (עמודות 31-32) בגליון " + MEDICAL_STATUS_SHEET_NAME };
+      }
+      itemStatus = (history.itemStatus || "").toString().trim();
+      relation   = (history.relation   || "").toString().trim();
+      if (itemStatus && S13_ITEM_STATUSES.indexOf(itemStatus) === -1) {
+        return { success: false, msg: "⚠️ סטטוס לא תקין: " + itemStatus };
+      }
+      if (relation && S13_FAMILY_RELATIONS.indexOf(relation) === -1) {
+        return { success: false, msg: "⚠️ קרבה לא תקינה: " + relation };
+      }
+    }
+
+    // [Task #271 ב1] סטטוס וקרבה נקבעים לפי קוד האירוע שאושר בפועל:
+    // קוד שאינו A9 — שתי העמודות מתרוקנות (גם אם האזור לא נשלח מהחלון);
+    // קרבה — רק בשורת A9A (היסטוריה משפחתית).
+    // [Task #282] הסטטוס נשמר גם בשורת אבחנה A8 (מצב קליני); קוד שאינו A9 ואינו A8 — מתרוקן.
+    const approvedEventCode = ((fieldValues && fieldValues.eventCode && fieldValues.eventCode.code) || "").toString().trim();
+    const keepsStatus = approvedEventCode.indexOf(S16_HISTORY_EVENT_CODE_PREFIX) === 0 ||
+                        approvedEventCode.indexOf(S16_DIAGNOSIS_EVENT_CODE_PREFIX) === 0;
+    if (!keepsStatus) {
+      if (sheet.getMaxColumns() >= S16_COL_FAMILY_RELATION) writeHistory = true;
+      itemStatus = "";
+      relation   = "";
+    } else if (approvedEventCode !== S16_FAMILY_EVENT_CODE) {
+      relation = "";
+    }
+
     sheet.getRange(row, S16_COL_MEDICAL_SYSTEM).setValue(systemCode);
     // [Task #220 שלב ב] שם המערכת (עמודה 10) מתעדכן לפי הקוד שנבחר — במקום הטקסט החופשי מ-S09
     sheet.getRange(row, S16_COL_MEDICAL_SYSTEM_NAME).setValue(S13_BODY_SYSTEMS[systemCode].nameHe);
@@ -805,6 +894,12 @@ function s16_approve(row, systemCode, certaintyCode, fieldValues, organCode, rec
       sheet.getRange(row, S16_COL_SECONDARY_ORGANS).setValue(secondaryText);
     }
 
+    // [Task #271 ב1] סטטוס הפריט וקרבה (עמודות 31-32)
+    if (writeHistory) {
+      sheet.getRange(row, S16_COL_ITEM_STATUS).setValue(itemStatus);
+      sheet.getRange(row, S16_COL_FAMILY_RELATION).setValue(relation);
+    }
+
     // [Task #220] המלצה — נכתבת רק אם נשלחה (לא null) ושונה מהערך בתא
     let recoUpdated = false;
     if (recommendation !== null && recommendation !== undefined) {
@@ -823,6 +918,7 @@ function s16_approve(row, systemCode, certaintyCode, fieldValues, organCode, rec
       (writeAllergy ? " | ALLERGEN:" + allergenCode + " | REACTION:" + reaction : "") +
       (writeSecondary ? " | SECONDARY:" + secondaryText : "") +
       (writeFinding ? " | FINDING:" + (finding.term || "") + "/" + (finding.size || "") + "/" + (finding.cause || "") : "") +
+      (writeHistory ? " | HISTORY:" + itemStatus + "/" + relation : "") +
       " | CERT:" + certaintyCode + (recoUpdated ? " | המלצה עודכנה" : ""));
     return { success: true, msg: "✅ השורה אושרה" };
 
