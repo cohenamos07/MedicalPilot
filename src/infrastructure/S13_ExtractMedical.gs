@@ -1,6 +1,6 @@
 /**
  * @file        S13_ExtractMedical.gs
- * @version     1.13.0 | @updated 10/11/2026 14:10 | @service S13
+ * @version     1.14.0 | @updated 28/11/2026 19:22 | @service S13
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S13_ExtractMedical.gs
  * @description שירות חילוץ עמוק — קורא שורות מאומתות (Validation_Status="מאומת",
  *              Extraction_Status ריק) מיומן_אירועים_רפואי, מקבץ לפי File_ID
@@ -68,6 +68,9 @@
  *              [v1.13.0] יומן_מצב_רפואי: 29 עמודות — Finding_Term (27), Finding_Size
  *              (28) ו-Finding_Cause (29), מתמלאות בכל שורת ממצא (ריק אם לא צוין).
  *              מיפוי_קודים: איבר חדש SYS01I "עצמות (כללי)" (שורה 108).
+ *              [v1.14.0] יומן_מצב_רפואי: 32 עמודות — Secondary_Organs (30, ריק — S16),
+ *              Item_Status (31) ו-Family_Relation (32). מיפוי_קודים: משפחת אירוע A9
+ *              (E57:H61, קריאה בלבד). קריאה נוספת: מערכת הגוף שאומתה ב-S10 (ctx.medicalSystem).
  * @callers     runS13ViewIconEvents (ViewEngine.gs, עמודה F ביומן_אירועים_רפואי)
  * @functions   runS13 | _s13_checkRow | _s13_getEligibleGroups | _s13_processSingleRow |
  *              _s13_processBatch | _s13_getSchemaBlock | _s13_fetchTxtUrlByFileId |
@@ -75,6 +78,19 @@
  *              _s13_callGemini | _s13_buildRowValues | _s13_writeExtractedRow |
  *              _s13_processGroup | _s13_loadCatalog | _s13_validateCode | _s13_toNumber |
  *              _s13_fetchOriginalPart | _s13_genTendency
+ * @changes     [v1.14.0] Task #271 ב1 — היסטוריה ורקע (משפחת אירוע A9): קבועים חדשים
+ *              S13_HISTORY_EVENT_CODE_PREFIX, S13_FAMILY_EVENT_CODE, S13_VACCINE_EVENT_CODE,
+ *              S13_ITEM_STATUSES ו-S13_FAMILY_RELATIONS (רשימות סגורות). _s13_getSchemaBlock — לכל
+ *              פריט ב-Findings נוספו Item_Status ו-Family_Relation. _s13_buildPrompt — כלל (14) חדש:
+ *              A9A היסטוריה משפחתית (פריט לכל קרוב ואבחנה, קרבה, מערכת לפי מחלת הקרוב, שלילה מפורשת
+ *              = נשלל), A9B אורח חיים, A9C חיסון (קוד ATC J07), A9D מכשור ושתלים; Medical_System
+ *              שאומת ב-S10 מוצג כ"מחייב" (היה "ייתכן שגוי"). _s13_buildRowValues — 32 ערכים
+ *              ביומן_מצב_רפואי: Secondary_Organs ריק, Item_Status רק ב-A9 ו-Family_Relation רק ב-A9A
+ *              (ערך מהרשימה הסגורה בלבד, אחרת ריק); בשורת A9A איבר/מצב/צד ריקים; ב-A9 בלי חומרה
+ *              וודאות CRT4; קוד החומר מותר גם בחיסון A9C; רשת ביטחון — מערכת שאומתה ב-S10 גוברת
+ *              על SYS00/קוד לא תקין מ-Gemini (לא בשורות A9). אומת מול הקוד החי (diff מדויק,
+ *              node --check) ובבדיקה בפועל: יומן_מצב_רפואי 59-64 ו-66-92 (קרבה נכונה, לא מעשן →
+ *              A9B נשלל, משפחה לפי מחלת הקרוב, ניתוחים A6B, מערכות מאומתות נשמרו).
  * @changes     [v1.13.0] Task #281 — מונח, גודל וסיבה לכל ממצא: _s13_getSchemaBlock — לכל
  *              פריט ב-Findings נוספו Finding_Term, Finding_Size ו-Finding_Cause.
  *              _s13_buildPrompt — כלל (13) חדש: מונח בינלאומי קצר (עד 3 מילים, לא שם
@@ -514,13 +530,16 @@ function _s13_getSchemaBlock(routingCategory) {
       // [Task #262] + Allergen_Code ו-Reaction — רק לשורת רגישות (קוד אירוע A7)
       // [Task #279] רשימת Findings — פריט לכל ממצא, + מצב וצד איבר לכל פריט (כלל 12)
       // [Task #281] + Finding_Term / Finding_Size / Finding_Cause לכל פריט (כלל 13)
+      // [Task #271 ב1] + Item_Status / Family_Relation לכל פריט (כלל 14 — שורות A9)
+      // [Task #282] Item_Status גם בשורות אבחנה A8 (כלל 15 — מצב קליני), נוסף "בהפוגה"
       return '{"Findings":[{"Medical_System":"קוד SYS00-SYS14 בלבד","Organ_Code":"קוד איבר מהקטלוג או ריק",' +
         '"Event_Code":"קוד מהקטלוג או ריק","Specialty_Code":"קוד מהקטלוג או ריק",' +
         '"Severity_Code":"קוד מהקטלוג או ריק","Diagnosis_Code":"קוד מהקטלוג או ריק",' +
         '"Certainty_Code":"קוד מהקטלוג או ריק","Organ_State_Code":"קוד מהקטלוג או ריק",' +
         '"Organ_Side_Code":"קוד מהקטלוג או ריק","Allergen_Code":"קוד ATC מהקטלוג או ריק",' +
         '"Reaction":"","Primary_Diagnosis":"","Severity_Status":"","Recommendations":"",' +
-        '"Finding_Term":"מונח בינלאומי קצר","Finding_Size":"מספר+יחידה או ריק","Finding_Cause":"post-op או חומר פעיל או ריק"}]}';
+        '"Finding_Term":"מונח בינלאומי קצר","Finding_Size":"מספר+יחידה או ריק","Finding_Cause":"post-op או חומר פעיל או ריק",' +
+        '"Item_Status":"פעיל|כרוני|בהפוגה|חלף|נשלל או ריק","Family_Relation":"קרבה מהרשימה או ריק"}]}';
   }
 }
 
@@ -539,6 +558,30 @@ function _s13_getSchemaBlock(routingCategory) {
 // משמש כקטלוג החומרים הגורמים; שורת רגישות מזוהה לפי קוד אירוע מסדרת A7.
 const S13_ALLERGEN_MAP_FIRST_COL     = 53;
 const S13_ALLERGY_EVENT_CODE_PREFIX  = "A7";
+
+// [Task #271 ב1] היסטוריה ורקע — משפחת אירוע A9 (A9A היסטוריה משפחתית, A9B אורח חיים,
+// A9C חיסון, A9D מכשור ושתלים). סטטוס הפריט (עמודה 31) וקרבה (עמודה 32) — רשימות סגורות;
+// ערך שאינו ברשימה נכתב ריק. הקרבה נכתבת רק בשורת A9A.
+const S13_HISTORY_EVENT_CODE_PREFIX  = "A9";
+const S13_FAMILY_EVENT_CODE          = "A9A";
+const S13_VACCINE_EVENT_CODE         = "A9C";
+const S13_ITEM_STATUSES    = ["פעיל", "כרוני", "בהפוגה", "חלף", "נשלל"];
+const S13_FAMILY_RELATIONS = ["אב", "אם", "אח", "אחות", "בן", "בת", "סב", "סבתא", "דוד", "דודה", "בן דוד", "בת דודה", "אחר"];
+
+// [Task #282] מצב קליני של אבחנה — סטטוס הפריט (עמודה 31) גם בשורות משפחת אירוע A8
+// (אבחנה, מחלת רקע). "בהפוגה" נוסף לרשימה הסגורה (למשל סרטן אחרי טיפול ללא עדות למחלה).
+const S13_DIAGNOSIS_EVENT_CODE_PREFIX = "A8";
+
+// [Task #230] למידת קודים — השורות המאומתות ב-S16 (Record_Status="מאומת") ביומן_מצב_רפואי
+// נשלחות כדוגמאות בפרומפט: טקסט השורה ← הקודים הסופיים שאושרו. תקרה — האחרונות לפי סדר השורות.
+const S13_EXAMPLES_SHEET_NAME = "יומן_מצב_רפואי";
+const S13_EXAMPLES_MAX        = 150;
+const S13_EXAMPLES_FIELDS     = [
+  ["Medical_System", "Medical_System"], ["Organ_Code", "Organ_Code"], ["Event_Code", "Event_Code"],
+  ["Specialty_Code", "Specialty_Code"], ["Severity_Code", "Severity_Code"], ["Diagnosis_Code", "Diagnosis_Code"],
+  ["Diagnosis_Certainty", "Certainty_Code"], ["Organ_State_Code", "Organ_State_Code"],
+  ["Organ_Side_Code", "Organ_Side_Code"], ["Item_Status", "Item_Status"], ["Family_Relation", "Family_Relation"]
+];
 
 function _s13_loadCatalog() {
   if (typeof _s16_readCatalogBlock !== "function" || typeof S16_CODE_FIELDS === "undefined" ||
@@ -567,6 +610,50 @@ function _s13_loadCatalog() {
   } catch (e) {
     Logger.log("[S13] שגיאת קריאת קטלוג מיפוי_קודים: " + e.message + " — חילוץ ללא קודי קטלוג");
     return null;
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #230] דוגמאות מאומתות ללמידת קודים — קריאה בלבד מיומן_מצב_רפואי.
+// כל שורה עם Record_Status="מאומת" (אושרה ב-S16) הופכת לדוגמה אחת:
+// "Event_Type | Primary_Diagnosis → שדה=קוד, ..." (רק שדות שאינם ריקים).
+// שורות מאותו מסמך (excludeFileId) לא נכללות — כדי ש-Gemini לא יעתיק את עצמו
+// בחילוץ חוזר. עד S13_EXAMPLES_MAX דוגמאות — האחרונות לפי סדר השורות.
+// עמודות לפי שם הכותרת בשורה 4. שגיאה → מערך ריק (החילוץ ממשיך בלי דוגמאות).
+// ══════════════════════════════════════════════════════════════════
+
+function _s13_loadVerifiedExamples(ss, excludeFileId) {
+  try {
+    const sheet = ss.getSheetByName(S13_EXAMPLES_SHEET_NAME);
+    if (!sheet || sheet.getLastRow() < 5) return [];
+    const lastCol = sheet.getLastColumn();
+    const headers = sheet.getRange(4, 1, 1, lastCol).getValues()[0];
+    const col = {};
+    headers.forEach(function(name, idx) { col[(name || "").toString().trim()] = idx; });
+    if (col["Record_Status"] === undefined) return [];
+    const cell = function(row, name) {
+      const idx = col[name];
+      if (idx === undefined) return "";
+      const v = row[idx];
+      return (v === null || v === undefined) ? "" : v.toString().trim();
+    };
+    const values = sheet.getRange(5, 1, sheet.getLastRow() - 4, lastCol).getValues();
+    const examples = [];
+    values.forEach(function(row) {
+      if (cell(row, "Record_Status") !== "מאומת") return;
+      if (excludeFileId && cell(row, "File_ID") === excludeFileId) return;
+      const text = (cell(row, "Event_Type") + " | " + cell(row, "Primary_Diagnosis")).substring(0, 200);
+      const codes = [];
+      S13_EXAMPLES_FIELDS.forEach(function(f) {
+        const v = cell(row, f[0]);
+        if (v) codes.push(f[1] + "=" + v);
+      });
+      if (codes.length) examples.push(text + " → " + codes.join(", "));
+    });
+    return examples.slice(-S13_EXAMPLES_MAX);
+  } catch (e) {
+    Logger.log("[S13] שגיאת קריאת דוגמאות מאומתות: " + e.message + " — חילוץ בלי דוגמאות");
+    return [];
   }
 }
 // ══════════════════════════════════════════════════════════════════
@@ -644,7 +731,9 @@ function _s13_buildPrompt(group, fallbackTxt, catalog) {
     rowsBlock += "Routing_Category: " + r.routingCategory + "\n";
     rowsBlock += "Event_Date: " + r.eventDate + "\n";
     rowsBlock += "Event_Type: " + r.eventType + "\n";
-    rowsBlock += "Medical_System (חופשי, מ-S09 — ייתכן שגוי, קבע לפי תוכן הממצא): " + r.medicalSystem + "\n";
+    // [Task #271 ב1] המערכת אומתה ידנית ב-S10 — מחייבת (היה: "ייתכן שגוי")
+    rowsBlock += "Medical_System (אומת ידנית — מחייב; שנה רק אם הפריט שייך בבירור למערכת אחרת, " +
+      "למשל איבר ממערכת אחרת או מחלה של קרוב משפחה): " + r.medicalSystem + "\n";
     rowsBlock += "Issuer: " + r.issuer + "\n";
     rowsBlock += "Summary: " + r.summary + "\n";
     rowsBlock += "סכימת JSON נדרשת לשורה זו: " + _s13_getSchemaBlock(r.routingCategory) + "\n";
@@ -722,6 +811,29 @@ function _s13_buildPrompt(group, fallbackTxt, catalog) {
       "כפי שמופיע במסמך, כמספר ויחידה בלי רווח (למשל 3.3cm, 15mm, 2x3cm); אם לא צוין גודל — ריק. Finding_Cause = " +
       "הגורם לממצא רק אם המסמך מציין אותו במפורש: post-op לשינוי שמתואר כצפוי או כתוצאה מניתוח, או שם החומר הפעיל " +
       "הבינלאומי של תרופה שמתוארת כגורם (למשל pembrolizumab); אם הגורם לא מצוין במפורש — ריק, אל תסיק גורם.\n" +
+      // [Task #271 ב1] היסטוריה ורקע — משפחת אירוע A9: היסטוריה משפחתית, אורח חיים, חיסון, מכשור ושתלים
+      "(14) שורה שמתארת היסטוריה ורקע — Event_Code מסדרת A9 בלבד, וכלל (12) חל (פריט נפרד לכל פריט): " +
+      "A9A = היסטוריה משפחתית — פריט נפרד לכל קרוב ואבחנה. Primary_Diagnosis = הקרוב, האבחנה והגיל כפי שבמסמך " +
+      "(למשל \"דודה — סרקומה בעצם הרגל, אובחנה בגיל 21\"). Family_Relation = הקרבה, אחת מ: " +
+      S13_FAMILY_RELATIONS.join("|") + ". Diagnosis_Code ו-Medical_System לפי המחלה של הקרוב. Organ_Code, " +
+      "Organ_State_Code ו-Organ_Side_Code תמיד ריקים — זה איבר של הקרוב, לא של המטופל. משפט שלילה מפורש " +
+      "(\"ללא סיפור משפחתי\", \"אין היסטוריה משפחתית\") = פריט אחד: Primary_Diagnosis = המשפט, Item_Status = נשלל, " +
+      "Family_Relation ריק, Medical_System = SYS00. " +
+      "A9B = אורח חיים (עישון, אלכוהול, פעילות גופנית) — Primary_Diagnosis כפי שבמסמך, כולל כמות אם צוינה; " +
+      "Item_Status = פעיל (הרגל נוכחי) | חלף (הפסיק בעבר) | נשלל (לא מעשן, לא שותה); Finding_Term = smoker, " +
+      "ex-smoker, non-smoker, alcohol או מונח קצר דומה; Medical_System = SYS00 אלא אם המסמך קושר למערכת. " +
+      "A9C = חיסון — Primary_Diagnosis = שם החיסון והמנה; Allergen_Code = קוד ה-ATC של החיסון (קבוצה J07) מקטלוג " +
+      "Allergen_Code בלבד, אחרת ריק; Item_Status = פעיל. " +
+      "A9D = מכשור ושתלים — Primary_Diagnosis = המכשיר והאיבר (למשל \"טבעת קיבה (Gastric banding)\"); Organ_Code = " +
+      "האיבר שבו נמצא המכשיר; Item_Status = פעיל אם המכשיר עדיין בגוף, חלף אם הוסר או הוחלף; Finding_Term = שם " +
+      "המכשיר באנגלית (למשל gastric band, pacemaker). " +
+      "בשורת A9 — Severity_Code ו-Severity_Status ריקים. Family_Relation רק בשורת A9A. Item_Status רק בשורות A9 " +
+      "ו-A8 (כלל 15) — בכל שורה אחרת ריק.\n" +
+      // [Task #282] מצב קליני של אבחנה — Item_Status גם בשורות משפחת אירוע A8
+      "(15) שורה עם Event_Code מסדרת A8 (אבחנה, מחלת רקע) — Item_Status = המצב הקליני של האבחנה לפי המסמך: " +
+      "פעיל (מחלה פעילה, בטיפול או במעקב פעיל), כרוני (מחלה כרונית מתמשכת או מאוזנת, למשל סוכרת מאוזנת), " +
+      "בהפוגה (למשל סרטן אחרי טיפול ללא עדות למחלה), חלף (מחלה שנרפאה או הסתיימה), נשלל (אבחנה שנשללה " +
+      "במפורש). אם המסמך לא מאפשר לקבוע — ריק; אל תנחש. Family_Relation ריק.\n" +
        "\n--- קטלוג Organ_Code (קוד=איבר) ---\n" + listOf(catalog.organ, function(o) { return o.desc; }) +
       "\n--- קטלוג Event_Code (קוד=סוג אירוע) ---\n" + listOf(catalog.eventCode, function(o) { return o.desc; }) +
       "\n--- קטלוג Specialty_Code ---\n" + listOf(catalog.specialty, function(o) { return o.raw; }) +
@@ -730,8 +842,15 @@ function _s13_buildPrompt(group, fallbackTxt, catalog) {
       "\n--- קטלוג Certainty_Code ---\n" + listOf(catalog.certainty, function(o) { return o.raw; }) +
       "\n--- קטלוג Organ_State_Code (מצב איבר — לשורות ניתוח וממצאים) ---\n" + listOf(catalog.organState, function(o) { return o.desc; }) +
       "\n--- קטלוג Organ_Side_Code (צד איבר — לשורות ניתוח וממצאים) ---\n" + listOf(catalog.organSide, function(o) { return o.desc; }) +
-      "\n--- קטלוג Allergen_Code (קוד ATC=חומר — לשורות רגישות בלבד) ---\n" + listOf(catalog.allergen, function(o) { return o.raw; }) +
+      "\n--- קטלוג Allergen_Code (קוד ATC=חומר — לשורות רגישות וחיסון בלבד) ---\n" + listOf(catalog.allergen, function(o) { return o.raw; }) +
       "\n";
+    // [Task #230] דוגמאות מאומתות ידנית ב-S16 — הקידוד הסופי שאושר לשורות קודמות
+    if (catalog.examples && catalog.examples.length) {
+      prompt +=
+        "\n--- דוגמאות מאומתות ידנית (" + catalog.examples.length + ") — הקודים הסופיים שאושרו לשורות קודמות. " +
+        "לטקסט דומה העדף את אותה בחירת קודים; הדוגמאות אינן מחליפות את הקטלוג ואת הכללים ---\n" +
+        catalog.examples.join("\n") + "\n";
+    }
   }
 
   // [Task #263] שורות מעבדה ומדדים — פיצול לפריט נפרד לכל מאפיין שנמדד
@@ -1063,34 +1182,60 @@ function _s13_buildRowValues(routingCategory, fields, ctx) {
       // File_ID | Medical_System | Specialty_Code | Severity_Code | Diagnosis_Code | Organ_Code |
       // Organ_State_Code | Organ_Side_Code ([Task #224] ניתוח; [Task #279] גם ממצאים) |
       // Allergen_Code | Reaction ([Task #262] — רק בשורת רגישות A7, אחרת ריקים) |
-      // Finding_Term | Finding_Size | Finding_Cause ([Task #281] — מונח קצר, גודל וגורם לכל ממצא, או ריק).
+      // Finding_Term | Finding_Size | Finding_Cause ([Task #281] — מונח קצר, גודל וגורם לכל ממצא, או ריק) |
+      // Secondary_Organs (ריק — S16) | Item_Status | Family_Relation ([Task #271 ב1]).
       // S_Row מחושב ע"י VIEWENGINE (refreshMedicalStatusRows) — נשאר ריק כאן.
       // Medical_System_Name נגזר מקוד המערכת הסופי (לא מהטקסט החופשי של S09).
       const cat       = ctx.catalog || {};
       const rawSys    = (fields.Medical_System || "").toString().trim();
-      const sysCode   = S13_BODY_SYSTEMS[rawSys] ? rawSys : "SYS00";
-      const organ     = _s13_validateCode(cat.organ,     fields.Organ_Code, sysCode);
+      let   sysCode   = S13_BODY_SYSTEMS[rawSys] ? rawSys : "SYS00";
       const eventCode = _s13_validateCode(cat.eventCode, fields.Event_Code);
       const specialty = _s13_validateCode(cat.specialty, fields.Specialty_Code);
+      // [Task #271 ב1] היסטוריה ורקע — משפחת אירוע A9 (מאומת מול הקטלוג):
+      // A9A היסטוריה משפחתית — איבר, מצב וצד תמיד ריקים (איבר של קרוב, לא של המטופל);
+      // A9C חיסון — קוד החיסון (ATC J07) בעמודת החומר, כמו חומר גורם ברגישות.
+      const isHistory = !!eventCode && eventCode.code.indexOf(S13_HISTORY_EVENT_CODE_PREFIX) === 0;
+      const isFamily  = isHistory && eventCode.code === S13_FAMILY_EVENT_CODE;
+      const isVaccine = isHistory && eventCode.code === S13_VACCINE_EVENT_CODE;
+      // [Task #271 ב1] רשת ביטחון — מערכת שאומתה ידנית ב-S10 גוברת על מערכת כללית/קוד לא תקין
+      // מ-Gemini. לא בשורות היסטוריה ורקע (A9) — לפי כלל (14) יש להן כלל מערכת מכוון משלהן.
+      if (sysCode === "SYS00" && !isHistory) {
+        const verifiedSys = (ctx.medicalSystem || "").toString().trim();
+        const verifiedCode = Object.keys(S13_BODY_SYSTEMS).filter(function(code) {
+          return code === verifiedSys || S13_BODY_SYSTEMS[code].nameHe === verifiedSys;
+        })[0];
+        if (verifiedCode && verifiedCode !== "SYS00") sysCode = verifiedCode;
+      }
+      const organ     = isFamily ? null : _s13_validateCode(cat.organ, fields.Organ_Code, sysCode);
            // [Task #223] מחלת רקע — חומרה ריקה, ודאות נאכפת ל-CRT4 ("רקע ידוע") בלי קשר לתשובת Gemini
+           // [Task #271 ב1] אותו כלל גם לשורת היסטוריה ורקע (A9)
       const isBackground = (ctx.eventType || "").toString().trim() === "מחלת רקע";
-      const severity  = isBackground ? null : _s13_validateCode(cat.severity,  fields.Severity_Code);
+      const noSeverity   = isBackground || isHistory;
+      const severity  = noSeverity ? null : _s13_validateCode(cat.severity,  fields.Severity_Code);
       const diagnosis = _s13_validateCode(cat.diagnosis, fields.Diagnosis_Code);
-      const certainty = _s13_validateCode(cat.certainty, isBackground ? "CRT4" : fields.Certainty_Code);
+      const certainty = _s13_validateCode(cat.certainty, noSeverity ? "CRT4" : fields.Certainty_Code);
       // [Task #224] מצב וצד איבר — רק קוד שקיים בקטלוג (אחרת ריק)
       // [Task #279] לא רק בשורת ניתוח — גם בכל ממצא של מצב רפואי (מצב וצד לכל ממצא)
-      const organState = _s13_validateCode(cat.organState, fields.Organ_State_Code);
-      const organSide  = _s13_validateCode(cat.organSide,  fields.Organ_Side_Code);
+      const organState = isFamily ? null : _s13_validateCode(cat.organState, fields.Organ_State_Code);
+      const organSide  = isFamily ? null : _s13_validateCode(cat.organSide,  fields.Organ_Side_Code);
       // [Task #262] חומר גורם ותגובה — רק בשורת רגישות (קוד אירוע A7 מאומת מול הקטלוג),
       // וקוד החומר רק אם קיים בקטלוג התרופות (אחרת ריק — שם החומר נשאר ב-Primary_Diagnosis)
+      // [Task #271 ב1] קוד החומר מותר גם בשורת חיסון (A9C); התגובה — רק ברגישות
       const isAllergy = !!eventCode && eventCode.code.indexOf(S13_ALLERGY_EVENT_CODE_PREFIX) === 0;
-      const allergen  = isAllergy ? _s13_validateCode(cat.allergen, fields.Allergen_Code) : null;
+      const allergen  = (isAllergy || isVaccine) ? _s13_validateCode(cat.allergen, fields.Allergen_Code) : null;
       const reaction  = isAllergy ? (fields.Reaction || "").toString().trim() : "";
+      // [Task #271 ב1] סטטוס הפריט וקרבה — רק ערך מהרשימה הסגורה (אחרת ריק); סטטוס רק ב-A9, קרבה רק ב-A9A
+      const itemStatusRaw = (fields.Item_Status || "").toString().trim();
+      // [Task #282] סטטוס גם בשורת אבחנה A8 (מצב קליני)
+      const isDiagnosis   = !!eventCode && eventCode.code.indexOf(S13_DIAGNOSIS_EVENT_CODE_PREFIX) === 0;
+      const itemStatus    = ((isHistory || isDiagnosis) && S13_ITEM_STATUSES.indexOf(itemStatusRaw) !== -1) ? itemStatusRaw : "";
+      const relationRaw   = (fields.Family_Relation || "").toString().trim();
+      const relation      = (isFamily && S13_FAMILY_RELATIONS.indexOf(relationRaw) !== -1) ? relationRaw : "";
       return [
         _s13_normalizeDate(ctx.eventDate),
         ctx.eventType || "",
         fields.Primary_Diagnosis || "",
-        isBackground ? "" : (fields.Severity_Status || ""),
+        noSeverity ? "" : (fields.Severity_Status || ""),
         fields.Recommendations || "",
         ctx.issuer || "",
         "חדש",
@@ -1115,7 +1260,10 @@ function _s13_buildRowValues(routingCategory, fields, ctx) {
         reaction,
         (fields.Finding_Term  || "").toString().trim(),
         (fields.Finding_Size  || "").toString().trim(),
-        (fields.Finding_Cause || "").toString().trim()
+        (fields.Finding_Cause || "").toString().trim(),
+        "",
+        itemStatus,
+        relation
       ];
     }
   }
@@ -1219,6 +1367,8 @@ function _s13_writeExtractedRow(ss, routingCategory, fields, ctx) {
 function _s13_processGroup(ss, sourceSheet, group) {
   // [Task #220 שלב ב] קטלוג מיפוי_קודים — נטען פעם אחת לכל מסמך (File_ID)
   const catalog = _s13_loadCatalog();
+  // [Task #230] דוגמאות מאומתות (S16) — בלי שורות המסמך הנוכחי
+  if (catalog) catalog.examples = _s13_loadVerifiedExamples(ss, group.fileId);
 
   // [Task #264] בדיקה גנטית ובדיקת דם (רשימת תוצאות) — המסמך עצמו הוא מקור
   // הנתונים (פאנל, המלצה לכל תכונה, גן, טווחים), ולא רק סיכום שורת היומן.
