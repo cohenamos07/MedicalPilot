@@ -1,6 +1,6 @@
 <!--
   MedicalPilot — S16_Sidebar.html
-  @version     2.12.0 | @updated 15/11/2026 17:43 | @service S16
+  @version     2.13.0 | @updated 28/11/2026 19:30 | @service S16
   @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S16_Sidebar.html
   @description ממשק Dialog לאימות כל קודי הסיווג ביומן_מצב_רפואי (21 עמודות):
                קוד מערכת גוף (select סגור), קוד אירוע/התמחות/חומרה/אבחנה
@@ -50,6 +50,9 @@
                מערכת הגוף: תגיות (כחולה = שמורה/נוספה, כתומה מקווקוות עם 🤖 = הצעת
                Gemini), הוספה מרשימה מקובצת לפי מערכת (בלי האיבר הראשי ובלי הנבחרים),
                הסרה ב-✕, וכפתור "🤖 הצע". ואזור "ממצא" — מונח, גודל וגורם (שדות טקסט).
+               [v2.13.0] מצב המצב הרפואי — אזור "היסטוריה ורקע" אחרי אזור הממצא: סטטוס
+               הפריט (select: פעיל/חלף/כרוני/נשלל) וקרבה (select, רק בהיסטוריה משפחתית);
+               מוצג רק בשורת משפחת אירוע A9 או כשכבר שמור ערך (payload.history.show).
   @impacts     כפתורים: אשר, הוסף-קוד (4, אחד לכל שדה קטלוג פתוח), ניווט
                הקודם/הבא. תלוי ב: S16_ValidateMedicalStatus.gs — כל
                הלוגיקה מתבצעת שם.
@@ -83,6 +86,8 @@
                וממצא ({term,size,cause}); null אם האזורים לא הוצגו — לא נכתבים בצד השרת.
                כפתור "הצע" קורא ל-s16_suggestSecondaryOrgans(row, primaryOrgan) — הצעה
                בלבד, נוספת לתגיות בחלון ולא נכתבת עד "אשר". מצבי S15 — ללא שינוי.
+               [v2.13.0] s16_approve מקבל פרמטר 13 — history ({itemStatus, relation}); null
+               אם האזור לא הוצג. השרת קובע את הערך הסופי לפי קוד האירוע שאושר (S16 v2.7.0).
   @callers     S16_ValidateMedicalStatus.gs (showS16Sidebar)
                S15_EnrichCatalog.gs (s15_showValidation — מצב תרופות)
                S15_EnrichCatalog.gs (s15_showValidation — מצב הנחיות, [v2.7.0])
@@ -98,6 +103,14 @@
                clearStatusMsg
                [v2.12.0] secondaryOrgansHtml, renderSecondaryChips, addSecondaryOrgan,
                removeSecondaryOrgan, doSuggestSecondary, organNameOf, findingHtml
+               [v2.13.0] historyHtml
+  @changes     [v2.13.0] Task #271 ב1 — היסטוריה ורקע במצב המצב הרפואי. historyHtml (חדשה) — אזור
+               "היסטוריה ורקע" עם select סטטוס ו-select קרבה (רק כש-isFamily), רשימות מ-payload.history,
+               סימון 🤖 כשיש ערך מ-Gemini; render — האזור מיד אחרי אזור הממצא. doApprove — שולח פרמטר 13
+               history רק אם האזור קיים בחלון (null אחרת). תיקוני הזחה קוסמטיים: render (8 רווחים → 2) ו-
+               doSaveCatalogCode (3 → 2). אומת מול הקוד החי (diff מדויק, node --check לבלוק הסקריפט)
+               ובבדיקה בפועל: יומן_מצב_רפואי 59-64 — האזור הוצג, קרבה 63 תוקנה ל"דוד"; 65 (A8A) — לא
+               הוצג; 66-92 — סטטוס/קרבה נשמרו באישור.
   @changes     [v2.12.0] Task #269 (שלב 5) + Task #240 — איברי ייחוס ושדות ממצא במצב
                המצב הרפואי. משתנה secondaryState ([{code,suggested,reason}]); render — אזור
                איברי הייחוס אחרי מקטע קוד המערכת, ואזור הממצא אחריו; מצב התגיות נטען
@@ -735,10 +748,37 @@
           '<div style="flex:1; min-width:0;"><label class="edit-label">גורם</label>' +
             '<input type="text" id="findingCauseInput" value="' + esc(fd.cause) + '"></div>' +
         '</div>' +
+      '</div>' +
+      historyHtml(currentPayload && currentPayload.history); // [Task #271 ב1] אזור היסטוריה ורקע — מיד אחרי אזור הממצא
+  }
+
+  // ════ [Task #271 ב1] היסטוריה ורקע — סטטוס הפריט (עמודה 31) וקרבה (עמודה 32) ════
+  // מוצג רק בשורת משפחת אירוע A9 או כשכבר שמור ערך (h.show); שדה הקרבה — רק בהיסטוריה משפחתית.
+  function historyHtml(h) {
+    if (!h || !h.show) return '';
+    function selectHtml(id, options, current) {
+      let s = '<select id="' + id + '"><option value="">— לא צוין —</option>';
+      (options || []).forEach(function(v) {
+        s += '<option value="' + esc(v) + '"' + (v === current ? ' selected' : '') + '>' + esc(v) + '</option>';
+      });
+      return s + '</select>';
+    }
+    // [Task #282] בשורת אבחנה A8 — כותרת "מצב קליני" (אותו שדה סטטוס, בלי קרבה)
+    return '<div class="section">' +
+        '<div class="section-title">' + (h.isDiagnosis ? 'מצב קליני' : 'היסטוריה ורקע') +
+          geminiHintHtml(!!(h.itemStatus || h.relation)) + '</div>' +
+        '<div style="display:flex; gap:8px;">' +
+          '<div style="flex:1; min-width:0;"><label class="edit-label">סטטוס</label>' +
+            selectHtml('itemStatusSelect', h.statusOptions, h.itemStatus) + '</div>' +
+          (h.isFamily
+            ? '<div style="flex:1; min-width:0;"><label class="edit-label">קרבה</label>' +
+                selectHtml('familyRelationSelect', h.relationOptions, h.relation) + '</div>'
+            : '') +
+        '</div>' +
       '</div>';
   }
 
-        function render(payload) {
+  function render(payload) {
     if (!payload || payload.error) {
       handleError(payload || { msg: "שגיאה בטעינה" });
       return;
@@ -985,6 +1025,13 @@
       size:  document.getElementById('findingSizeInput').value,
       cause: document.getElementById('findingCauseInput').value
     } : null;
+    // [Task #271 ב1] היסטוריה ורקע — נשלחים רק אם האזור הוצג בחלון (אחרת null — לא נכתבים)
+    const itemStatusSel = document.getElementById('itemStatusSelect');
+    const relationSel   = document.getElementById('familyRelationSelect');
+    const history = itemStatusSel ? {
+      itemStatus: itemStatusSel.value,
+      relation:   relationSel ? relationSel.value : ''
+    } : null;
 
     const fieldValues = {};
     ['eventCode', 'specialty', 'severity', 'diagnosis'].forEach(function(key) {
@@ -997,10 +1044,10 @@
     });
 
     google.script.run.withSuccessHandler(handleResult).withFailureHandler(handleError)
-      .s16_approve(currentPayload.row, sysCode, certCode, fieldValues, organCode, recoToSend, organState, organSide, allergen, reaction, secondaryOrgans, finding);
+      .s16_approve(currentPayload.row, sysCode, certCode, fieldValues, organCode, recoToSend, organState, organSide, allergen, reaction, secondaryOrgans, finding, history);
   }
 
-   function doSaveCatalogCode(key) {
+  function doSaveCatalogCode(key) {
     if (!currentPayload) return;
     // [Task #220 שלב ב] וודאות אינה ב-fields — תווית קבועה וללא טקסט גולמי (לא נשמרות מילות מפתח)
     const field   = currentPayload.fields[key] || { label: 'וודאות אבחנה', rawText: '' };
