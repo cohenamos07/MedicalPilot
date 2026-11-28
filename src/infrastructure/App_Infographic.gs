@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   MedicalPilot — App_Infographic.html
-  @version     1.6.0 | @updated 25/11/2026 21:42 | @service S17
+  @version     1.7.0 | @updated 28/11/2026 19:38 | @service S17
   @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/App_Infographic.html
   @description דף התצוגה של יישום האינפוגרפיקה לרופא (Task #260) — מצב אירוע:
                מסמך אחד בכל מסך. כותרת = אייקון הבדיקה + קיצור בינלאומי לפי קוד
@@ -56,6 +56,12 @@
                בלי מיקום — בפס "מערכתי". בחירת סמן (רשומות או מעבדה) — קו כחול מקווקו ועיגול חלול לכל
                איבר ייחוס, ותגיות מטרה/ייחוס ברשימה; לחיצה על בדיקה ברשימה — פתיחה בלשונית מעבדה.
                הסינון לפי מערכת/התמחות חל גם על השכבה. מקרא: מעבדה חריגה, ייחוס.
+               [v1.7.0] היסטוריה ורקע (משפחת אירוע A9 — היסטוריה משפחתית, אורח חיים, חיסון, מכשור):
+               לא על דמות הגוף ולא בציר הזמן. היסטוריה — לא בסמנים, בפס "מערכתי", בציר הזמן, בפס HX
+               ובכפתורי הסינון. אירוע — אזור "היסטוריה ורקע" ברשימה (קיצור FHX/SHX/IMM/DEVICE, קרבה,
+               מונח, סטטוס), בלי סמן ומספר. מצב נוכחי — שורת האריחים הקבועה הוחלפה בארבעה אריחי IPS
+               מחוברים לנתונים: תועד (לבן, רשימה) | נשלל (ירוק בהיר) | לא תועד (אפור מקווקו, מספר
+               המסמכים שנבדקו); היסטוריה משפחתית — שורה לכל קרוב, המונחים משמאל לימין, בלי כפילויות.
   @impacts     תצוגה בלבד — אינו כותב לשום גליון. מקבל dataJson מ-s17_renderPage
                (S17_InfographicApp.gs): רשומות, מסמכים, מסמך פתיחה, אייקונים,
                hostMode (web/dialog), requested (found/lab/missing), requestedKey,
@@ -63,6 +69,7 @@
                App_BodyModels.html דרך s17_include.
                [v1.5.0] now.docCount — מספר המסמכים שנבדקו.
                [v1.6.0] lab.tests[].organ / secondary / linkFrom, records[].secondary.
+               [v1.7.0] records[].itemStatus / relation (S17 v1.7.0).
   @callers     S17_InfographicApp.gs (s17_renderPage, template.evaluate)
   @functions   eventAbbr | dotDate | esc | iconImg | iconBox | sideChip | chipsFor |
                labelFor | itemRow | positionsFor | bodySvg | render | buildSelect |
@@ -76,6 +83,14 @@
                genRowHtml | renderGen | testDocs | renderTests | [v1.4.0] renderProfile | [v1.5.0] NOT_DOC_DOMAINS |
                [v1.6.0] organPoint | organLabel | labMatchesFilter | labLayerTests |
                labGroups | labMarkHtml | linkOverlaySvg | secondaryHtml | labRefs | labSelHtml
+               [v1.7.0] isHxRec | IPS_HX_DOMAINS | hxItemHtml | hxTileHtml (במקום NOT_DOC_DOMAINS)
+  @changes     [v1.7.0] Task #271 ב1 — היסטוריה ורקע: EVENT_ABBR — A9 HX, A9A FHX, A9B SHX, A9C IMM,
+               A9D DEVICE; isHxRec (חדשה); renderEvent — שורות A9 באזור "היסטוריה ורקע" בלי סמן ומספר;
+               filteredIndexes / filterButtonsHtml — שורות A9 מוחרגות מהדמות, מציר הזמן, מפס HX ומהסינון;
+               renderNow — NOT_DOC_DOMAINS ושורת .ndstrip הוחלפו ב-IPS_HX_DOMAINS, hxItemHtml, hxTileHtml
+               (3 מצבים, קיבוץ לפי קרבה, סדר HX_REL_ORDER) ועיצוב .hxgrid/.hxtile. אומת: diff מדויק מול
+               העורך אחרי כל בלוק (7 בלוקים), בדיקת תחביר, הדמיה על נתוני הגליון ובדיקה בפועל (4 בדיקות:
+               מסמך היסטוריה משפחתית, טבעת קיבה מול שרוול, HX 18 במקום 36, ארבעת האריחים).
   @changes     [v1.6.0] Task #269 שלב 8 — שכבת מעבדה חריגה וקישור מטרה↔ייחוס בלשונית
                היסטוריה (renderHistory, legendHtml, עיצוב .lmark/.linksvg/.refs); הפונקציות משותפות
                לחלופה ב (#250). אומת: diff מדויק מול העורך, הדמיה ובדיקה בפועל (4 צעדים).
@@ -259,6 +274,9 @@
   .rec .d { color: #5b6b73; min-width: 78px; }
   .rec .a { font-weight: 700; min-width: 54px; }
   .rec.unv { opacity: .6; }
+  /* [Task #282] אבחנה שחלפה — סמן, אייקון ושורה שקופים למחצה */
+  .ic.resolved { opacity: .4; }
+  .item.resolved, .rec.resolved { opacity: .5; }
   .timeline { border-top: 1px solid #eef1f3; margin-top: 6px; padding-top: 4px; }
   .timeline svg { display: block; width: 100%; height: auto; }
   .timeline circle, .timeline .lane { cursor: pointer; }
@@ -312,9 +330,25 @@
   /* [Task #283] אזורי "לא תועד" — אפור אחיד, מסגרת מקווקוות */
   .zone.notdoc { background: #f1f3f4; border: 1px dashed #c9d3d8; }
   .zone.notdoc .nd { color: #5b6b73; font-size: 13px; }
-  .ndstrip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; font-size: 14px; color: #5b6b73; }
-  .ndstrip .ttl { font-weight: 700; }
-  .ndstrip .tile { background: #f1f3f4; border: 1px dashed #c9d3d8; border-radius: 10px; padding: 4px 12px; color: #36464e; }
+  /* [Task #271 ב1] אריחי היסטוריה ורקע (IPS) — תועד: לבן | נשלל: ירוק בהיר | לא תועד: אפור מקווקו */
+  .hxgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 12px;
+            align-items: start; direction: rtl; }
+  .hxtile { border: 1px solid #dfe5e8; border-radius: 10px; padding: 6px 8px; font-size: 13px; color: #36464e; text-align: right; }
+  .hxtile .zt { font-weight: 700; font-size: 14px; margin-bottom: 4px; display: flex; gap: 6px; align-items: center; }
+  .hxtile .zt .n { color: #78909c; font-weight: 400; font-size: 12px; }
+  .hxtile .hr { padding: 2px 0; border-top: 1px solid #f0f3f4; }
+  .hxtile.neg { background: #e8f5e9; border-color: #a5d6a7; }
+  .hxtile.nd { background: #f1f3f4; border: 1px dashed #c9d3d8; color: #5b6b73; }
+  /* [Task #282] רשימת בעיות רפואיות — אזורים לפי מצב קליני, מימין לשמאל */
+  .probwrap { direction: rtl; margin-bottom: 10px; }
+  .probttl { font-weight: 700; font-size: 14px; color: #36464e; margin-bottom: 6px; }
+  .probgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; }
+  .zone.folded { background: #f7f9fa; }
+  .prob { display: grid; grid-template-columns: 24px 1fr auto auto auto; gap: 6px; align-items: center; padding: 3px 2px;
+          border-top: 1px solid #f0f3f4; font-size: 13px; }
+  .prob img { width: 20px; height: 20px; object-fit: contain; }
+  .prob .pc { color: #78909c; font-size: 11px; }
+  .prob .pd { color: #78909c; font-size: 12px; white-space: nowrap; }
   .med { display: grid; grid-template-columns: 26px 1fr auto auto; gap: 8px; align-items: center; padding: 3px 2px;
          border-top: 1px solid #f0f3f4; font-size: 14px; }
   .med img { width: 22px; height: 22px; object-fit: contain; }
@@ -416,12 +450,21 @@ var EVENT_ABBR = {
   A1: "LAB", A2: "TEST", A2A: "ECG", A2B: "ECHO", A2C: "HOLTER", A2D: "STRESS", A2E: "PFT", A2F: "EEG", A2G: "EMG",
   A2H: "PSG", A2I: "UDS", A2J: "AUDIO", A3: "ENDO", A3A: "COLONO", A3B: "GASTRO", A3C: "CYSTO", A3D: "BRONCHO",
   A3E: "CATH", A4: "PATH", A4A: "BIOPSY", A4B: "HISTO", A4C: "CYTO", A5: "EXAM", A6: "ADMISSION", A6A: "DISCHARGE",
-  A6B: "SURGERY", A7: "ALLERGY", A7A: "ALLERGY", A7B: "INTOLERANCE", A7C: "ADR", A8: "DX", A8A: "DX", A8B: "HX"
+  A6B: "SURGERY", A7: "ALLERGY", A7A: "ALLERGY", A7B: "INTOLERANCE", A7C: "ADR", A8: "DX", A8A: "DX", A8B: "HX",
+  A9: "HX", A9A: "FHX", A9B: "SHX", A9C: "IMM", A9D: "DEVICE"
 };
 function eventAbbr(code) {
   if (!code) return "—";
   return EVENT_ABBR[code] || EVENT_ABBR[code.substring(0, 2)] || code;
 }
+// [Task #271 ב1] שורת היסטוריה ורקע (משפחת אירוע A9) — לא על דמות הגוף ולא בציר הזמן;
+// מוצגת באריחי IPS בלשונית מצב נוכחי, ובמצב אירוע ברשימה בלבד
+function isHxRec(r) { return /^A9/.test((r && r.eventCode) || ""); }
+// [Task #282] מצב קליני של אבחנה (Item_Status) — תגית סטטוס ליד האבחנה; אבחנה שחלפה מוצגת שקופה
+// (סמן, אייקון ושורה). בשורות A9 הסטטוס מוצג באזור "היסטוריה ורקע" ובאריחים — לא כאן.
+var RESOLVED_STATUS = "חלף";
+function isResolved(r) { return !!r && !isHxRec(r) && r.itemStatus === RESOLVED_STATUS; }
+function statusChip(r) { return (r && r.itemStatus && !isHxRec(r)) ? '<span class="chip">' + esc(r.itemStatus) + '</span>' : ""; }
 // תאריך DD/MM/YYYY → DD.MM.YYYY
 function dotDate(d) { return d ? d.replace(/\//g, ".") : "—"; }
 var MARKER_MIN_DIST = 54;   // מרחק מינימלי בין סמנים (יחידות הדמות)
@@ -491,11 +534,13 @@ function iconBox(rec, extraClass) {
   var isSp = rec.stateCode === "OST1" || rec.stateCode === "OST2";
   if (isSp) cls += " sp";
   if (rec.stateCode === "OST2") cls += " removed";
+  if (isResolved(rec)) cls += " resolved";   // [Task #282]
   if (extraClass) cls += " " + extraClass;
   var inner = iconImg(rec.markerIconKey) || iconImg(rec.eventIconKey)
     || '<span class="code">' + esc(rec.organ.code || rec.systemCode || "?") + '</span>';
   if (!rec.verified && extraClass !== "onbody") inner += '<span class="draftdot" title="שורה שעדיין לא אומתה"></span>';
-  var tip = (rec.organ.name || rec.system || "") + (rec.severity.name ? " · " + rec.severity.name : "");
+  var tip = (rec.organ.name || rec.system || "") + (rec.severity.name ? " · " + rec.severity.name : "") +
+    ((rec.itemStatus && !isHxRec(rec)) ? " · " + rec.itemStatus : "");   // [Task #282] סטטוס בחלונית הריחוף
   return '<div class="' + cls + '" title="' + esc(tip) + '">' + inner + '</div>';
 }
 
@@ -517,6 +562,7 @@ function chipsFor(rec) {
   }
   if (rec.stateCode === "OST2") out += '<span class="chip">&#10005; הוסר</span>';
   if (rec.stateCode === "OST1") out += '<span class="chip">&#9680; חלקי</span>';
+  out += statusChip(rec);   // [Task #282] מצב קליני
   return out;
 }
 
@@ -526,7 +572,7 @@ function labelFor(rec) {
 }
 
 function itemRow(rec, n) {
-  return '<div class="item"><span class="num">' + n + '</span>' + iconBox(rec) +
+  return '<div class="item' + (isResolved(rec) ? " resolved" : "") + '"><span class="num">' + n + '</span>' + iconBox(rec) +
          '<div class="txt">' + labelFor(rec) + '<span class="chips">' + chipsFor(rec) + '</span></div></div>';
 }
 
@@ -557,6 +603,8 @@ function legendHtml(withHistory) {
     '<span><span class="sw" style="border-color:#d32f2f"></span>חמור</span>' +
     '<span><span class="sw diamond"></span>s/p</span>' +
     '<span>&#10005; הוסר</span><span>&#9998; post-op</span>' +
+    // [Task #282] סמן שקוף = אבחנה שחלפה
+    '<span><span class="sw" style="border-color:#9aa6ab;opacity:.4"></span>שקוף = חלף</span>' +
     (withHistory ? '<span><b>N</b> = מספר רשומות</span><span style="color:#ea6a00"><b>!</b> לא אומת</span>' : '') +
     // [Task #269] שכבת מעבדה וקישור מטרה ↔ ייחוס
     (withHistory ? '<span><span class="lab" style="background:#d32f2f">H</span>מעבדה חריגה</span>' +
@@ -604,9 +652,10 @@ function renderEvent(card) {
       (state.cameFrom === "tests" ? "לבדיקות" : "להיסטוריה") + '</span>' : '') +
     '<span class="spacer"></span>' + followHtml + '</div>';
 
-  // ── חלוקה: על הגוף / מערכתי ──
-  var placed = [], systemic = [];
+  // ── חלוקה: על הגוף / מערכתי; [Task #271 ב1] היסטוריה ורקע (A9) — ברשימה בלבד, בלי סמן ומספר ──
+  var placed = [], systemic = [], hx = [];
   recs.forEach(function(r) {
+    if (isHxRec(r)) { hx.push(r); return; }
     var pts = positionsFor(r);
     if (pts.length) placed.push({ rec: r, pts: pts }); else systemic.push(r);
   });
@@ -628,10 +677,17 @@ function renderEvent(card) {
     n++;
     sysHtml += itemRow(r, n);
   });
+  // [Task #271 ב1] היסטוריה ורקע — קיצור, קרבה, מונח וסטטוס הפריט
+  var hxHtml = hx.map(function(r) {
+    return '<div class="item">' + iconBox(r) + '<div class="txt"><span class="chip">' + esc(eventAbbr(r.eventCode)) + '</span>' +
+      (r.relation ? '<b>' + esc(r.relation) + '</b> ' : '') + labelFor(r) +
+      (r.itemStatus ? '<span class="chips"><span class="chip">' + esc(r.itemStatus) + '</span></span>' : '') + '</div></div>';
+  }).join("");
 
   // הפס המערכתי — מתחת לרשימה (ולא מתחת לדמות), כדי שהדמות תיכנס בגובה החלון
   html += '<div class="main"><div class="list">' + listHtml +
       (sysHtml ? '<div class="systemic"><div class="ttl">מערכתי</div>' + sysHtml + '</div>' : '') +
+      (hxHtml ? '<div class="systemic"><div class="ttl">היסטוריה ורקע</div>' + hxHtml + '</div>' : '') +
     '</div>' +
     '<div class="bodywrap"><div class="bodybox">' + bodySvg() +
       '<span class="sidelbl" style="left:4%">R</span><span class="sidelbl" style="right:4%">L</span>' +
@@ -666,7 +722,8 @@ function matchesFilter(r) {
 
 function filteredIndexes() {
   var out = [];
-  DATA.records.forEach(function(r, i) { if (matchesFilter(r)) out.push(i); });
+  // [Task #271 ב1] שורות היסטוריה ורקע (A9) — לא על הדמות, לא בציר הזמן ולא בפס הרקע
+  DATA.records.forEach(function(r, i) { if (!isHxRec(r) && matchesFilter(r)) out.push(i); });
   return out;
 }
 
@@ -675,7 +732,7 @@ function filterButtonsHtml() {
   var btns = [{ code: "ALL", name: "הכל" }];
   if (state.filterType === "system") {
     var seen = {};
-    DATA.records.forEach(function(r) { if (r.systemCode) seen[r.systemCode] = true; });
+    DATA.records.forEach(function(r) { if (r.systemCode && !isHxRec(r)) seen[r.systemCode] = true; });
     Object.keys(seen).sort().forEach(function(code) {
       btns.push({ code: code, name: (DATA.systemNames || {})[code] || code });
     });
@@ -685,7 +742,7 @@ function filterButtonsHtml() {
       if (!rule || rule.all) return;
       var saved = state.filterValue;
       state.filterValue = sp.code;
-      var has = DATA.records.some(matchesFilter);
+      var has = DATA.records.some(function(r) { return !isHxRec(r) && matchesFilter(r); });
       state.filterValue = saved;
       if (has) btns.push({ code: sp.code, name: sp.name });
     });
@@ -719,7 +776,9 @@ function groupMarkHtml(g, style) {
   var worst = null, allUnv = true, anyUnv = false;
   g.items.forEach(function(i) {
     var r = DATA.records[i];
-    if (!worst || sevRank(r.severity.code) > sevRank(worst.severity.code)) worst = r;
+    // [Task #282] אבחנה שחלפה נבחרת לסמן רק אם כל הקבוצה חלפה — אז הסמן שקוף
+    var rRes = isResolved(r), wRes = isResolved(worst);
+    if (!worst || (wRes && !rRes) || (rRes === wRes && sevRank(r.severity.code) > sevRank(worst.severity.code))) worst = r;
     if (r.verified) allUnv = false; else anyUnv = true;
   });
   return '<div class="marker gmark' + (allUnv ? " dim" : "") + (state.selectedGroup === g.key ? " sel" : "") +
@@ -737,13 +796,13 @@ function recListHtml(title, indexes) {
   });
   return '<div class="recs"><div class="ttl">' + esc(title) + '</div>' + sorted.map(function(i) {
     var r = DATA.records[i];
-    return '<div class="rec' + (r.verified ? "" : " unv") + '" data-i="' + i + '">' +
+    return '<div class="rec' + (r.verified ? "" : " unv") + (isResolved(r) ? " resolved" : "") + '" data-i="' + i + '">' +
       '<span class="dot" style="background:' + sevColor(r.severity.code) + '"></span>' +
       '<span class="ri">' + (iconImg(r.organ.code) || iconImg(r.systemCode)) + '</span>' +
       '<span class="d">' + esc(dotDate(r.eventDate)) + '</span>' +
       '<span class="a">' + esc(eventAbbr(r.eventCode)) + '</span>' +
       '<span>' + esc(r.findingTerm || r.organ.code || r.systemCode || "") + '</span>' +
-      sideChip(r.sideCode) + '</div>';
+      sideChip(r.sideCode) + statusChip(r) + '</div>';
   }).join("") + '</div>';
 }
 
@@ -1180,10 +1239,105 @@ function insRowHtml(x, today) {
     '<span class="due' + dueCls + '">' + (x.kind === "מתמשכת" && !x.due ? "∞" : esc(dueTxt)) + '</span></div>';
 }
 
-// [Task #283] תחומי התקציר הבינלאומי (IPS) שאין להם עדיין נתונים במערכת — אריח קבוע
-// "אין מידע במסמכים" (יחוברו לנתונים ב-#271 שלב ב). כל הטקסט בעברית, עיצוב אפור אחיד.
-var NOT_DOC_DOMAINS = [{ name: "חיסונים" }, { name: "מכשור רפואי ושתלים" },
-  { name: "היסטוריה חברתית", hint: "עישון, אלכוהול" }, { name: "היסטוריה משפחתית" }];
+// [Task #271 ב1] תחומי התקציר הבינלאומי (IPS) של היסטוריה ורקע — אריח לכל תחום, לפי קוד האירוע
+// (משפחת A9) ביומן_מצב_רפואי. שלושה מצבים: תועד (יש שורה שלא נשללה) | נשלל (כל השורות "נשלל") |
+// לא תועד (אין שורות). היסטוריה משפחתית — שורה לכל קרוב, המונחים מופרדים בפסיק, בלי כפילויות.
+var IPS_HX_DOMAINS = [{ code: "A9C", name: "חיסונים" }, { code: "A9D", name: "מכשור רפואי ושתלים" },
+  { code: "A9B", name: "היסטוריה חברתית", hint: "עישון, אלכוהול" }, { code: "A9A", name: "היסטוריה משפחתית" }];
+var HX_NEGATED = "נשלל";
+var HX_REL_ORDER = ["אב", "אם", "אח", "אחות", "בן", "בת", "סב", "סבתא", "דוד", "דודה", "בן דוד", "בת דודה", "אחר"];
+
+// פריט באריח: המונח הבינלאומי (או שם האבחנה מהקטלוג), סטטוס בסוגריים, נקודה אם לא אומת
+function hxItemHtml(r) {
+  return '<bdi>' + esc(r.findingTerm || r.diagnosis.name || "—") + '</bdi>' +
+    (r.itemStatus ? ' (' + esc(r.itemStatus) + ')' : '') + (r.verified ? '' : '<span class="ddot"></span>');
+}
+
+function hxTileHtml(d, docs) {
+  var rows = DATA.records.filter(function(r) { return r.eventCode === d.code; });
+  var hint = d.hint ? ' title="' + esc(d.hint) + '"' : '';
+  if (!rows.length) {
+    return '<div class="hxtile nd"' + hint + '><div class="zt">' + esc(d.name) + '</div>' +
+      '<div>לא תועד' + (docs ? ' · נבדקו ' + docs + ' מסמכים' : '') + '</div></div>';
+  }
+  var negated = rows.every(function(r) { return r.itemStatus === HX_NEGATED; });
+  var body = "";
+  if (d.code === "A9A") {
+    var byRel = {}, rels = [];
+    rows.forEach(function(r) {
+      var rel = r.relation || "לא צוין";
+      if (!byRel[rel]) { byRel[rel] = { seen: {}, items: [] }; rels.push(rel); }
+      var item = hxItemHtml(r);
+      if (!byRel[rel].seen[item]) { byRel[rel].seen[item] = true; byRel[rel].items.push(item); }
+    });
+    rels.sort(function(a, b) {
+      var ia = HX_REL_ORDER.indexOf(a), ib = HX_REL_ORDER.indexOf(b);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+    body = rels.map(function(rel) {
+      // המונחים באנגלית — משמאל לימין, כדי שהפסיקים והנקודות יופיעו במקומם
+      return '<div class="hr"><b>' + esc(rel) + ':</b> <bdi dir="ltr">' + byRel[rel].items.join(", ") + '</bdi></div>';
+    }).join("");
+  } else {
+    var seen = {};
+    rows.forEach(function(r) {
+      var item = hxItemHtml(r);
+      if (!seen[item]) { seen[item] = true; body += '<div class="hr">' + item + '</div>'; }
+    });
+  }
+  return '<div class="hxtile' + (negated ? ' neg' : '') + '"' + hint + '><div class="zt">' + esc(d.name) +
+    ' <span class="n">' + (negated ? HX_NEGATED : rows.length) + '</span></div>' + body + '</div>';
+}
+
+// [Task #282] רשימת בעיות רפואיות (תקן IPS — Problem List) בלשונית מצב נוכחי: שורות אבחנה (משפחת
+// אירוע A8) לפי המצב הקליני — פעילות | כרוניות | בהפוגה; חלפו/נשללו ולא סווגו — מקופלים ("הצג").
+// אותה אבחנה ממסמכים שונים (אותו מונח ואותו איבר) — שורה אחת: התאריך האחרון, מספר האזכורים, והסטטוס
+// מהשורה האחרונה שיש בה סטטוס. נקודה אפורה — אחת השורות עדיין לא אומתה.
+var PROB_ZONES = [{ st: "פעיל", name: "פעילות" }, { st: "כרוני", name: "כרוניות" }, { st: "בהפוגה", name: "בהפוגה" }];
+
+function probRowHtml(g) {
+  var r = g.rec;
+  return '<div class="prob"><span class="pi">' + (iconImg(r.organ.code) || iconImg(r.systemCode)) + '</span>' +
+    '<bdi class="pt">' + esc(r.findingTerm || r.diagnosis.name || "—") + '</bdi>' +
+    (g.count > 1 ? '<span class="pc">×' + g.count + '</span>' : '') +
+    '<span class="pd">' + esc(dotDate(r.eventDate)) + '</span>' + (g.verified ? '' : '<span class="ddot"></span>') + '</div>';
+}
+
+function probHtml(notDoc) {
+  var groups = {}, order = [];
+  DATA.records.forEach(function(r) {
+    if (!/^A8/.test(r.eventCode || "")) return;
+    var k = (r.findingTerm || r.diagnosis.name || r.primaryDx || "").toLowerCase().trim() + "|" + (r.organ.code || r.systemCode || "");
+    var g = groups[k];
+    if (!g) { g = groups[k] = { rec: r, count: 0, status: "", statusTs: -Infinity, verified: true }; order.push(k); }
+    g.count++;
+    if ((r.eventTs || 0) > (g.rec.eventTs || 0)) g.rec = r;
+    if (r.itemStatus && (r.eventTs || 0) >= g.statusTs) { g.status = r.itemStatus; g.statusTs = r.eventTs || 0; }
+    if (!r.verified) g.verified = false;
+  });
+  var head = '<div class="probttl">בעיות רפואיות</div>';
+  if (!order.length) return '<div class="probwrap">' + head + '<div class="zone notdoc"><div class="nd">' + notDoc + '</div></div></div>';
+  var bySt = { "פעיל": [], "כרוני": [], "בהפוגה": [], RES: [], NONE: [] };
+  order.forEach(function(k) {
+    var g = groups[k], s = g.status;
+    (bySt[s] || (s === "חלף" || s === "נשלל" ? bySt.RES : bySt.NONE)).push(g);
+  });
+  Object.keys(bySt).forEach(function(s) {
+    bySt[s].sort(function(a, b) { return (b.rec.eventTs || 0) - (a.rec.eventTs || 0); });
+  });
+  function zoneHtml(name, list, toggleId, open) {
+    if (!list.length) return "";
+    var tg = toggleId ? ' <span class="backlink" id="' + toggleId + '">' + (open ? "הסתר" : "הצג") + '</span>' : '';
+    return '<div class="zone' + (toggleId && !open ? ' folded' : '') + '"><div class="zt">' + esc(name) +
+      ' <span class="n">' + list.length + '</span>' + tg + '</div>' +
+      (toggleId && !open ? '' : list.map(probRowHtml).join("")) + '</div>';
+  }
+  return '<div class="probwrap">' + head + '<div class="probgrid">' +
+    PROB_ZONES.map(function(z) { return zoneHtml(z.name, bySt[z.st], "", true); }).join("") +
+    zoneHtml("חלפו או נשללו", bySt.RES, "probRes", !!state.nowShowProbRes) +
+    zoneHtml("לא סווגו", bySt.NONE, "probNone", !!state.nowShowProbNone) +
+    '</div></div>';
+}
 
 function renderNow(card) {
   var now = DATA.now || { meds: [], instructions: [], atcNames: {} };
@@ -1206,6 +1360,9 @@ function renderNow(card) {
         esc(inn || r.allergenCode || "—") + (r.allergenCode && inn ? ' <small>' + esc(r.allergenCode) + '</small>' : '') +
         (r.verified ? '' : '<span class="ddot"></span>') + '</span>';
     }).join("") : '<span>' + notDoc + '</span>') + '</div>';
+
+  // [Task #282] רשימת בעיות רפואיות לפי המצב הקליני
+  html += probHtml(notDoc);
 
   // לוח תרופות לפי אזורים
   var zones = {};
@@ -1246,11 +1403,8 @@ function renderNow(card) {
     '</div></div>';
   html += '</div>';
 
-  // [Task #283] אריחים קבועים לתחומי IPS שאין עליהם נתונים במערכת
-  html += '<div class="ndstrip"><span class="ttl">אין מידע במסמכים' + (docs ? ' (נבדקו ' + docs + ')' : '') + '</span>' +
-    NOT_DOC_DOMAINS.map(function(d) {
-      return '<span class="tile"' + (d.hint ? ' title="' + esc(d.hint) + '"' : '') + '>' + esc(d.name) + '</span>';
-    }).join("") + '</div>';
+  // [Task #271 ב1] אריחי היסטוריה ורקע (IPS) — מחוברים לשורות A9 ביומן_מצב_רפואי
+  html += '<div class="hxgrid">' + IPS_HX_DOMAINS.map(function(d) { return hxTileHtml(d, docs); }).join("") + '</div>';
 
   html += '<div class="legend"><span><span class="due over" style="padding:0 5px">dd.mm</span> באיחור</span>' +
     '<span><span class="due soon" style="padding:0 5px">dd.mm</span> עד 30 יום</span>' +
@@ -1261,6 +1415,11 @@ function renderNow(card) {
   if (en) en.onclick = function() { state.nowShowEnded = !state.nowShowEnded; render(); };
   var dn = card.querySelector("#nowDone");
   if (dn) dn.onchange = function() { state.nowShowDone = dn.checked; render(); };
+  // [Task #282] פתיחה וקיפול של "חלפו או נשללו" ו"לא סווגו" ברשימת הבעיות
+  var pr = card.querySelector("#probRes");
+  if (pr) pr.onclick = function() { state.nowShowProbRes = !state.nowShowProbRes; render(); };
+  var pn = card.querySelector("#probNone");
+  if (pn) pn.onclick = function() { state.nowShowProbNone = !state.nowShowProbNone; render(); };
 }
 
 // ── [שלב 4] לשונית "גנטיקה" — קודים בלבד: קוד תכונה, סמל גן, שם התכונה מהקטלוג ──
