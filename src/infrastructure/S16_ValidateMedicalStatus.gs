@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — S16_ValidateMedicalStatus.gs
- * @version     2.7.0 | @updated 28/11/2026 19:27 | @service S16
+ * @version     2.8.0 | @updated 29/11/2026 18:27 | @service S16
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S16_ValidateMedicalStatus.gs
  * @description שער אימות אנושי לכל קודי הסיווג בגליון יומן_מצב_רפואי (21
  *              עמודות, task214a): קוד מערכת גוף (Medical_System) — select
@@ -33,6 +33,9 @@
  *              [v2.7.0] היסטוריה ורקע (עמודות 31-32) — סטטוס הפריט (select סגור:
  *              פעיל/חלף/כרוני/נשלל) וקרבה (select סגור), מוצגים בשורת משפחת אירוע A9
  *              (הקרבה רק ב-A9A) או כשכבר שמור ערך; באישור נקבעים לפי קוד האירוע שאושר.
+ *              [v2.8.0] מצב קליני לכל אבחנה — אותו אזור (עמודה 31) מוצג גם בשורת משפחת
+ *              אירוע A8 (אבחנה, מחלת רקע) בכותרת "מצב קליני" ובלי שדה קרבה; ערכים:
+ *              פעיל/כרוני/בהפוגה/חלף/נשלל (נוסף "בהפוגה" — S13_ITEM_STATUSES).
  * @impacts     יומן_מצב_רפואי: קורא שורה בודדת (21 עמודות), כותב
  *              Medical_System(18), Event_Code(11)+Event_Description(12),
  *              Specialty_Name(9)+Specialty_Code(19),
@@ -73,6 +76,8 @@
  *              באישור — רק ערך מהרשימות הסגורות (S13_ITEM_STATUSES / S13_FAMILY_RELATIONS,
  *              S13_ExtractMedical.gs). קוד אירוע שאושר ואינו A9 → שתי העמודות מתרוקנות
  *              (גם אם האזור לא נשלח, ורק אם העמודות קיימות); A9 שאינו A9A → הקרבה מתרוקנת.
+ *              [v2.8.0] Item_Status(31) נשמר באישור גם כשקוד האירוע שאושר הוא A8; קוד שאינו
+ *              A9 ואינו A8 → מתרוקן כמקודם. Family_Relation(32) — רק ב-A9A, ללא שינוי.
  * @callers     ViewEngine.gs (אייקון "[ S16 אימות ]", MEDICAL_STATUS_ICON_MAP —
  *              script: "showS16Sidebar")
  * @functions   showS16Sidebar | _s16_buildPayload | _s16_buildFieldPayload |
@@ -83,6 +88,13 @@
  *              _s16_buildOrganStatePayload | _s16_buildAllergyPayload
  *              [v2.6.0] s16_suggestSecondaryOrgans
  *              [v2.7.0] _s16_buildHistoryPayload
+ * @changes     [v2.8.0] Task #282 — מצב קליני לכל אבחנה (IPS Problem List). קבוע חדש
+ *              S16_DIAGNOSIS_EVENT_CODE_PREFIX="A8". _s16_buildHistoryPayload — האזור מוצג גם
+ *              בשורת A8 ומחזיר isDiagnosis (true רק כשאין קרבה) לכותרת "מצב קליני" בחלון.
+ *              s16_approve — keepsStatus: הסטטוס נשמר כשקוד האירוע שאושר מתחיל ב-A9 או ב-A8;
+ *              אחרת שתי העמודות מתרוקנות; הקרבה רק ב-A9A כמקודם. אומת מול הקוד החי (diff
+ *              מדויק, node --check) ובבדיקה בפועל 29/11/2026: יומן_מצב_רפואי שורות 5 (בהפוגה),
+ *              10 (כרוני) ו-27 (חלף) — נשמרו בעמודה AE, הקרבה ריקה, שורות A9 (59-68) ללא שינוי.
  * @changes     [v2.7.0] Task #271 ב1 — היסטוריה ורקע בחלון האימות. קבועים: S16_COL_ITEM_STATUS=31,
  *              S16_COL_FAMILY_RELATION=32, S16_HISTORY_EVENT_CODE_PREFIX="A9", S16_FAMILY_EVENT_CODE="A9A".
  *              _s16_buildHistoryPayload (חדשה) — האזור מוצג בשורת A9 או כשיש ערך, שדה הקרבה רק ב-A9A
