@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   MedicalPilot — App_Infographic.html
-  @version     1.7.0 | @updated 28/11/2026 19:38 | @service S17
+  @version     1.8.0 | @updated 29/11/2026 18:46 | @service S17
   @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/App_Infographic.html
   @description דף התצוגה של יישום האינפוגרפיקה לרופא (Task #260) — מצב אירוע:
                מסמך אחד בכל מסך. כותרת = אייקון הבדיקה + קיצור בינלאומי לפי קוד
@@ -62,6 +62,11 @@
                מונח, סטטוס), בלי סמן ומספר. מצב נוכחי — שורת האריחים הקבועה הוחלפה בארבעה אריחי IPS
                מחוברים לנתונים: תועד (לבן, רשימה) | נשלל (ירוק בהיר) | לא תועד (אפור מקווקו, מספר
                המסמכים שנבדקו); היסטוריה משפחתית — שורה לכל קרוב, המונחים משמאל לימין, בלי כפילויות.
+               [v1.8.0] מצב קליני לכל אבחנה (תקן IPS — Problem List): תגית סטטוס ליד האבחנה (רשימת
+               האירוע, רשימת הסמן בהיסטוריה) וסטטוס בחלונית הריחוף; אבחנה שחלפה — סמן, אייקון ושורה
+               שקופים, ומקרא "שקוף = חלף". מצב נוכחי — אזור "בעיות רפואיות" מתחת לאלרגיות: פעילות |
+               כרוניות | בהפוגה פתוחים, "חלפו או נשללו" ו"לא סווגו" מקופלים (הצג/הסתר); אותה אבחנה
+               ממסמכים שונים — שורה אחת עם ×N, התאריך האחרון והסטטוס האחרון; נקודה אפורה = לא אומת.
   @impacts     תצוגה בלבד — אינו כותב לשום גליון. מקבל dataJson מ-s17_renderPage
                (S17_InfographicApp.gs): רשומות, מסמכים, מסמך פתיחה, אייקונים,
                hostMode (web/dialog), requested (found/lab/missing), requestedKey,
@@ -70,6 +75,7 @@
                [v1.5.0] now.docCount — מספר המסמכים שנבדקו.
                [v1.6.0] lab.tests[].organ / secondary / linkFrom, records[].secondary.
                [v1.7.0] records[].itemStatus / relation (S17 v1.7.0).
+               [v1.8.0] אין שדה חדש — records[].itemStatus נקרא גם בשורות אבחנה A8.
   @callers     S17_InfographicApp.gs (s17_renderPage, template.evaluate)
   @functions   eventAbbr | dotDate | esc | iconImg | iconBox | sideChip | chipsFor |
                labelFor | itemRow | positionsFor | bodySvg | render | buildSelect |
@@ -84,6 +90,15 @@
                [v1.6.0] organPoint | organLabel | labMatchesFilter | labLayerTests |
                labGroups | labMarkHtml | linkOverlaySvg | secondaryHtml | labRefs | labSelHtml
                [v1.7.0] isHxRec | IPS_HX_DOMAINS | hxItemHtml | hxTileHtml (במקום NOT_DOC_DOMAINS)
+               [v1.8.0] RESOLVED_STATUS | isResolved | statusChip | PROB_ZONES | probRowHtml | probHtml
+  @changes     [v1.8.0] Task #282 — מצב קליני לכל אבחנה: isResolved / statusChip (חדשות); iconBox — מחלקה
+               resolved וסטטוס בחלונית הריחוף; chipsFor — תגית סטטוס; itemRow / recListHtml — שורה שקופה
+               ותגית; groupMarkHtml — אבחנה שחלפה נבחרת לסמן רק אם כל הקבוצה חלפה; legendHtml — "שקוף =
+               חלף"; renderNow — אזור "בעיות רפואיות" (PROB_ZONES, probRowHtml, probHtml, קיפול
+               state.nowShowProbRes / nowShowProbNone); עיצוב .resolved ו-.prob*. אומת: diff מדויק מול
+               העורך, בדיקת תחביר, ובדיקה בפועל 29/11/2026 (צילומי מסך): מצב נוכחי — כרוניות סוכרת
+               מאוזנת, בהפוגה RCC ×2, "חלפו או נשללו" עם הצג/הסתר, "לא סווגו" 31; אירוע 02.12.2025 —
+               gastric banding שקוף עם "חלף"; אירוע 20.05.2025 — "כרוני"/"בהפוגה"; היסטוריה — ריחוף ורשימה.
   @changes     [v1.7.0] Task #271 ב1 — היסטוריה ורקע: EVENT_ABBR — A9 HX, A9A FHX, A9B SHX, A9C IMM,
                A9D DEVICE; isHxRec (חדשה); renderEvent — שורות A9 באזור "היסטוריה ורקע" בלי סמן ומספר;
                filteredIndexes / filterButtonsHtml — שורות A9 מוחרגות מהדמות, מציר הזמן, מפס HX ומהסינון;
