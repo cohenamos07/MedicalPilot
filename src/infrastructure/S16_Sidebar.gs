@@ -1,6 +1,6 @@
 <!--
   MedicalPilot — S16_Sidebar.html
-  @version     2.13.0 | @updated 28/11/2026 19:30 | @service S16
+  @version     2.14.0 | @updated 29/11/2026 18:30 | @service S16
   @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S16_Sidebar.html
   @description ממשק Dialog לאימות כל קודי הסיווג ביומן_מצב_רפואי (21 עמודות):
                קוד מערכת גוף (select סגור), קוד אירוע/התמחות/חומרה/אבחנה
@@ -53,6 +53,8 @@
                [v2.13.0] מצב המצב הרפואי — אזור "היסטוריה ורקע" אחרי אזור הממצא: סטטוס
                הפריט (select: פעיל/חלף/כרוני/נשלל) וקרבה (select, רק בהיסטוריה משפחתית);
                מוצג רק בשורת משפחת אירוע A9 או כשכבר שמור ערך (payload.history.show).
+               [v2.14.0] אותו אזור מוצג גם בשורת אבחנה (משפחת אירוע A8) בכותרת "מצב קליני",
+               בלי שדה קרבה; ערכי הסטטוס מהשרת: פעיל/כרוני/בהפוגה/חלף/נשלל.
   @impacts     כפתורים: אשר, הוסף-קוד (4, אחד לכל שדה קטלוג פתוח), ניווט
                הקודם/הבא. תלוי ב: S16_ValidateMedicalStatus.gs — כל
                הלוגיקה מתבצעת שם.
@@ -88,6 +90,8 @@
                בלבד, נוספת לתגיות בחלון ולא נכתבת עד "אשר". מצבי S15 — ללא שינוי.
                [v2.13.0] s16_approve מקבל פרמטר 13 — history ({itemStatus, relation}); null
                אם האזור לא הוצג. השרת קובע את הערך הסופי לפי קוד האירוע שאושר (S16 v2.7.0).
+               [v2.14.0] שינוי תצוגה בלבד (historyHtml) — אין שינוי בפרמטרים ל-s16_approve;
+               השרת שומר את הסטטוס גם בשורת A8 (S16 v2.8.0).
   @callers     S16_ValidateMedicalStatus.gs (showS16Sidebar)
                S15_EnrichCatalog.gs (s15_showValidation — מצב תרופות)
                S15_EnrichCatalog.gs (s15_showValidation — מצב הנחיות, [v2.7.0])
@@ -104,6 +108,11 @@
                [v2.12.0] secondaryOrgansHtml, renderSecondaryChips, addSecondaryOrgan,
                removeSecondaryOrgan, doSuggestSecondary, organNameOf, findingHtml
                [v2.13.0] historyHtml
+  @changes     [v2.14.0] Task #282 — מצב קליני לכל אבחנה. historyHtml — כותרת האזור "מצב קליני"
+               כש-payload.history.isDiagnosis (שורת A8 בלי קרבה), אחרת "היסטוריה ורקע" כמקודם; שדה
+               הסטטוס והקרבה ללא שינוי. אומת מול הקוד החי (diff מדויק, node --check לבלוק הסקריפט)
+               ובבדיקה בפועל 29/11/2026: יומן_מצב_רפואי שורה 5 — האזור "מצב קליני" הוצג; שורות 5, 10
+               ו-27 נשמרו בהפוגה/כרוני/חלף.
   @changes     [v2.13.0] Task #271 ב1 — היסטוריה ורקע במצב המצב הרפואי. historyHtml (חדשה) — אזור
                "היסטוריה ורקע" עם select סטטוס ו-select קרבה (רק כש-isFamily), רשימות מ-payload.history,
                סימון 🤖 כשיש ערך מ-Gemini; render — האזור מיד אחרי אזור הממצא. doApprove — שולח פרמטר 13
