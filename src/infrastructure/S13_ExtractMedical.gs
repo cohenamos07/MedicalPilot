@@ -1,6 +1,6 @@
 /**
  * @file        S13_ExtractMedical.gs
- * @version     1.14.0 | @updated 28/11/2026 19:22 | @service S13
+ * @version     1.15.0 | @updated 29/11/2026 18:24 | @service S13
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S13_ExtractMedical.gs
  * @description שירות חילוץ עמוק — קורא שורות מאומתות (Validation_Status="מאומת",
  *              Extraction_Status ריק) מיומן_אירועים_רפואי, מקבץ לפי File_ID
@@ -36,6 +36,10 @@
  *              [v1.13.0] לכל ממצא נוספים מונח בינלאומי קצר, גודל וסיבה (תרופה או
  *              מצב לאחר ניתוח) — בסיס לאינפוגרפיקה. הודעת הסיום מציגה בנפרד שורות
  *              מקור שחולצו ושורות יעד שנכתבו בפועל.
+ *              [v1.15.0] מצב קליני לכל אבחנה (IPS Problem List) — בשורות משפחת אירוע A8
+ *              (אבחנה, מחלת רקע) Gemini מחזיר גם Item_Status: פעיל/כרוני/בהפוגה/חלף/נשלל.
+ *              למידת קודים — השורות שאומתו ב-S16 ביומן_מצב_רפואי נשלחות בפרומפט כדוגמאות
+ *              (טקסט השורה ← הקודים שאושרו), עד 150, בלי שורות המסמך הנוכחי.
  * @impacts     יומן_אירועים_רפואי: קורא בלבד (A-L, [v1.3.1] עודכן מ-A-I, Task
  *              #205 — File_ID עבר לעמודה L), כותב Extraction_Status (I).
  *              בדיקות_דם/בדיקות_גנטיות/תרופות_קבועות/הנחיות_רפואיות_ומשימות/
@@ -71,13 +75,28 @@
  *              [v1.14.0] יומן_מצב_רפואי: 32 עמודות — Secondary_Organs (30, ריק — S16),
  *              Item_Status (31) ו-Family_Relation (32). מיפוי_קודים: משפחת אירוע A9
  *              (E57:H61, קריאה בלבד). קריאה נוספת: מערכת הגוף שאומתה ב-S10 (ctx.medicalSystem).
+ *              [v1.15.0] יומן_מצב_רפואי: Item_Status (31) נכתב גם בשורות A8 (ערך מהרשימה
+ *              הסגורה בלבד, אחרת ריק). קריאה נוספת (קריאה בלבד): יומן_מצב_רפואי — שורות
+ *              Record_Status="מאומת", עמודות לפי שמות הכותרות בשורה 4 (שגיאה → בלי דוגמאות).
  * @callers     runS13ViewIconEvents (ViewEngine.gs, עמודה F ביומן_אירועים_רפואי)
  * @functions   runS13 | _s13_checkRow | _s13_getEligibleGroups | _s13_processSingleRow |
  *              _s13_processBatch | _s13_getSchemaBlock | _s13_fetchTxtUrlByFileId |
  *              _s13_fetchTxtContent | _s13_buildPrompt | _s13_normalizeDate |
  *              _s13_callGemini | _s13_buildRowValues | _s13_writeExtractedRow |
  *              _s13_processGroup | _s13_loadCatalog | _s13_validateCode | _s13_toNumber |
- *              _s13_fetchOriginalPart | _s13_genTendency
+ *              _s13_fetchOriginalPart | _s13_genTendency | _s13_loadVerifiedExamples
+ * @changes     [v1.15.0] Task #282 + Task #230 — מצב קליני לכל אבחנה ולמידת קודים משורות מאומתות.
+ *              #282: קבוע חדש S13_DIAGNOSIS_EVENT_CODE_PREFIX="A8"; S13_ITEM_STATUSES — נוסף "בהפוגה".
+ *              _s13_getSchemaBlock — Item_Status בסכימה: "פעיל|כרוני|בהפוגה|חלף|נשלל או ריק".
+ *              _s13_buildPrompt — כלל (15) חדש: מצב קליני בשורות A8 (בלי ניחוש — ריק אם לא ניתן
+ *              לקבוע), וסוף כלל (14) עודכן (Item_Status רק ב-A9 וב-A8). _s13_buildRowValues —
+ *              isDiagnosis: Item_Status נכתב ב-A9 וב-A8, Family_Relation רק ב-A9A כמקודם.
+ *              #230: קבועים חדשים S13_EXAMPLES_SHEET_NAME, S13_EXAMPLES_MAX=150, S13_EXAMPLES_FIELDS;
+ *              פונקציה חדשה _s13_loadVerifiedExamples(ss, excludeFileId) — קריאה בלבד מיומן_מצב_רפואי;
+ *              _s13_processGroup — catalog.examples נטען לכל מסמך; _s13_buildPrompt — בלוק דוגמאות
+ *              מאומתות בתוך קטע הקטלוג. אומת מול הקוד החי (diff מדויק, node --check) ובבדיקה בפועל
+ *              29/11/2026: S16 שורות 5/10/27 (בהפוגה/כרוני/חלף) ותצוגה; חילוץ מסמך איכילוב
+ *              15.03.2026 (יומן_מצב_רפואי 93-103) — סטטוס בכל 8 שורות A8, קודים זהים לדוגמאות המאומתות.
  * @changes     [v1.14.0] Task #271 ב1 — היסטוריה ורקע (משפחת אירוע A9): קבועים חדשים
  *              S13_HISTORY_EVENT_CODE_PREFIX, S13_FAMILY_EVENT_CODE, S13_VACCINE_EVENT_CODE,
  *              S13_ITEM_STATUSES ו-S13_FAMILY_RELATIONS (רשימות סגורות). _s13_getSchemaBlock — לכל
