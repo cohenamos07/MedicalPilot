@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — COLUMN_MAP.gs
- * @version 2.22.0 | @updated 26/11/2026 20:11 | @service COLUMN_MAP
+ * @version 2.23.0 | @updated 29/11/2026 18:40 | @service COLUMN_MAP
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/COLUMN_MAP.gs
  * @description מאגר עמודות מרכזי — Single Source of Truth לכל גיליוני המערכת.
  * @impacts גיליונות: ניהול_מיילים (27 עמודות), דוגמאות_למידה, מנהל_משאבים, S10, מסנכרן_קבצים,
@@ -59,6 +59,8 @@
  *          Data_Source | Updated_Date), שורת נתונים אחת (שורה 5), writers: עמוס, readers: S17.
  *          [v2.22.0] Task #271 ב1 — יומן_מצב_רפואי: 32 עמודות (היה 30) — נוספו Item_Status (31,
  *          פעיל/חלף/כרוני/נשלל) ו-Family_Relation (32, קרבה), writers: S13/S16, readers: S17.
+ *          [v2.23.0] Task #282 — יומן_מצב_רפואי: Item_Status (31) — ערכים פעיל/כרוני/בהפוגה/חלף/נשלל,
+ *          גם בשורות משפחת אירוע A8 (אבחנה, מחלת רקע) — מצב קליני. אין שינוי במספר העמודות.
  *          [v2.9.4] תרופות_קבועות (11), יומן_מצב_רפואי (11), בדיקות_דם (10),
  *          בדיקות_גנטיות (8), הנחיות_רפואיות_ומשימות (8) — 5 גליונות יעד של S09,
  *          נוספו ל-SHEET_CONFIG/SHEETS_MAP עם כותרות באנגלית, יושרו בפועל
@@ -93,6 +95,11 @@
  *            buildS10LearningSheet, buildDevSyncSheet,
  *            _promptSheetName, _colToLetter, _letterToCol, _medDate_normalizeDate
  *            [v2.18.0] buildS10LearningSheet הוסרה (Task #277).
+ * @changes [v2.23.0] Task #282 — תיעוד מבני בלבד, אין שינוי לוגי.
+ *          SHEETS_MAP["יומן_מצב_רפואי"] עמודה 31 Item_Status: values — "פעיל | כרוני | בהפוגה | חלף |
+ *          נשלל או ריק" (נוסף "בהפוגה"); notes — [Task #282] גם בשורות משפחת אירוע A8 (מצב קליני).
+ *          אין עמודה חדשה ואין שינוי בגליון. אומת: diff מדויק מול העורך, node --check, ובבדיקה בפועל
+ *          29/11/2026 — יומן_מצב_רפואי AE5/AE10/AE27 = בהפוגה/כרוני/חלף.
  * @changes [v2.22.0] Task #271 (שלב ב1, שלב 1) — תיעוד מבני בלבד, אין שינוי לוגי.
  *          SHEETS_MAP["יומן_מצב_רפואי"]: 30→32 עמודות — נוספו 31 Item_Status (zone: תוכן,
  *          פעיל | חלף | כרוני | נשלל) ו-32 Family_Relation (zone: תוכן, קרבה — רק בשורות A9A).
