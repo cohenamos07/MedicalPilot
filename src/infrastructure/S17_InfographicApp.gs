@@ -1,6 +1,6 @@
 /**
  * @file        S17_InfographicApp.gs
- * @version 1.7.0 | @updated 28/11/2026 19:35 | @service S17
+ * @version 1.8.0 | @updated 30/11/2026 20:05 | @service S17
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S17_InfographicApp.gs
  * @description יישום האינפוגרפיקה לרופא (Task #260) — צד השרת. בונה את נתוני
  *              התצוגה מהקודים בלבד (לא מקריאת המסמך): כל שורות יומן_מצב_רפואי,
@@ -72,12 +72,17 @@
  *              (runInfographicAppIconEvents) | הרצה ידנית מהעורך
  *              (setupInfographicAppIconEvents) | App_Infographic.html
  *              (s17_include, בתבנית)
+ *              [v1.8.0] setupInfographicAppIconEvents מפנה ל-setupSheetStructure (ViewEngine.gs, Task #290)
  * @functions   doGet | s17_renderPage | runInfographicAppIconEvents |
  *              setupInfographicAppIconEvents | s17_include | s17_readCatalogBlock |
  *              s17_buildCatalogs | s17_dateToTs | s17_loadIcons | s17_buildPayload |
  *              s17_buildLab | [v1.3.0] s17_readSheetObjects | s17_buildNow |
  *              s17_buildGen | [v1.4.0] s17_buildProfile | [v1.5.0] s17_countSourceDocs |
  *              [v1.6.0] s17_readOrganLinks
+ * @changes     [v1.8.0] Task #290 — setupInfographicAppIconEvents הופנתה לתוכנית האחת
+ *              (setupSheetStructure ביומן_אירועים_רפואי, ViewEngine.gs) — אייקון האינפוגרפיקה מוצב
+ *              לפי מפת ההצבה. הקבועים S17_EVENTS_ICON_COL/ROW/LABEL נשארו בקובץ. אומת: diff מדויק
+ *              מול העורך, node --check.
  * @changes     [v1.7.0] Task #271 ב1 — s17_buildPayload: לכל רשומה נוספו rec.itemStatus ו-rec.relation
  *              (עמודות 31-32, לפי שם הכותרת). קריאה בלבד. אומת: diff מדויק מול העורך, node --check,
  *              ובדיקה בפועל (אריחי IPS: חיסונים לא תועד, gastric band חלף, non-smoker נשלל,
@@ -206,51 +211,8 @@ function runInfographicAppIconEvents() {
 // שים לב: setupMedicalEventsIcons (ViewEngine.gs) מוחקת את כל האייקונים
 // בגליון — אחרי הרצתה יש להריץ שוב את הפונקציה הזו.
 function setupInfographicAppIconEvents() {
-  try {
-    const ui    = SpreadsheetApp.getUi();
-    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(S17_EVENTS_SHEET_NAME);
-    if (!sheet) {
-      ui.alert("❌ גליון '" + S17_EVENTS_SHEET_NAME + "' לא נמצא.");
-      return;
-    }
-    const exists = sheet.getImages().some(function(img) {
-      try { return img.getScript() === S17_EVENTS_ICON_SCRIPT; } catch (err) { return false; }
-    });
-    if (exists) {
-      ui.alert("⚠️ האייקון כבר קיים בגליון — לא בוצע שינוי כדי למנוע שכפול.");
-      return;
-    }
-
-    const col = S17_EVENTS_ICON_COL;
-    const row = S17_EVENTS_ICON_ROW;
-    const iconSize = Math.max(30, sheet.getRowHeight(row) - 4);
-    const offsetX  = Math.max(0, Math.floor((sheet.getColumnWidth(col) - iconSize) / 2));
-
-    const blob = DriveApp.getFileById(LAB_INFOGRAPHIC_TRIGGER_ICON_FILE_ID).getBlob();
-    const img  = sheet.insertImage(blob, col, row);
-    img.setAltTextTitle(S17_EVENTS_ICON_SCRIPT);
-    img.assignScript(S17_EVENTS_ICON_SCRIPT);
-    img.setWidth(iconSize);
-    img.setHeight(iconSize);
-    img.setAnchorCell(sheet.getRange(row, col));
-    img.setAnchorCellXOffset(offsetX);
-    img.setAnchorCellYOffset(2);
-
-    const labelCell = sheet.getRange(3, col);
-    labelCell.setValue(S17_EVENTS_LABEL);
-    labelCell.setBackground("#00ACC1");
-    labelCell.setFontColor("#ffffff");
-    labelCell.setFontWeight("bold");
-    labelCell.setFontSize(9);
-    labelCell.setHorizontalAlignment("center");
-    labelCell.setVerticalAlignment("middle");
-
-    SpreadsheetApp.flush();
-    ui.alert("✅ אייקון האינפוגרפיקה הוכנס לגליון '" + S17_EVENTS_SHEET_NAME + "', עמודה E.");
-  } catch (e) {
-    Logger.log("[S17] שגיאה ב-setupInfographicAppIconEvents: " + e.toString());
-    SpreadsheetApp.getUi().alert("שגיאה: " + e.message);
-  }
+  // [Task #290] הופנתה לתוכנית האחת (setupSheetStructure, ViewEngine.gs) — האייקון מוצב שם לפי המפה
+  setupSheetStructure(S17_EVENTS_SHEET_NAME);
 }
 
 // הכללת קובץ HTML נוסף בתוך התבנית (App_BodyModels)
