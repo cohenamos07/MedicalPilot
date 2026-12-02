@@ -1,5 +1,5 @@
 # MedicalPilot — INDEX
-תאריך עדכון: 29/11/2026 21:57
+תאריך עדכון: 02/12/2026 19:56
 
 ## קבצים src/infrastructure
 - [App_BodyModels.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/App_BodyModels.gs)
