@@ -1,13 +1,16 @@
 
 /**
  * MedicalPilot — GitHubSync.gs
- * @version 98.1 | @updated 31/05/2026 19:12 | @service S10
+ * @version 98.2 | @updated 30/11/2026 20:40 | @service S10
  * @git https://raw.githubusercontent.com/cohenamos07/MedicalPilot/main/src/infrastructure/GitHubSync.gs
  * @impacts שירות סנכרון גיטהאב — פונקציות עזר לדחיפת תוכן לריפוזיטורי.
  *          כולל: pushContextToGitHub, endSessionSync, testGitHubConnection.
  *          תלויות: GITHUB_PAT ב-Script Properties.
  *          נקרא מהתפריט ומ-EditorToGitHub — אינו חלק מזרימת עיבוד אוטומטי.
- * שינוי: [v98.1] הוספת @impacts וכותרת מלאה לפי סטנדרט
+ *          [v98.2] Menu_PROD.gs הוסר מרשימת הקבצים בקובץ ההסבר (Task #201).
+ * שינוי: [v98.2] Task #201 — הוסר הקישור ל-Menu_PROD.gs מרשימת הקבצים (תפריט הייצור בוטל).
+ *                  אומת: diff מדויק מול העורך, node --check.
+ *         [v98.1] הוספת @impacts וכותרת מלאה לפי סטנדרט
  *         [v98.0] גרסה קודמת
  */
 
@@ -163,7 +166,6 @@ function pushIndexToGitHub() {
       "- [GitHubSync.gs](https://github.com/cohenamos07/MedicalPilot/blob/main/src/infrastructure/GitHubSync.gs)\n" +
       "- [GitToEditor.gs](https://github.com/cohenamos07/MedicalPilot/blob/main/src/infrastructure/GitToEditor.gs)\n" +
       "- [EditorToGitHub.gs](https://github.com/cohenamos07/MedicalPilot/blob/main/src/infrastructure/EditorToGitHub.gs)\n" +
-      "- [Menu_PROD.gs](https://github.com/cohenamos07/MedicalPilot/blob/main/src/infrastructure/Menu_PROD.gs)\n" +
       "- [Menu_LAB.gs](https://github.com/cohenamos07/MedicalPilot/blob/main/src/infrastructure/Menu_LAB.gs)\n" +
       "- [Main.gs](https://github.com/cohenamos07/MedicalPilot/blob/main/src/infrastructure/Main.gs)\n" +
       "- [Mod_Ingestion.gs](https://github.com/cohenamos07/MedicalPilot/blob/main/src/infrastructure/Mod_Ingestion.gs)\n" +
