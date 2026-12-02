@@ -1,6 +1,6 @@
 <!--
   MedicalPilot — S10_Sidebar.html
-  @version 1.3.0 | @updated 05/11/2026 21:17 | @service S10
+  @version 1.4.0 | @updated 01/12/2026 11:15 | @service S10
   @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S10_Sidebar.html
   @description ממשק Dialog לאימות ידני של אירועים רפואיים שחולצו על ידי S09.
                מציג אירוע מחולץ (יומן_אירועים_רפואי בלבד, ברמת תת-אירוע)
@@ -8,45 +8,15 @@
   @impacts כפתורים: אישור, עדכון ולמידה, למידה יזומה, מחיקה, עדכון קודי
            אירוע (כפתור נפרד, כותב למיפוי_קודים בלבד — Task #209).
            תלוי ב: S10_Validate.gs — כל הלוגיקה מתבצעת שם.
-           [v1.3.0] חלונית שאלה בתוך החלון (confirmOverlay) — במקום
-           window.confirm של הדפדפן, לכל השאלות בחלון.
+           חלונית שאלה בתוך החלון (confirmOverlay) לכל השאלות בחלון.
   @callers S10_Validate.gs (showS10Sidebar)
   @functions initUI, buildFields, collectFields, isDirty, askConfirm,
              askLeaveDirty, switchView, showSourceView, showTxtView,
              prevSibling, goNextSibling, navigateToSibling, prevRow,
              nextRow, jumpToRow, navigateTo, closeDialog, doApprove,
              doUpdate, doLearn, doDelete, runDelete, doSaveEventCode,
-             handleResult, handleError
-  @changes [v1.3.0] Tasks #221 + #243 (בקשת עמוס):
-                    #221 — עריכות לא אובדות: isDirty משווה את השדות בחלון
-                    לערכים שנטענו. "אישור" עם שינוי מציע שמירה ב"עדכון
-                    ולמידה" (doUpdate); מעבר שורה/אירוע עם שינוי
-                    (navigateTo/navigateToSibling, פרמטר force) מציע
-                    "מעבר בלי שמירה" / "חזרה לעריכה". אחרי עדכון מוצלח
-                    FIELDS_DEF מתעדכן לבסיס החדש להשוואה.
-                    #243 — אחרי מחיקה החלון לא נסגר: runDelete עוברת לאותו
-                    מספר שורה (האירוע הבא עולה למקום), ובשורה האחרונה —
-                    לשורה שלפניה; הודעת "נמחק — מוצגת שורה X" (doneMsg).
-                    חלונית שאלה בתוך החלון (askConfirm + CSS confirm-*)
-                    מחליפה את window.confirm בכל השאלות (כולל מחיקה) —
-                    חלון הדפדפן הופיע בראש המסך עם כתובת טכנית ונראה לא
-                    קשור. הוסרה confirmLeaveDirty. נבדק בפועל בגליון על
-                    2 שורות מדומות (MOCK-221): 8/8 בדיקות עברו.
-           [v1.2.0] Task #209 (בקשת עמוס) — הפרדה מוחלטת בין קטלוג קודי
-                    אירוע לבין אישור/עדכון-ולמידה/למידה-יזומה: doApprove/
-                    doUpdate/doLearn חזרו לצורתם המקורית (ללא פרמטרי קוד
-                    אירוע). נוספה doSaveEventCode + כפתור ייעודי "עדכון
-                    קודי אירוע". ווידג'ט הקטלוג: יחס רוחב עמודות מותאם
-                    (משפחות/תו-קוד/תיאור) וגבהים מוקטנים כדי שהכפתור
-                    יוצג ללא גלילה.
-           [v1.1.0] Task 185 (בקשת עמוס) — שינוי שם nextSibling ל-goNextSibling:
-                    "nextSibling" הוא שם תכונת DOM מובנית (Node.nextSibling),
-                    התנגשות שם גרמה ל-TypeError כשנקרא מתוך onclick בתוך תג
-                    הכפתור — באג קיים-מקודם, התגלה רק בבדיקה קצה-לקצה בפועל.
-           [v1.0.2] Tasks 15+16 — תיקון @git לAPI URL, המרת "שינוי:" ל-@changes,
-                    הוספת @description/@callers/@functions לכותרת.
-           [v1.0.1] הוספת @impacts וכותרת מלאה לפי סטנדרט.
-           [v1.0.0] גרסה ראשונה.
+             checkEventTypeCode, handleResult, handleError
+  @changes [v1.4.0] Task #289 + #244 — סוג אירוע שאינו בקטלוג לא ננעל; הערת למידה מתנקה בטעינת שורה
 -->
 <!DOCTYPE html>
 <html lang="he" dir="rtl">
@@ -658,11 +628,14 @@
 
     // [Task #209] datalists הצעה — לפני buildFields, כדי שה-list יהיה קיים
     buildCodeDatalists();
-       SELECTED_FAMILY = null;
+    SELECTED_FAMILY = null;
     buildEventFamilyList();
     buildEventCodeCatalog();
     var nameEl0 = document.getElementById('newEventNameInput');
     if (nameEl0) nameEl0.value = '';
+    // [Task #244] הערת הלמידה שייכת לשורה — מתנקה בכל טעינת שורה, כדי שלא תישלח שוב בשורה הבאה
+    var noteEl0 = document.getElementById('noteInput');
+    if (noteEl0) noteEl0.value = '';
 
     // שדות דינמיים
     buildFields(FIELDS_DEF);
@@ -816,9 +789,10 @@
     var nameEl = document.getElementById('newEventNameInput');
     if (nameEl) nameEl.focus();
   }
-    // ════ [Task #209] בדיקת התאמת "סוג אירוע" מול מיפוי_קודים ════
-  // live=true  → נקרא בזמן הקלדה (input) — מעדכן רמז בלבד, לא נועל את השדה
-  // live=false/undefined → נקרא ב-blur ובטעינה ראשונית — קובע סופית האם לנעול את השדה באדום
+  // ════ [Task #209/#289] בדיקת התאמת "סוג אירוע" מול מיפוי_קודים ════
+  // live=true  → נקרא בזמן הקלדה (input) — מעדכן רמז בלבד
+  // live=false/undefined → נקרא ב-blur ובטעינה ראשונית — צובע באדום ערך שאינו בקטלוג
+  // [Task #289] השדה לעולם לא ננעל — ערך שאינו בקטלוג מסומן באדום עם אזהרה ונשאר פתוח לתיקון
   function checkEventTypeCode(live) {
     var input = document.getElementById('field_2');
     var hint  = document.getElementById('eventCodeHint');
@@ -827,18 +801,26 @@
 
     var val = input.value.trim();
 
-    function unlockField() {
-      input.readOnly         = false;
-      input.style.color      = '';
-      input.style.fontWeight = '';
+    function clearWarning() {
+      input.readOnly              = false;
+      input.style.color           = '';
+      input.style.fontWeight      = '';
       input.style.backgroundColor = '';
-      input.style.cursor     = '';
+      input.style.cursor          = '';
+    }
+
+    function showWarning() {
+      input.readOnly              = false;
+      input.style.color           = '#c62828';
+      input.style.fontWeight      = '700';
+      input.style.backgroundColor = '#ffebee';
+      input.style.cursor          = '';
     }
 
     if (!val) {
       hint.textContent = '';
       group.style.display = 'none';
-      if (!live) unlockField();
+      clearWarning();
       return;
     }
 
@@ -849,18 +831,12 @@
       group.style.display = 'none';
       document.getElementById('newEventCodeInput').value = '';
       document.getElementById('newEventNameInput').value = '';
-      if (!live) unlockField();
+      clearWarning();
     } else {
-      hint.textContent = '⚠️ קוד חדש — נא למלא קוד ותיאור מנורמל למיפוי_קודים';
+      hint.textContent = '⚠️ סוג אירוע שאינו בקטלוג — אפשר לתקן לערך מהרשימה, או למלא קוד ותיאור מנורמל למיפוי_קודים';
       hint.style.color = '#e65100';
       group.style.display = 'flex';
-      if (!live) {
-        input.readOnly              = true;
-        input.style.color           = '#c62828';
-        input.style.fontWeight      = '700';
-        input.style.backgroundColor = '#ffebee';
-        input.style.cursor          = 'not-allowed';
-      }
+      if (!live) showWarning();
     }
   }
   // ════ בניית שדות דינמיים ════
