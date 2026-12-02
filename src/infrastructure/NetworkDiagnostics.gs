@@ -1,13 +1,17 @@
 /**
  * MedicalPilot — NetworkDiagnostics.gs
- * @version 99.2 | @updated 31/05/2026 20:42 | @service S01
+ * @version 99.3 | @updated 30/11/2026 21:27 | @service S01
  * @git https://raw.githubusercontent.com/cohenamos07/MedicalPilot/main/src/infrastructure/NetworkDiagnostics.gs
  * @impacts בדיקות רשת, אבחון AI וניהול מאזן מחלצים.
  *          כולל: checkExternalNetwork, checkGitHubConnectivity, runSystemHealthCheck.
  *          מנהל את getAvailableExtractor — ניתוב בקשות Gemini לפי מכסה זמינה.
  *          תלויות: גליון מנהל_משאבים, GITHUB_PAT, GEMINI_API_KEY.
  *          נקרא מהתפריט ומשירותים S06/S07 — אינו חלק מזרימת עיבוד אוטומטי.
- * שינוי: [v99.2] הוספת @impacts וכותרת מלאה לפי סטנדרט
+ *          [v99.3] checkExternalNetwork / checkGitHubConnectivity נקראות גם מחלון S01 (System_HealthCheck.gs).
+ *          runSystemHealthCheck — קוד מת עד סוף הפיתוח (S01 עבר לחלון אחד).
+ * שינוי: [v99.3] Task #241 — נמחקו _checkAiConnectivity ו-_checkAiAuthorization הכפולות מסוף הקובץ
+ *                  (העותק הפעיל ב-System_HealthCheck.gs). אומת: diff מדויק, node --check.
+ *         [v99.2] הוספת @impacts וכותרת מלאה לפי סטנדרט
  *         [v99.1] תיקון getAvailableExtractor — LOW QUOTA לא נדלג כל עוד יש remaining
  */
 // ══════════════════════════════════════════════════════════════════
@@ -376,29 +380,4 @@ function runSystemHealthCheck() {
   } catch (e) {
     SpreadsheetApp.getUi().alert("שגיאה: " + e.message);
   }
-}
-
-function _checkAiConnectivity() {
-  try {
-    const endpoint = "https://generativelanguage.googleapis.com/v1beta/models?key=PING_TEST_ONLY";
-    const response = UrlFetchApp.fetch(endpoint, { method: "get", muteHttpExceptions: true });
-    const code = response.getResponseCode();
-    if (code === 200 || code === 400 || code === 401 || code === 403) return "תקין ✓";
-    return "נכשל ✗ (קוד: " + code + ")";
-  } catch (e) { return "נכשל ✗ (" + e.message + ")"; }
-}
-
-function _checkAiAuthorization() {
-  try {
-    const apiKey = PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY");
-    if (!apiKey || apiKey.trim() === "") return "לא מורשה ✗ (מפתח חסר)";
-    const endpoint = "https://generativelanguage.googleapis.com/v1beta/models?key=" + apiKey;
-    const response = UrlFetchApp.fetch(endpoint, { method: "get", muteHttpExceptions: true });
-    const code = response.getResponseCode();
-    if (code === 200)  return "מורשה ✓";
-    if (code === 401)  return "לא מורשה ✗ (401)";
-    if (code === 403)  return "לא מורשה ✗ (403)";
-    if (code === 429)  return "מורשה ✓ (429 — מכסה מוצתה)";
-    return "לא מורשה ✗ (קוד: " + code + ")";
-  } catch (e) { return "לא מורשה ✗ (" + e.message + ")"; }
 }
