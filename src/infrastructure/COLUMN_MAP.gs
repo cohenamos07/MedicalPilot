@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — COLUMN_MAP.gs
- * @version 2.23.0 | @updated 29/11/2026 18:40 | @service COLUMN_MAP
+ * @version 2.24.0 | @updated 30/11/2026 20:05 | @service COLUMN_MAP
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/COLUMN_MAP.gs
  * @description מאגר עמודות מרכזי — Single Source of Truth לכל גיליוני המערכת.
  * @impacts גיליונות: ניהול_מיילים (27 עמודות), דוגמאות_למידה, מנהל_משאבים, S10, מסנכרן_קבצים,
@@ -80,6 +80,8 @@
  *          [v2.9.6] נוספה פונקציית נורמליזציה משותפת _medDate_normalizeDate —
  *          נקראת מ-S07, S08 ו-S11 (E34). Task #178 — נבדק ואומת בגליון החי
  *          (S11 תפס ותיקן שורות עם פורמט תאריך שגוי בפועל).
+ *          [v2.24.0] Task #290 — SHEET_CONFIG: לכל גליון נוספו GROUP (א1/א2/ב1) ו-FROZEN_COLS;
+ *          נוספו ניהול_משימות ו-מסנכרן_קבצים (ב1). גיבויים, ב2 ו-מנהל_משאבים (#291) — לא ב-SHEET_CONFIG.
  * @callers System_Doc_Builder (buildSheetFromMap, buildMedicalEventsSheet), ViewEngine (restoreHeaders),
  *          כל שירותי ה-Pipeline
  *          [v2.13.0] S15_EnrichCatalog (SHEET_CONFIG) — עמודות תרופות_קבועות M-S ובלוק BA-BF במיפוי_קודים
@@ -89,12 +91,19 @@
  *          [v2.20.0] S17_InfographicApp (מתוכנן, Task #269 שלב 8) — בלוק CI-CM במיפוי_קודים ועמודה 30 ביומן_מצב_רפואי
  *          [v2.21.0] S17_InfographicApp (s17_buildProfile) — פרופיל_מטופל; QA_Tests (qa271_createProfileSheet) —
  *          הקמת הגליון לפי SHEET_CONFIG/SHEETS_MAP (חד-פעמית)
+ *          [v2.24.0] ViewEngine (setupSheetStructure) — GROUP, FROZEN_ROWS, FROZEN_COLS לקיבוע ולהצבת אייקונים
  * @functions SHEET_CONFIG, SHEETS_MAP, SHEETS_DEFAULT_DATA,
  *            insertEditorGitLinesColumns, printSheetMap, printColumnDetail,
  *            restoreHeaders, checkWritePermissions, buildSheetFromMap,
  *            buildS10LearningSheet, buildDevSyncSheet,
  *            _promptSheetName, _colToLetter, _letterToCol, _medDate_normalizeDate
  *            [v2.18.0] buildS10LearningSheet הוסרה (Task #277).
+ * @changes [v2.24.0] Task #290 (שלב 1) — SHEET_CONFIG: שני שדות לכל גליון — GROUP (קבוצת הגליון)
+ *          ו-FROZEN_COLS (מספר העמודות המקובעות, ערכים כמו בגליון). נוספו ניהול_משימות ו-מסנכרן_קבצים
+ *          (מבנה 4 השורות אומת בגליון). מנהל_משאבים (#291), גיבויים וגליונות ב2 — מחוץ ל-SHEET_CONFIG
+ *          בכוונה: התוכנית ב-ViewEngine מנהלת רק גליון שמופיע כאן. מקור: מסמך האפיון
+ *          אפיון_מבנה_גליונות_ואייקונים.md (החלטות 7-11). אומת: diff מדויק מול העורך, node --check,
+ *          והרצת התוכנית על 14 הגליונות (קיבוע תואם בכולם).
  * @changes [v2.23.0] Task #282 — תיעוד מבני בלבד, אין שינוי לוגי.
  *          SHEETS_MAP["יומן_מצב_רפואי"] עמודה 31 Item_Status: values — "פעיל | כרוני | בהפוגה | חלף |
  *          נשלל או ריק" (נוסף "בהפוגה"); notes — [Task #282] גם בשורות משפחת אירוע A8 (מצב קליני).
@@ -362,72 +371,115 @@ QA       — כותב רק לעמודה U
 // ══════════════════════════════════════════════════════════════════
 
 const SHEET_CONFIG = {
+  // [Task #290] GROUP — קבוצת הגליון (א1 עבודה-מערכת / א2 עזר-מערכת / ב1 עבודה-פיתוח, זמני).
+  //             FROZEN_COLS — מספר העמודות המקובעות (0 = אין). מיושם רק בתוכנית ב-ViewEngine.gs.
+  //             רק גליון שמופיע כאן מנוהל ע"י התוכנית — גיבויים, ב2 ו-מנהל_משאבים (#291) לא כאן.
+  //             מקור ההחלטות: מסמך האפיון אפיון_מבנה_גליונות_ואייקונים.md (החלטות 7-8).
   "ניהול_מיילים": {
     FROZEN_ROWS:    4,  // שורות 1-4 מוקפאות — לא לגעת בקוד
     HEADER_ROW:     4,  // שורת כותרות
-    FIRST_DATA_ROW: 5   // שורת נתונים ראשונה — כל לולאה מתחילה כאן
+    FIRST_DATA_ROW: 5,  // שורת נתונים ראשונה — כל לולאה מתחילה כאן
+    GROUP:          "א1",
+    FROZEN_COLS:    1
   },
   "יומן_אירועים_רפואי": {
     FROZEN_ROWS:    4,  // שורות 1-4 מוקפאות — לא לגעת בקוד
     HEADER_ROW:     4,  // שורת כותרות
-    FIRST_DATA_ROW: 5   // שורת נתונים ראשונה — כל לולאה מתחילה כאן
+    FIRST_DATA_ROW: 5,  // שורת נתונים ראשונה — כל לולאה מתחילה כאן
+    GROUP:          "א1",
+    FROZEN_COLS:    6
   },
   "דוגמאות_למידה": {
     FROZEN_ROWS:    4,  // שורות 1-4 מוקפאות — לא לגעת בקוד
     HEADER_ROW:     4,  // שורת כותרות
-    FIRST_DATA_ROW: 5   // שורת נתונים ראשונה — כל לולאה מתחילה כאן
+    FIRST_DATA_ROW: 5,  // שורת נתונים ראשונה — כל לולאה מתחילה כאן
+    GROUP:          "א2",
+    FROZEN_COLS:    0
   },
   // [Task 184] 5 גליונות יעד של S09 — יושרו לתקן 4-השורות המוגן
   "תרופות_קבועות": {
     FROZEN_ROWS:    4,
     HEADER_ROW:     4,
-    FIRST_DATA_ROW: 5
+    FIRST_DATA_ROW: 5,
+    GROUP:          "א1",
+    FROZEN_COLS:    0
   },
   "יומן_מצב_רפואי": {
     FROZEN_ROWS:    4,
     HEADER_ROW:     4,
-    FIRST_DATA_ROW: 5
+    FIRST_DATA_ROW: 5,
+    GROUP:          "א1",
+    FROZEN_COLS:    5
   },
   "בדיקות_דם": {
     FROZEN_ROWS:    4,
     HEADER_ROW:     4,
-    FIRST_DATA_ROW: 5
+    FIRST_DATA_ROW: 5,
+    GROUP:          "א1",
+    FROZEN_COLS:    0
   },
   "בדיקות_גנטיות": {
     FROZEN_ROWS:    4,
     HEADER_ROW:     4,
-    FIRST_DATA_ROW: 5
+    FIRST_DATA_ROW: 5,
+    GROUP:          "א1",
+    FROZEN_COLS:    0
   },
   "הנחיות_רפואיות_ומשימות": {
     FROZEN_ROWS:    4,
     HEADER_ROW:     4,
-    FIRST_DATA_ROW: 5
+    FIRST_DATA_ROW: 5,
+    GROUP:          "א1",
+    FROZEN_COLS:    0
   },
   // [Task 185] גליון למידה חדש ל-S10 — שורה אחת לכל אירוע (לא לכל מסמך),
   // מחליף בפועל את S10_למידה_רפואי הישן (הגליון וההגדרה שלו הוסרו ב-Task #277)
   "דוגמאות_למידה_S10": {
     FROZEN_ROWS:    4,
     HEADER_ROW:     4,
-    FIRST_DATA_ROW: 5
+    FIRST_DATA_ROW: 5,
+    GROUP:          "א2",
+    FROZEN_COLS:    0
     },
   // [Task 198] טאב ארכיון — מבנה זהה ל-ניהול_מיילים (27 עמודות), לתמיכה
   // בארכוב אמיתי (Move שורות+קבצים, לא רק פילטר תצוגה)
   "ניהול_מיילים_ארכיון": {
     FROZEN_ROWS:    4,
     HEADER_ROW:     4,
-    FIRST_DATA_ROW: 5
+    FIRST_DATA_ROW: 5,
+    GROUP:          "א2",
+    FROZEN_COLS:    1
     },
   // [הרחבה, Task #206] גליון מיפוי_קודים — מערכות גוף + קודי אירוע
   "מיפוי_קודים": {
     FROZEN_ROWS:    4,
     HEADER_ROW:     4,
-    FIRST_DATA_ROW: 5
+    FIRST_DATA_ROW: 5,
+    GROUP:          "א2",
+    FROZEN_COLS:    0
   },
   // [Task #271] גליון פרופיל_מטופל — שורת נתונים אחת (שורה 5), לפי תקן 4-השורות
   "פרופיל_מטופל": {
     FROZEN_ROWS:    4,
     HEADER_ROW:     4,
-    FIRST_DATA_ROW: 5
+    FIRST_DATA_ROW: 5,
+    GROUP:          "א2",
+    FROZEN_COLS:    0
+  },
+  // [Task #290] גליונות פיתוח (ב1, זמניים) — תקן 4-השורות אומת בגליון 30/11/2026
+  "ניהול_משימות": {
+    FROZEN_ROWS:    4,
+    HEADER_ROW:     4,
+    FIRST_DATA_ROW: 5,
+    GROUP:          "ב1",
+    FROZEN_COLS:    0
+  },
+  "מסנכרן_קבצים": {
+    FROZEN_ROWS:    4,
+    HEADER_ROW:     4,
+    FIRST_DATA_ROW: 5,
+    GROUP:          "ב1",
+    FROZEN_COLS:    0
   }
 };
 const SHEETS_MAP = {
