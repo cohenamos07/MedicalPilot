@@ -1,12 +1,15 @@
 /**
  * MedicalPilot — EditorToGitHub.gs
- * @version 100.3 | @updated 31/05/2026 19:12 | @service S10
+ * @version 100.4 | @updated 30/11/2026 20:40 | @service S10
  * @git https://raw.githubusercontent.com/cohenamos07/MedicalPilot/main/src/infrastructure/EditorToGitHub.gs
  * @impacts מנוע סנכרון קוד מהעורך לגיטהאב — דוחף קבצי GAS לריפוזיטורי.
  *          מסנכרן 22 קבצי תשתית + יוצר VERSIONS.md ו-INDEX.md אוטומטית.
  *          תלויות: GITHUB_PAT ב-Script Properties.
  *          נקרא מהתפריט ומ-DevSyncInspector — אינו חלק מזרימת עיבוד אוטומטי.
- * שינוי: [v100.3] הוספת @impacts לכותרת
+ *          [v100.4] Menu_PROD הוסר מרשימת הסנכרון (Task #201 — הקובץ מנוטרל כ-Menu_PROD_DL).
+ * שינוי: [v100.4] Task #201 — הוסרו הרשומה של Menu_PROD ב-_getFilesList ו-testSyncMenuProd.
+ *                   אומת: diff מדויק מול העורך, node --check.
+ *         [v100.3] הוספת @impacts לכותרת
  *         [v100.2] הוספת S08_Validate, S08_Sidebar, COLUMN_MAP, S06, S07, QA_Tests,
  *                  DevSyncInspector, S_Scheduler לרשימת הסנכרון
  *         [v100.2] pushVersionsFile — יצירת VERSIONS.md אוטומטית אחרי כל סנכרון
@@ -128,7 +131,6 @@ function _getFilesList() {
     { name: "GitToEditor",        path: "src/infrastructure/GitToEditor.gs" },
     { name: "Main",               path: "src/infrastructure/Main.gs" },
     { name: "Menu_LAB",           path: "src/infrastructure/Menu_LAB.gs" },
-    { name: "Menu_PROD",          path: "src/infrastructure/Menu_PROD.gs" },
     { name: "Mod_Brain_OCR",      path: "src/infrastructure/Mod_Brain_OCR.gs" },
     { name: "Mod_Ingestion",      path: "src/infrastructure/Mod_Ingestion.gs" },
     { name: "NetworkDiagnostics", path: "src/infrastructure/NetworkDiagnostics.gs" },
@@ -280,7 +282,6 @@ function _extractVersionLine(source) {
 
 function testSyncIngestion()      { syncEditorFileToGitHub("Mod_Ingestion",      "src/infrastructure/Mod_Ingestion.gs"); }
 function testSyncMenuLab()        { syncEditorFileToGitHub("Menu_LAB",            "src/infrastructure/Menu_LAB.gs"); }
-function testSyncMenuProd()       { syncEditorFileToGitHub("Menu_PROD",           "src/infrastructure/Menu_PROD.gs"); }
 function testSyncMain()           { syncEditorFileToGitHub("Main",                "src/infrastructure/Main.gs"); }
 function testSyncGitHubSync()     { syncEditorFileToGitHub("GitHubSync",          "src/infrastructure/GitHubSync.gs"); }
 function testSyncEditorToGitHub() { syncEditorFileToGitHub("EditorToGitHub",      "src/infrastructure/EditorToGitHub.gs"); }
