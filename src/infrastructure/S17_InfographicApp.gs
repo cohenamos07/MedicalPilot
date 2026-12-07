@@ -1,6 +1,6 @@
 /**
  * @file        S17_InfographicApp.gs
- * @version 1.8.0 | @updated 30/11/2026 20:05 | @service S17
+ * @version 1.9.0 | @updated 07/12/2026 20:25 | @service S17
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S17_InfographicApp.gs
  * @description יישום האינפוגרפיקה לרופא (Task #260) — צד השרת. בונה את נתוני
  *              התצוגה מהקודים בלבד (לא מקריאת המסמך): כל שורות יומן_מצב_רפואי,
@@ -40,6 +40,12 @@
  *              [v1.7.0] היסטוריה ורקע (Task #271 ב1): s17_buildPayload מוסיפה לכל רשומה
  *              itemStatus (Item_Status) ו-relation (Family_Relation) — לאריחי IPS בלשונית
  *              מצב נוכחי ולאזור "היסטוריה ורקע" במצב אירוע (App_Infographic.html v1.7.0).
+ *              [v1.9.0] אייקון לפי סוג הנחיה (INS00-INS09, Task #252). ייצוא קובץ HTML עצמאי לרופא
+ *              (s17_exportSnapshotForDoctor, Task #260). Task #296 — הפרופיל נקרא מהגליון פרופיל_מטופלים_מטפלים
+ *              (הרשומה הראשונה מסוג מטופל; פרופיל_מטופל נמחק). "שלח לרופא": שורות שסומנו ← סינון (מטפל / בן
+ *              משפחה, פעיל, אימייל) ← חלון אישור ← קובץ אחד לכל תחום פתיחה (בלי קישורי מקור, פתיחה בהיסטוריה
+ *              לפי ההתמחות הראשונה) ← טיוטה בג'ימייל לכל נמען. Task #260 (מדריך) — גוף המייל: הוראות פתיחה,
+ *              הפניה ללשונית המדריך ושאלות משוב, ב-HTML מימין לשמאל + טקסט פשוט לגיבוי.
  * @impacts     קריאה בלבד: יומן_מצב_רפואי ובדיקות_דם (כל השורות משורה 5, עמודות
  *              לפי שם הכותרת בשורה 4), מיפוי_קודים (בלוקים: איברים A, קוד אירוע E,
  *              התמחות J, חומרה O, ודאות Y, מצב איבר AD, צד AI, מאפייני מעבדה BG,
@@ -68,39 +74,26 @@
  *              יומן_מצב_רפואי — עמודה Secondary_Organs.
  *              [v1.7.0] קריאה בלבד נוספת: יומן_מצב_רפואי — עמודות Item_Status ו-Family_Relation
  *              (לפי שם הכותרת בשורה 4).
+ *              [v1.9.0] כתיבה: פרופיל_מטופלים_מטפלים — עמודת Last_Sent בשורת נמען שנוצרה לו טיוטה; טיוטות
+ *              בג'ימייל (שירות Gmail המתקדם, הרשאת gmail.modify הקיימת); קובץ HTML בתיקיית הגליון (ייצוא ידני).
+ *              קריאה בלבד נוספת: פרופיל_מטופלים_מטפלים (במקום פרופיל_מטופל).
  * @callers     יישום ווב (doGet) | אייקון בגליון יומן_אירועים_רפואי, תא E2
  *              (runInfographicAppIconEvents) | הרצה ידנית מהעורך
  *              (setupInfographicAppIconEvents) | App_Infographic.html
  *              (s17_include, בתבנית)
  *              [v1.8.0] setupInfographicAppIconEvents מפנה ל-setupSheetStructure (ViewEngine.gs, Task #290)
+ *              [v1.9.0] אייקון "שלח לרופא" בגליון פרופיל_מטופלים_מטפלים (s17_sendInfographicToSelected) |
+ *              הרצה ידנית מהעורך (s17_exportSnapshotForDoctor)
  * @functions   doGet | s17_renderPage | runInfographicAppIconEvents |
  *              setupInfographicAppIconEvents | s17_include | s17_readCatalogBlock |
  *              s17_buildCatalogs | s17_dateToTs | s17_loadIcons | s17_buildPayload |
  *              s17_buildLab | [v1.3.0] s17_readSheetObjects | s17_buildNow |
  *              s17_buildGen | [v1.4.0] s17_buildProfile | [v1.5.0] s17_countSourceDocs |
  *              [v1.6.0] s17_readOrganLinks
- * @changes     [v1.8.0] Task #290 — setupInfographicAppIconEvents הופנתה לתוכנית האחת
- *              (setupSheetStructure ביומן_אירועים_רפואי, ViewEngine.gs) — אייקון האינפוגרפיקה מוצב
- *              לפי מפת ההצבה. הקבועים S17_EVENTS_ICON_COL/ROW/LABEL נשארו בקובץ. אומת: diff מדויק
- *              מול העורך, node --check.
- * @changes     [v1.7.0] Task #271 ב1 — s17_buildPayload: לכל רשומה נוספו rec.itemStatus ו-rec.relation
- *              (עמודות 31-32, לפי שם הכותרת). קריאה בלבד. אומת: diff מדויק מול העורך, node --check,
- *              ובדיקה בפועל (אריחי IPS: חיסונים לא תועד, gastric band חלף, non-smoker נשלל,
- *              היסטוריה משפחתית 16 לפי קרבה).
- * @changes     [v1.6.0] Task #269 שלב 8 — נוספה s17_readOrganLinks; s17_buildLab — איבר מטרה
- *              ואיברי ייחוס לכל בדיקה בירושה; s17_buildPayload — rec.secondary. קריאה בלבד.
- *              אומת: diff מדויק מול העורך, node --check, ובדיקה בפועל (סמן לבלב ×3 → ייחוס כליות).
- *              [v1.5.0] Task #283 — נוספה s17_countSourceDocs; s17_buildNow מחזירה docCount
- *              (מסמכים שנבדקו, לאזורי "לא תועד"). קריאה בלבד. אומת: diff מדויק מול העורך,
- *              node --check, ובדיקה בפועל (נבדקו 38).
- *              [v1.4.0] Task #271 שלב א — נוספה s17_buildProfile (מין, שנת לידה, גיל,
- *              סימון הדגמה מהגליון פרופיל_מטופל); s17_buildPayload מחזיר profile.
- *              קריאה בלבד. אומת: diff מדויק מול העורך, node --check, ובדיקה בפועל (♂ 66 הדגמה).
- *              [v1.3.0] Task #260 שלב 4 — נוספו s17_readSheetObjects, s17_buildNow
- *              (לשונית מצב נוכחי) ו-s17_buildGen (לשונית גנטיקה); s17_buildPayload
- *              מחזיר now ו-gen ומזהה requested="gen". קריאה בלבד.
- *              [v1.2.0] Task #260 שלב 3 — נוספה s17_buildLab (נתוני המעבדה ללשונית
- *              מעבדה) ו-requested="lab" לפתיחה ישירה משורת מעבדה בגליון.
+ *              [v1.9.0] s17_exportSnapshotForDoctor | s17_buildSnapshotHtml | s17_stripSourceLinks |
+ *              s17_sendInfographicToSelected | s17_createDraftWithHtml (+ S17_PROFILE_SHEET_NAME, S17_SEND_TYPES,
+ *              S17_GMAIL_DRAFTS_URL)
+ * @changes     [v1.9.0] Task #260 (+ #252, #296) — ייצוא לרופא, שליחה מגליון האנשים, מייל מימין לשמאל עם משוב
  */
 
 // ══════════════════════════════════════════════════════════════════
@@ -162,9 +155,14 @@ const S17_DIALOG_WIDTH         = 1400;  // הגליון מקטין אוטומט�
 const S17_DIALOG_HEIGHT        = 900;
 
 // בניית דף התצוגה — משותף ליישום הווב (web) ולחלון בתוך הגליון (dialog)
-function s17_renderPage(docKey, hostMode) {
-  const payload = s17_buildPayload(docKey || "");
-  payload.hostMode = hostMode;
+// [Task #296] opts (לא חובה): payload — נתונים שכבר נבנו (קובץ לנמענים — נבנים פעם אחת);
+// openSpecialty — קוד SPEC לפתיחה בלשונית היסטוריה מסוננת; recipientMode — קובץ לנמען חיצוני.
+function s17_renderPage(docKey, hostMode, opts) {
+  opts = opts || {};
+  const payload = opts.payload || s17_buildPayload(docKey || "");
+  payload.hostMode      = hostMode;
+  payload.openSpecialty = opts.openSpecialty || "";
+  payload.recipientMode = !!opts.recipientMode;
   const template = HtmlService.createTemplateFromFile("App_Infographic");
   // הגנה מפני סגירת תגית script בתוך הנתונים
   template.dataJson = JSON.stringify(payload).replace(/</g, "\\u003c");
@@ -543,15 +541,18 @@ function s17_buildGen(ss) {
   return { traits: traits };
 }
 
-// [Task #271] פרופיל המטופל (שלב א) — מין ושנת לידה מהגליון פרופיל_מטופל (שורה 5).
+// [Task #271] פרופיל המטופל (שלב א) — מין ושנת לידה.
+// [Task #296] מהגליון פרופיל_מטופלים_מטפלים — הרשומה הראשונה מסוג "מטופל" (המבנה תומך בכמה מטופלים;
+// ב-POC — מטופל אחד). עמודה Sex (ו-Patient_Sex של הגליון הישן כגיבוי).
 // הגיל מחושב לפי השנה הנוכחית. ערך מין שאינו M/F, או שנה לא תקינה — נחשבים "לא תועד".
 // demo=true כשמקור הנתון "הדגמה" — מסומן בתצוגה. גליון חסר — כל השדות ריקים. קריאה בלבד.
-const S17_PROFILE_SHEET_NAME = "פרופיל_מטופל";
+const S17_PROFILE_SHEET_NAME = "פרופיל_מטופלים_מטפלים";
 
 function s17_buildProfile(ss) {
   const rows = s17_readSheetObjects(ss, S17_PROFILE_SHEET_NAME);
-  const r = rows.length ? rows[0] : {};
-  const sexRaw = (r["Patient_Sex"] || "").toUpperCase();
+  const patients = rows.filter(function(x) { return (x["Person_Type"] || "") === "מטופל"; });
+  const r = patients.length ? patients[0] : (rows.length && !rows[0]["Person_Type"] ? rows[0] : {});
+  const sexRaw = (r["Sex"] || r["Patient_Sex"] || "").toUpperCase();
   const sex = (sexRaw === "M" || sexRaw === "F") ? sexRaw : "";
   const year = parseInt(r["Birth_Year"], 10);
   const thisYear = new Date().getFullYear();
@@ -676,6 +677,8 @@ function s17_buildPayload(requestedDocKey) {
   now.meds.concat(now.instructions).forEach(function(x) {
     if (x.system && iconMap[x.system]) keySet[x.system] = true;
   });
+  // [Task #252] אייקון סוג ההנחיה (INS00-INS09, שם הקובץ = הקוד) — בתיקיית אייקונים_רפואיים
+  now.instructions.forEach(function(x) { if (x.code && iconMap[x.code]) keySet[x.code] = true; });
   // [שלב 4] גנטיקה — תכונות, ואייקון מערכת לכל אחת
   const gen = s17_buildGen(ss);
   gen.traits.forEach(function(t) { if (t.system && iconMap[t.system]) keySet[t.system] = true; });
@@ -718,4 +721,272 @@ function s17_buildPayload(requestedDocKey) {
     profile:     s17_buildProfile(ss),   // [Task #271] פרופיל מטופל — פס עליון ובחירת דמות הגוף
     builtAt:     Utilities.formatDate(new Date(), "Asia/Jerusalem", "dd/MM/yyyy HH:mm")
   };
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #260 סעיף ה] קובץ תמונת מצב של האינפוגרפיקה — לשיתוף עם רופא
+// שאינו מחובר למערכת. בונה את דף התצוגה המלא (s17_renderPage במצב web —
+// בלי כפתור "סגור") ושומר אותו כקובץ HTML עצמאי בתיקייה של הגליון.
+// הנתונים והאייקונים מוטמעים בקובץ — אין טעינה חיצונית ואין קריאה לשרת.
+// כל הרצה יוצרת קובץ חדש עם תאריך ושעה בשם (לא דורסת קובץ קודם).
+// קריאה בלבד מהגליונות — לא כותבת לשום גליון.
+// שימוש: הרץ מהעורך את s17_exportSnapshotForDoctor → קישור לקובץ ביומן הביצוע.
+// ══════════════════════════════════════════════════════════════════
+
+function s17_exportSnapshotForDoctor() {
+  const tag = "[T260-SNAPSHOT] ";
+  try {
+    const stamp = Utilities.formatDate(new Date(), "Asia/Jerusalem", "dd-MM-yyyy_HHmm");
+    // [Task #296] בניית הקובץ — בפונקציה המשותפת (גם לשליחה לנמענים). כאן: כל הנתונים, עם קישורי המקור
+    const html = s17_buildSnapshotHtml(null, "", false, stamp);
+    if (!html) { Logger.log(tag + "❌ דף התצוגה נבנה ריק — לא נשמר קובץ"); return; }
+
+    const ssFile  = DriveApp.getFileById(S17_SPREADSHEET_ID);
+    const parents = ssFile.getParents();
+    const folder  = parents.hasNext() ? parents.next() : DriveApp.getRootFolder();
+    const name    = "MedicalPilot_אינפוגרפיקה_" + stamp + ".html";
+    const file    = folder.createFile(name, html, MimeType.HTML);
+
+    Logger.log(tag + "✅ נשמר: " + name);
+    Logger.log(tag + "תיקייה: " + folder.getName());
+    Logger.log(tag + "גודל: " + Math.round(html.length / 1024) + " KB");
+    Logger.log(tag + "קישור: " + file.getUrl());
+  } catch (e) {
+    Logger.log(tag + "❌ שגיאה: " + e.message);
+  }
+}
+
+// [Task #296] בניית קובץ HTML עצמאי של האינפוגרפיקה — משותף לייצוא מהעורך ולשליחה לנמענים.
+// payload — נתונים שכבר נבנו (null = בנייה עכשיו); openSpecialty — קוד SPEC לסינון הפתיחה
+// (ריק = בלי סינון); recipientMode — קובץ לנמען (בלי קישורי מקור, הערה בתחתית).
+// כותרת לשונית ו-viewport — בקובץ עצמאי אין את הגדרות החלון של HtmlService.
+function s17_buildSnapshotHtml(payload, openSpecialty, recipientMode, stamp) {
+  let html = s17_renderPage("", "web", {
+    payload: payload, openSpecialty: openSpecialty, recipientMode: recipientMode
+  }).getContent();
+  if (!html) return "";
+  const charsetTag = '<meta charset="utf-8">';
+  if (html.indexOf(charsetTag) !== -1) {
+    html = html.replace(charsetTag, charsetTag +
+      '\n<meta name="viewport" content="width=device-width, initial-scale=1">' +
+      '\n<title>MedicalPilot — אינפוגרפיקה ' + stamp + '</title>');
+  } else {
+    Logger.log("[S17] ⚠️ לא נמצאה תגית charset — הקובץ נבנה בלי כותרת לשונית");
+  }
+  return html;
+}
+
+// [Task #296] הסרת קישורי מסמכי המקור (דרייב / מסמכי גוגל) מהנתונים — בקובץ לנמען חיצוני
+// קישור כזה נפתח כ"אין גישה" וחושף את שם המסמך בבקשת הגישה. רק שדות url / sourceUrl.
+// מחזירה את מספר הקישורים שהוסרו. משנה את האובייקט שהתקבל.
+function s17_stripSourceLinks(obj) {
+  let removed = 0;
+  (function walk(o) {
+    if (Array.isArray(o)) { o.forEach(walk); return; }
+    if (!o || typeof o !== "object") return;
+    Object.keys(o).forEach(function(k) {
+      const v = o[k];
+      if ((k === "url" || k === "sourceUrl") && typeof v === "string" && /google\.com/.test(v)) {
+        o[k] = ""; removed++;
+      } else if (v && typeof v === "object") {
+        walk(v);
+      }
+    });
+  })(obj);
+  return removed;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #296] אייקון "שלח לרופא" בגליון פרופיל_מטופלים_מטפלים — שיתוף "תיק לפני תור".
+// מסמנים שורה אחת או יותר של נמענים ולוחצים על האייקון:
+//   (1) רק מטפל / בן משפחה, פעיל = כן, עם אימייל — השאר מדולגים עם סיבה.
+//   (2) חלון אישור עם רשימת הנמענים ותחום הפתיחה של כל אחד (ההתמחות הראשונה בעמודה Specialties).
+//   (3) הנתונים נבנים פעם אחת, בלי קישורי מקור; קובץ אחד לכל תחום פתיחה שונה.
+//   (4) טיוטה בג'ימייל לכל נמען עם הקובץ מצורף (שירות Gmail המתקדם — הרשאה קיימת). לא נשלח —
+//       עמוס בודק ולוחץ "שלח" בעצמו.
+//   (5) Last_Sent לכל נמען שנוצרה לו טיוטה; הודעת סיכום.
+// ══════════════════════════════════════════════════════════════════
+const S17_SEND_TYPES = ["מטפל", "בן משפחה"];
+const S17_GMAIL_DRAFTS_URL = "https://mail.google.com/mail/#drafts";
+
+function s17_sendInfographicToSelected() {
+  const ui = SpreadsheetApp.getUi();
+  try {
+    const ss    = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getActiveSheet();
+    if (sheet.getName() !== S17_PROFILE_SHEET_NAME) {
+      ui.alert("שליחה לרופא", "הפעולה זמינה רק בגליון " + S17_PROFILE_SHEET_NAME + ".", ui.ButtonSet.OK);
+      return;
+    }
+
+    // השורות שסומנו (גם כמה טווחים), משורת הנתונים הראשונה והלאה
+    const marked = {};
+    const rangeList = sheet.getActiveRangeList();
+    const ranges = rangeList ? rangeList.getRanges() : [sheet.getActiveRange()];
+    const lastRow = sheet.getLastRow();
+    ranges.forEach(function(r) {
+      for (let i = r.getRow(); i < r.getRow() + r.getNumRows() && i <= lastRow; i++) {
+        if (i >= S17_FIRST_DATA_ROW) marked[i] = true;
+      }
+    });
+    const rows = Object.keys(marked).map(Number).sort(function(a, b) { return a - b; });
+    if (!rows.length) {
+      ui.alert("שליחה לרופא", "יש לסמן שורה אחת או יותר של נמענים (משורה " + S17_FIRST_DATA_ROW +
+        " והלאה) ואז ללחוץ על האייקון.", ui.ButtonSet.OK);
+      return;
+    }
+
+    const lastCol = sheet.getLastColumn();
+    const headers = sheet.getRange(S17_HEADER_ROW, 1, 1, lastCol).getValues()[0];
+    const col = function(name) { return headers.indexOf(name); };
+    const need = ["Person_Type", "Full_Name", "Email", "Specialties", "Active", "Last_Sent"];
+    const missing = need.filter(function(n) { return col(n) === -1; });
+    if (missing.length) {
+      ui.alert("שליחה לרופא", "חסרות עמודות בגליון: " + missing.join(", "), ui.ButtonSet.OK);
+      return;
+    }
+    const block = sheet.getRange(rows[0], 1, rows[rows.length - 1] - rows[0] + 1, lastCol).getValues();
+
+    // שם התמחות → קוד SPEC לפי הקטלוג
+    const specByName = {}, specName = {};
+    s17_readCatalogBlock(ss.getSheetByName(S17_CODE_MAP_SHEET_NAME), S17_MAP_COL_SPECIALTY).forEach(function(o) {
+      if (o.name) specByName[o.name] = o.code;
+      specName[o.code] = o.name || o.code;
+    });
+
+    const recipients = [], skipped = [];
+    rows.forEach(function(r) {
+      const v = block[r - rows[0]];
+      const type  = String(v[col("Person_Type")] || "").trim();
+      const name  = String(v[col("Full_Name")] || "").trim();
+      const email = String(v[col("Email")] || "").trim();
+      const active = String(v[col("Active")] || "").trim();
+      const label = "שורה " + r + (name ? " (" + name + ")" : "");
+      if (S17_SEND_TYPES.indexOf(type) === -1) { skipped.push(label + " — סוג רשומה: " + (type || "ריק")); return; }
+      if (active !== "כן") { skipped.push(label + " — לא פעיל"); return; }
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { skipped.push(label + " — אין אימייל תקין"); return; }
+      const first = String(v[col("Specialties")] || "").split(",")[0].trim();
+      recipients.push({ row: r, name: name, email: email, spec: specByName[first] || "", specText: first });
+    });
+
+    if (!recipients.length) {
+      ui.alert("שליחה לרופא", "אין נמענים מתאימים בשורות שסומנו.\n\n" + skipped.join("\n"), ui.ButtonSet.OK);
+      return;
+    }
+
+    const confirmText = "תיווצר טיוטה בג'ימייל לכל נמען, עם קובץ האינפוגרפיקה מצורף (בלי קישורים למסמכי המקור). " +
+      "שום דבר לא נשלח — הבדיקה והשליחה מהטיוטות.\n\n" +
+      recipients.map(function(x) {
+        return "• " + (x.name || x.email) + " <" + x.email + "> — נפתח בתחום: " + (x.spec ? x.specText : "ללא סינון");
+      }).join("\n") +
+      (skipped.length ? "\n\nידולגו:\n" + skipped.join("\n") : "") + "\n\nלהמשיך?";
+    if (ui.alert("שליחה לרופא — אישור", confirmText, ui.ButtonSet.YES_NO) !== ui.Button.YES) {
+      ss.toast("בוטל — לא נוצרו טיוטות", "שליחה לרופא", 4);
+      return;
+    }
+
+    ss.toast("בונה את קובץ האינפוגרפיקה…", "שליחה לרופא", 30);
+    const now      = new Date();
+    const stamp    = Utilities.formatDate(now, "Asia/Jerusalem", "dd-MM-yyyy_HHmm");
+    const dateText = Utilities.formatDate(now, "Asia/Jerusalem", "dd/MM/yyyy");
+    const sentText = Utilities.formatDate(now, "Asia/Jerusalem", "dd/MM/yyyy HH:mm");
+    const fileName = "MedicalPilot_Infographic_" + stamp + ".html";
+
+    const payload = s17_buildPayload("");
+    const links = s17_stripSourceLinks(payload);
+    const htmlBySpec = {};
+    const done = [], failed = [];
+    recipients.forEach(function(x) {
+      try {
+        if (!htmlBySpec.hasOwnProperty(x.spec)) htmlBySpec[x.spec] = s17_buildSnapshotHtml(payload, x.spec, true, stamp);
+        // [Task #260] נוסח המייל — הוראות פתיחה, הפניה למדריך ושאלות משוב (בלי מספור ובלי אנגלית —
+        // מונע היפוך כיוון בתצוגה). מוצג מיושר לימין דרך גרסת ה-HTML (s17_createDraftWithHtml).
+        const body = "שלום" + (x.name ? " " + x.name : "") + ",\n\n" +
+          "מצורף קובץ אינפוגרפיקה עם סיכום המידע הרפואי שלי.\n\n" +
+          "איך פותחים את הקובץ:\n" +
+          "א. לא ללחוץ על הקובץ בתוך המייל — בתצוגה המקדימה של הדואר הוא עלול להופיע כקוד.\n" +
+          "ב. להוריד את הקובץ, רצוי במחשב או בטאבלט — בשלב זה הצפייה בטלפון אינה נתמכת בצורה מיטבית. " +
+          "במחשב: לעמוד עם העכבר על הקובץ וללחוץ על החץ למטה (הורדה). בטאבלט: ללחוץ על סמל ההורדה.\n" +
+          "ג. לפתוח את הקובץ שהורד בדפדפן אינטרנט: במחשב — בתיקיית ההורדות, לחיצה כפולה על הקובץ. " +
+          "בטאבלט — מתיקיית ההורדות, \"פתח באמצעות\" ← הדפדפן.\n\n" +
+          (x.spec ? "הקובץ נפתח בלשונית היסטוריה, מסונן לתחום: " + specName[x.spec] + " — אפשר לשנות את הסינון.\n" : "") +
+          "בתוך הקובץ יש לשונית \"מדריך\" — הסבר על המסך, הסימנים ואמינות הנתונים.\n" +
+          "מסמכי המקור זמינים לפי בקשה.\n" +
+          "הנתונים נכונים לתאריך " + dateText + ".\n\n" +
+          "אשמח למשוב קצר:\n" +
+          "א. כמה זמן לקח לך להבין את התמונה הכללית — ובאיזו לשונית?\n" +
+          "ב. איזה מידע חסר לך כדי להתכונן לביקור שלי?\n" +
+          "ג. איזה סימן, צבע או אייקון לא היה ברור?\n" +
+          "ד. האם היית מעדיף/ה לקבל תיק כזה במקום מסמכים לפני תור — ולמה?\n\n" +
+          "אם הקובץ לא הגיע או לא נפתח — אשמח לדעת (מערכות דואר של בתי חולים חוסמות לפעמים קבצים מסוג זה).\n\n" +
+          "בברכה";
+        s17_createDraftWithHtml(x.email, "MedicalPilot — סיכום מידע רפואי באינפוגרפיקה (" + dateText + ")",
+          body, fileName, htmlBySpec[x.spec]);
+        sheet.getRange(x.row, col("Last_Sent") + 1).setValue(sentText + " · " + fileName);
+        done.push(x);
+      } catch (err) {
+        Logger.log("[S17-SEND] ❌ " + x.email + ": " + err.toString());
+        failed.push((x.name || x.email) + " — " + err.message);
+      }
+    });
+
+    Logger.log("[S17-SEND] טיוטות: " + done.length + " | כשלים: " + failed.length + " | קישורי מקור שהוסרו: " + links +
+      " | קבצים שנבנו: " + Object.keys(htmlBySpec).length);
+    ui.alert("שליחה לרופא — סיכום",
+      "נוצרו " + done.length + " טיוטות בג'ימייל (תיקיית \"טיוטות\"):\n" +
+      done.map(function(x) { return "• " + (x.name || x.email); }).join("\n") +
+      (failed.length ? "\n\nנכשלו:\n" + failed.join("\n") : "") +
+      (skipped.length ? "\n\nדולגו:\n" + skipped.join("\n") : "") +
+      "\n\nהטיוטות: " + S17_GMAIL_DRAFTS_URL + "\nיש לבדוק כל טיוטה ולשלוח ממנה.", ui.ButtonSet.OK);
+  } catch (e) {
+    Logger.log("[S17-SEND] שגיאה: " + e.toString());
+    ui.alert("שגיאה בשליחה לרופא: " + e.message);
+  }
+}
+
+// [Task #296] טיוטה בג'ימייל עם קובץ HTML מצורף — שירות Gmail המתקדם (הרשאת gmail.modify הקיימת).
+// הודעת MIME: גוף טקסט בעברית (UTF-8) + צרופה; שם הקובץ באנגלית — נשמר נכון בכל תוכנת דואר.
+// [Task #260] גוף ההודעה בשתי גרסאות (multipart/alternative): HTML מימין לשמאל — מוצג מיושר לימין בכל
+// תוכנת דואר; טקסט פשוט עם סימן כיוון מימין לשמאל בתחילת כל שורה — גיבוי לתוכנה שלא מציגה HTML.
+// ה-HTML נבנה מאותו טקסט (שורה = <br>), כך שהנוסח נכתב פעם אחת בלבד.
+function s17_createDraftWithHtml(to, subject, bodyText, fileName, html) {
+  const utf8 = Utilities.Charset.UTF_8;
+  const wrap = function(b64) { return b64.replace(/.{1,76}/g, "$&\r\n"); };
+  const boundary = "mp_" + Utilities.getUuid();
+  const altBoundary = "mpa_" + Utilities.getUuid();
+  const escHtml = function(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); };
+  const plainText = bodyText.split("\n").map(function(l) { return l ? "\u200F" + l : l; }).join("\n");
+  const bodyHtml = '<div dir="rtl" style="direction:rtl;text-align:right;font-family:Arial,sans-serif;' +
+    'font-size:14px;line-height:1.6">' + escHtml(bodyText).split("\n").join("<br>") + "</div>";
+  const mime = [
+    "To: " + to,
+    "Subject: =?UTF-8?B?" + Utilities.base64Encode(subject, utf8) + "?=",
+    "MIME-Version: 1.0",
+    'Content-Type: multipart/mixed; boundary="' + boundary + '"',
+    "",
+    "--" + boundary,
+    'Content-Type: multipart/alternative; boundary="' + altBoundary + '"',
+    "",
+    "--" + altBoundary,
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    wrap(Utilities.base64Encode(plainText, utf8)),
+    "--" + altBoundary,
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    wrap(Utilities.base64Encode(bodyHtml, utf8)),
+    "--" + altBoundary + "--",
+    "",
+    "--" + boundary,
+    'Content-Type: text/html; charset=UTF-8; name="' + fileName + '"',
+    'Content-Disposition: attachment; filename="' + fileName + '"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    wrap(Utilities.base64Encode(html, utf8)),
+    "--" + boundary + "--",
+    ""
+  ].join("\r\n");
+  return Gmail.Users.Drafts.create({ message: { raw: Utilities.base64EncodeWebSafe(mime, utf8) } }, "me");
 }
