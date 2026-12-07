@@ -2068,7 +2068,9 @@ function task213g_setupClassificationDropdowns() {
 // בכל שאר הגליון.
 // ══════════════════════════════════════════════════════════════════
 
-function onEdit(e) {
+// [Task #296] נוטרל — onEdit אחד בלבד בפרויקט (ViewEngine.gs), והוא קורא ל-_labJournal_autoFillClassificationCode.
+// שתי פונקציות באותו שם — רק אחת רצה בפועל, ולכן "מצב הוספה" של #296 לא פעל. נשאר כקוד מת עד סוף הפיתוח.
+function onEdit_DL_Task213(e) {
   try {
     _labJournal_autoFillClassificationCode(e);
   } catch (err) {
@@ -2900,4 +2902,1328 @@ function qa271_createProfileSheet() {
 
   Logger.log("✅ " + SHEET_NAME + " — " + totalCols + " עמודות (" + headers.join(" | ") +
     "), כותרת בשורה " + headerRow + ", " + cfg.FROZEN_ROWS + " שורות הוקפאו. שורת נתונים: " + dataRow);
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #280] אימות שורות ממתינות ביומן_אירועים_רפואי — תוכנית זמנית
+// Claude בדק כל שורה מול מסמך המקור; עמוס אישר את טבלת הסבב.
+// כל פריט: File_ID + תחילת התקציר (זיהוי השורה — לא לפי מספר שורה),
+// set = ערכים לכתיבה לפי מספר עמודה, ובסוף Validation_Status="מאומת".
+// הגנות (פריט שנכשל באחת מהן — מדולג כולו, בלי כתיבה חלקית):
+//   (1) רק עמודות מורשות: B סוג אירוע, C מערכת, E תקציר. H נכתב רק כ"מאומת".
+//   (2) B — רק ערך שקיים בקטלוג קודי האירוע (מיפוי_קודים, Raw_Value).
+//   (3) C — רק אחת מ-15 מערכות הגוף כפי שהן כתובות במיפוי_קודים (SYS00-SYS14).
+//   (4) השורה אותרה פעם אחת בדיוק, ועדיין לא חולצה (Extraction_Status ריק).
+//   (5) אחרי הכתיבה — קריאה חוזרת והשוואה לכל תא.
+// לא נוגעת בשום גליון אחר ובשום עמודה אחרת.
+// הרצה: קודם qa280_previewBatchN (בלי כתיבה), אחר כך qa280_applyBatchN.
+// למחוק בסוף הפיתוח (#238).
+// ══════════════════════════════════════════════════════════════════
+
+const QA280_SHEET        = "יומן_אירועים_רפואי";
+const QA280_COL_TYPE     = 2;   // B — Event_Type
+const QA280_COL_SYSTEM   = 3;   // C — Medical_System
+const QA280_COL_SUMMARY  = 5;   // E — Summary
+const QA280_COL_VALID    = 8;   // H — Validation_Status
+const QA280_COL_EXTRACT  = 9;   // I — Extraction_Status
+const QA280_COL_FILE_ID  = 12;  // L — File_ID
+const QA280_ALLOWED_COLS = [QA280_COL_TYPE, QA280_COL_SYSTEM, QA280_COL_SUMMARY];
+
+const QA280_BATCH1 = [
+  { rowHint: 16, fileId: "1AF7xmVZu5Wa8OVdgxh0B6iPnFKvQ2AlN", summaryStart: "FERRITIN: 15.1 ng/mL",
+    set: { 3: "מערכת הדם וכלי הדם" } },
+  { rowHint: 30, fileId: "1HtaF5FM2m1wzCS7Irc5K1UD85ORSSnaz", summaryStart: "IRON: 29 ug/dL",
+    set: { 3: "מערכת הדם וכלי הדם" } },
+  { rowHint: 31, fileId: "1VjdQPTUXJVW-e9MqdO1Pho7-HxTgWZA3", summaryStart: "CREATININE-U SAMPLE: 186.50 mg/dL",
+    set: { 3: "מערכת השתן",
+           5: "CREATININE-U SAMPLE: 186.50 mg/dL. MICROALBUMIN-U SAMP: 10.83 mg/L. MICROALBUMIN/CREAT: 5.81 mg/gr (טווח נורמה: 0-30)." } },
+  { rowHint: 33, fileId: "1zFZR35ay4v2s6dEQNKbje0aFkgayCQq_", summaryStart: "HEMOGLOBIN A1C %: 6.2%",
+    set: { 3: "המערכת האנדוקרינית" } },
+  { rowHint: 34, fileId: "1SMxR2hLch-qqmQ2nPSQnYmMkpRrp415h", summaryStart: "FERRITIN: 50.5 ng/mL",
+    set: { 3: "מערכת הדם וכלי הדם" } }
+];
+
+function qa280_previewBatch1() { _qa280_runBatch("סבב 1", QA280_BATCH1, true);  }
+function qa280_applyBatch1()   { _qa280_runBatch("סבב 1", QA280_BATCH1, false); }
+
+function _qa280_runBatch(batchName, items, dryRun) {
+  const ss    = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(QA280_SHEET);
+  if (!sheet) { Logger.log("[QA280] ❌ הגליון " + QA280_SHEET + " לא נמצא"); return; }
+
+  // ערכים מותרים — נקראים מהקטלוג החי בכל הרצה
+  const systemNames = {};
+  const sysMap = _codeMap_buildLookup(CODE_MAP_TYPE_BODY_SYSTEM);
+  Object.keys(sysMap).forEach(function(code) { systemNames[sysMap[code]] = code; });
+  const eventTypes = _codeMap_buildLookup(CODE_MAP_TYPE_EVENT);
+  if (Object.keys(systemNames).length !== 15) {
+    Logger.log("[QA280] ❌ עצירה — נקראו " + Object.keys(systemNames).length + " מערכות גוף מהקטלוג (צפוי 15)");
+    return;
+  }
+
+  const firstRow = SHEET_CONFIG[QA280_SHEET].FIRST_DATA_ROW;
+  const lastRow  = sheet.getLastRow();
+  if (lastRow < firstRow) { Logger.log("[QA280] ❌ אין שורות נתונים"); return; }
+  const data = sheet.getRange(firstRow, 1, lastRow - firstRow + 1, QA280_COL_FILE_ID).getValues();
+
+  let done = 0, skipped = 0, cells = 0, verifyFail = 0;
+  items.forEach(function(item) {
+    const tag = "[QA280] " + batchName + " | שורה צפויה " + item.rowHint + " | ";
+
+    // הגנות 1-3 — בדיקת הערכים לפני חיפוש השורה
+    const problems = [];
+    Object.keys(item.set).forEach(function(col) {
+      const c = Number(col), val = item.set[col];
+      if (QA280_ALLOWED_COLS.indexOf(c) === -1) problems.push("עמודה " + c + " אינה מורשית");
+      else if (typeof val !== "string" || !val.trim()) problems.push("ערך ריק בעמודה " + c);
+      else if (c === QA280_COL_SYSTEM && !systemNames[val]) problems.push("\"" + val + "\" אינה מערכת גוף בקטלוג");
+      else if (c === QA280_COL_TYPE && !eventTypes[val]) problems.push("\"" + val + "\" אינו סוג אירוע בקטלוג");
+    });
+    if (problems.length) {
+      Logger.log(tag + "❌ דילוג — " + problems.join("; "));
+      skipped++;
+      return;
+    }
+
+    // הגנה 4 — איתור השורה
+    const matches = [];
+    data.forEach(function(v, i) {
+      const fid     = (v[QA280_COL_FILE_ID - 1] || "").toString().trim();
+      const summary = (v[QA280_COL_SUMMARY - 1] || "").toString().trim();
+      if (fid === item.fileId && summary.indexOf(item.summaryStart) === 0) matches.push({ row: firstRow + i, v: v });
+    });
+    if (matches.length !== 1) {
+      Logger.log(tag + "❌ דילוג — נמצאו " + matches.length + " שורות תואמות (נדרשת אחת)");
+      skipped++;
+      return;
+    }
+    const m = matches[0];
+    if ((m.v[QA280_COL_EXTRACT - 1] || "").toString().trim()) {
+      Logger.log(tag + "❌ דילוג — שורה " + m.row + " כבר חולצה (Extraction_Status מלא)");
+      skipped++;
+      return;
+    }
+
+    const writes = [];
+    Object.keys(item.set).forEach(function(col) {
+      const c = Number(col);
+      const oldVal = (m.v[c - 1] || "").toString();
+      if (oldVal !== item.set[col]) writes.push({ col: c, oldVal: oldVal, newVal: item.set[col] });
+    });
+    if ((m.v[QA280_COL_VALID - 1] || "").toString().trim() !== "מאומת") {
+      writes.push({ col: QA280_COL_VALID, oldVal: (m.v[QA280_COL_VALID - 1] || "").toString(), newVal: "מאומת" });
+    }
+    writes.forEach(function(w) {
+      Logger.log(tag + "שורה " + m.row + " עמודה " + w.col + ": \"" + w.oldVal + "\" → \"" + w.newVal + "\"");
+      if (!dryRun) sheet.getRange(m.row, w.col).setValue(w.newVal);
+    });
+
+    // הגנה 5 — קריאה חוזרת והשוואה
+    if (!dryRun && writes.length) {
+      SpreadsheetApp.flush();
+      writes.forEach(function(w) {
+        const back = (sheet.getRange(m.row, w.col).getValue() || "").toString();
+        if (back !== w.newVal) {
+          Logger.log(tag + "⚠️ אימות נכשל — שורה " + m.row + " עמודה " + w.col + ": נקרא \"" + back + "\"");
+          verifyFail++;
+        }
+      });
+    }
+    cells += writes.length;
+    done++;
+  });
+  Logger.log("[QA280] " + (dryRun ? "🔍 תצוגה מקדימה (לא נכתב דבר)" : "✅ הוחל") + " — " + batchName +
+    ": שורות " + done + ", תאים " + cells + ", דולגו " + skipped +
+    (dryRun ? "" : ", כשלי אימות " + verifyFail));
+}
+
+const QA280_BATCH2 = [
+  { rowHint: 35, fileId: "1VJ9IMTzXoNiGE_v1AHj5lMyTKLThvVyQ", summaryStart: "HEMOGLOBIN A1C %: 5.9% (טווח",
+    set: { 3: "המערכת האנדוקרינית" } },
+  { rowHint: 36, fileId: "1Wt2EqK9iFQv36nRWf4iy0BCTunZIwM1D", summaryStart: "HB: 14.0 gr/dL",
+    set: { 3: "מערכת הדם וכלי הדם",
+           5: "HB: 14.0 gr/dL (טווח נורמה: 14-18); HCT: 40.4% (טווח נורמה: 42-52); RBC: 4.85 *10^6/ul (טווח נורמה: 4.7-6.1); MCV: 83.3 FI (טווח נורמה: 80-94); MCH: 28.9 pg (טווח נורמה: 27-31); MCHC: 34.7 gr/dL (טווח נורמה: 33-37); RDW-CV: 13.7% (טווח נורמה: 11.5-14.5); RDW-SD: 41.7 Fl; WBC: 6.45 *10^3/ul (טווח נורמה: 4.8-10.8); NEUT.abs: 4.77 *10^3/ul (טווח נורמה: 1.9-8); LYMP.abs: 0.99 *10^3/ul (טווח נורמה: 0.9-5.2); MONO.abs: 0.45 *10^3/ul (טווח נורמה: 0.16-1); EOS.abs: 0.20 *10^3/ul (טווח נורמה: 0-0.8); BASO abs: 0.04 *10^3/ul (טווח נורמה: 0-0.2); NEUT%: 74.0%; LYM%: 15.3%; MONO%: 7.0%; EOS %: 3.1%; BASO %: 0.6%; NORMOBLAST.abs: 0.00 *10^3/ul; NORMOBLAST.%: 0%; PLT: 216 *10^3/ul (טווח נורמה: 130-400); MPV: 12.4 FI (טווח נורמה: 7.1-11.1); PCT: 0.2700%" } },
+  { rowHint: 37, fileId: "1ey9nuQ1Au4FNgRnFHVZh1qSIHHT4CFam", summaryStart: "HEMOLYTIC: 0 mg/dL",
+    set: { 3: "מערכת כללית",
+           5: "HEMOLYTIC: 0 mg/dL, ICTERIC: 0 mg/dL, LIPEMIC: 0 mg/dL, GLUCOSE: 127 mg/dL (טווח נורמה: 70-100), UREA: 38.8 mg/dL (טווח נורמה: 17-43), CREATININE: 0.76 mg/dL (טווח נורמה: 0.67-1.17), URIC ACID: 6.0 mg/dL (טווח נורמה: 3.5-7.2), BILIRUBIN TOTAL: 0.49 mg/dL (טווח נורמה: 0.3-1.2), SODIUM: 143 mEq/L (טווח נורמה: 135-145), POTASSIUM: 4.0 mEq/L (טווח נורמה: 3.5-5.1), CALCIUM: 9.3 mg/dL (טווח נורמה: 8.5-10.5), ALK. PHOSPHATASE: 63 U/L (טווח נורמה: 30-120), GOT (AST): 21 U/L (טווח נורמה: 0-35), GPT (ALT): 18 U/L (טווח נורמה: 0-45), IRON: 46 ug/dL (טווח נורמה: 60-160), TRANSFERRIN: 263 mg/dL (טווח נורמה: 200-360), PROTEIN-TOTAL: 6.7 gr/dL (טווח נורמה: 6.6-8.3), ALBUMIN: 4.0 gr/dL (טווח נורמה: 3.5-5.2), GLOBULIN: 2.8 gr/dL, C-REACTIVE PROTEIN: 0.39 mg/dL (טווח נורמה: 0.02-0.5), CHOLESTEROL: 137 mg/dL (ערך רצוי: פחות מ-200), TRIGLYCERIDES: 56 mg/dL (ערך רצוי: פחות מ-150), CHOLESTEROL-HDL: 57 mg/dL (ערך רצוי: יותר מ-40), CHOLESTEROL-LDL calc: 70 mg% (ערך רצוי: פחות מ-100), NON-HDL_CHOLESTEROL: 81 mg/dL" } },
+  { rowHint: 38, fileId: "1hjdPa_4j4ZvIvE6tlO2ePuKO3tkWGXkK", summaryStart: "VITAMIN B12: 521.0 pg/mL",
+    set: { 3: "מערכת כללית" } },
+  { rowHint: 39, fileId: "1WpTjWZlMbf6dG1_zSaC-8QaKH-7FrktG", summaryStart: "HEMOGLOBIN A1C %: 5.9%",
+    set: { 3: "המערכת האנדוקרינית",
+           5: "HEMOGLOBIN A1C %: 5.9% (טווח נורמה: 4-5.7%)" } },
+  { rowHint: 54, fileId: "1cTZGJaAm56Cqu5ldtOmaHWLfOz9hbyKW", summaryStart: "GLUCOSE - U STRIP:",
+    set: { 3: "מערכת השתן",
+           5: "GLUCOSE - U STRIP: OVER, BILIRUBIN- U STRIP: Negative, KETONES- U STRIP: Negative, SPECIFIC GRAV-U STRI: 1.020, PROTEIN- U STRIP: 10 mg/dL, NITRITE- U STRIP: Negative, LEUCOCYTES - U STRIP: Negative, RBC calc. - U STRIP: Negative, UROBILINOGEN-U STRIP: Normal, PH- U STRIP: 7.5 (טווח נורמה: 4.5-7.8), ASCORBIC ACID-USTRIP: Negative, COLOR-SED: Light-Yellow, CLARITY-SED: Clear" } },
+  { rowHint: 59, fileId: "1sulnp4NfBg8I_BmqDFCN1ROxlijH_Wku", summaryStart: "PT-INR: 0.95",
+    set: { 3: "מערכת הדם וכלי הדם",
+           5: "PT-INR: 0.95, PT-SEC: 11.30 Sec (טווח נורמה: 10-13.5), PT %: 108%, CONTROL PT: 11.9 Sec, FIBRINOGEN CALCU: 524 mg/dL (טווח נורמה: 200-500), APTT-sec: 28.3 Sec (טווח נורמה: 26-39), CONTROL PTT: 28.5 Sec." } }
+];
+
+function qa280_previewBatch2() { _qa280_runBatch("סבב 2", QA280_BATCH2, true);  }
+function qa280_applyBatch2()   { _qa280_runBatch("סבב 2", QA280_BATCH2, false); }
+
+const QA280_BATCH3 = [
+  { rowHint: 232, fileId: "1-8qa71FoPl_kdIAHB2lEwb0F4TurwUcZ", summaryStart: "קצב סינוס עם ממוצע של 65 לדקה",
+    set: { 3: "מערכת הדם וכלי הדם" } },
+  { rowHint: 226, fileId: "1TbnTKvIpcVoM3L4QNfze6_f-BjLBGTIW", summaryStart: "הפניה לבדיקה פתולוגית של תירואיד שמאל",
+    set: { 3: "המערכת האנדוקרינית" } },
+  { rowHint: 227, fileId: "1TbnTKvIpcVoM3L4QNfze6_f-BjLBGTIW", summaryStart: "התקבלה צנצנת מסומנת",
+    set: { 3: "המערכת האנדוקרינית" } }
+];
+
+function qa280_previewBatch3() { _qa280_runBatch("סבב 3", QA280_BATCH3, true);  }
+function qa280_applyBatch3()   { _qa280_runBatch("סבב 3", QA280_BATCH3, false); }
+
+const QA280_BATCH4_FILE = "1yBQX0f9zACgbA_0gvnth_uvVS1RZwD9f";
+const QA280_BATCH4 = [
+  { rowHint: 69, fileId: QA280_BATCH4_FILE, summaryStart: "מעקב ואיזון סכרת ולחץ דם",
+    set: { 3: "המערכת האנדוקרינית" } },
+  { rowHint: 70, fileId: QA280_BATCH4_FILE, summaryStart: "להמשיך מעקב וטיפול אורולוג",
+    set: { 3: "מערכת השתן" } },
+  { rowHint: 76, fileId: QA280_BATCH4_FILE, summaryStart: "דיאטה דלת קלוריות",
+    set: { 3: "מערכת כללית" } },
+  { rowHint: 79, fileId: QA280_BATCH4_FILE, summaryStart: "לבצע הולטר ואקו לב",
+    set: { 3: "מערכת הדם וכלי הדם" } },
+  { rowHint: 102, fileId: QA280_BATCH4_FILE, summaryStart: "מעקב רופא עיניים שגרתי",
+    set: { 3: "מערכות החישה" } },
+
+
+  { rowHint: 127, fileId: QA280_BATCH4_FILE, summaryStart: "חשד לליקוי שמיעה באוזן ימין",
+    set: { 3: "מערכות החישה" } },
+  { rowHint: 130, fileId: QA280_BATCH4_FILE, summaryStart: "OSA-BI-PAP TREATMENT",
+    set: { 2: "מחלת רקע",
+           3: "מערכת כללית" } },
+  { rowHint: 177, fileId: QA280_BATCH4_FILE, summaryStart: "HYPERCHOLESTEROLEMIA - TREATED",
+    set: { 2: "מחלת רקע",
+           3: "מערכת הדם וכלי הדם" } },
+  { rowHint: 180, fileId: QA280_BATCH4_FILE, summaryStart: "מבחן מאמץ בשיטת ברוס",
+    set: { 3: "מערכת הדם וכלי הדם",
+           5: "מבחן מאמץ בשיטת ברוס: דופק במנוחה: 78, לחץ דם במנוחה: 125/75. שיא המאמץ: דופק: 143, לחץ דם: 180/65. המבחן נמשך 09.43 דקות והסתיים בקצב לב של 91% עקב הגעה לדופק מטרה, 11.5 METS. סוף התאוששות: דופק: 93, לחץ דם: 160/65. תלונות במאמץ: לא היו. א.ק.ג במנוחה: קצב סינוס, תקין, שינויים לא ספציפיים בSTT. שינויים ב-ST-T: לא נצפו. תגובה של לחץ דם במאמץ: תקינה. הפרעות קצב: נצפו APB'S, Couplet, Triplet. סבירות נמוכה לקיום איסכמיה במאמץ." } },
+  { rowHint: 221, fileId: QA280_BATCH4_FILE, summaryStart: "בדיקה שגרתית עין שמאל",
+    set: { 3: "מערכות החישה",
+           5: "בדיקת רופא עיניים שגרתית: ראייה — עין ימין SGL 6/6, עין שמאל SGL 6/9 (PH 6/9). לחץ תוך עיני — ימין 14, שמאל 15. עדשה — ימין NS+, שמאל PSC עדין בחלק תחתון ו-NS. קרקעית תקינה בשתי העיניים (דיסקה, מקולה, רשתית צמודה, כלי דם). אישון מורחב תרופתית. סיכום בדיקה: תקינה. ללא סימני DR בשתי העיניים." } },
+  { rowHint: 225, fileId: QA280_BATCH4_FILE, summaryStart: "בדיקה רקטלית: ערמונית לא תקינה",
+    set: { 3: "מערכת הרבייה" } },
+  { rowHint: 240, fileId: QA280_BATCH4_FILE, summaryStart: "תפקודי ריאה: תקינה",
+    set: { 3: "מערכת הנשימה" } },
+  { rowHint: 260, fileId: QA280_BATCH4_FILE, summaryStart: "DISOTHIAZIDE P.O 25 mg",
+    set: { 3: "מערכת כללית",
+           5: "DISOTHIAZIDE P.O 25 mg 1 X 1 ביום, GLUCOMIN caplets 850 mg P.O 850 mg 1 X 2 ביום, MICROPIRIN E.C. caplets 75mg P.O 75 mg 1 X 1 ביום, OMNIC cap 0.4 mg 1 X 1 ביום, T.NEXIUM 40MG X1D, S\\C OZEMPIC 1.5 X1WEEK, T.DUPLEX 5/160MG X1D, T.DUPLEX 10\\160MG X1D, T.STATOR 10MG X1D, T.FORXIGA 10MG X1D, T.BETMIGA 50MG X1D" } }
+];
+
+function qa280_previewBatch4() { _qa280_runBatch("סבב 4", QA280_BATCH4, true);  }
+function qa280_applyBatch4()   { _qa280_runBatch("סבב 4", QA280_BATCH4, false); }
+
+const QA280_BATCH5_FILE = "1hXhqjB1dDjtC1DlJXWKdmS_4jd1UlV59";
+const QA280_BATCH5 = [
+  { rowHint: 155, fileId: QA280_BATCH5_FILE, summaryStart: "DIABETES MELLITUS",
+    set: { 3: "המערכת האנדוקרינית" } },
+  { rowHint: 156, fileId: QA280_BATCH5_FILE, summaryStart: "HYPERTENSION ESSENTIAL",
+    set: { 3: "מערכת הדם וכלי הדם" } },
+  { rowHint: 157, fileId: QA280_BATCH5_FILE, summaryStart: "HYPERCHOLESTEROLEMIA",
+    set: { 3: "מערכת הדם וכלי הדם" } },
+  { rowHint: 158, fileId: QA280_BATCH5_FILE, summaryStart: "FATTY LIVER",
+    set: { 3: "מערכת העיכול" } },
+  { rowHint: 163, fileId: QA280_BATCH5_FILE, summaryStart: "BMI >30",
+    set: { 3: "המערכת האנדוקרינית" } },
+  { rowHint: 167, fileId: QA280_BATCH5_FILE, summaryStart: "PROSTATIC HYPERPLASIA",
+    set: { 3: "מערכת הרבייה" } },
+  { rowHint: 168, fileId: QA280_BATCH5_FILE, summaryStart: "RENAL CELL CARCINOMA",
+    set: { 3: "מערכת השתן" } },
+  { rowHint: 172, fileId: QA280_BATCH5_FILE, summaryStart: "FOLLICULAR AND PAPILLARY CARCINOMA",
+    set: { 3: "המערכת האנדוקרינית" } },
+  { rowHint: 174, fileId: QA280_BATCH5_FILE, summaryStart: "רגישות ל-SIMVASTATIN",
+    set: { 3: "מערכת כללית" } },
+  { rowHint: 263, fileId: QA280_BATCH5_FILE, summaryStart: "DOXAZOSIN MESYLATE CPL 2MG",
+    set: { 3: "מערכת כללית",
+           5: "DOXAZOSIN MESYLATE CPL 2MG (1 טבליות ביום), SENSOR LIBRE 2 FREESTYLE (2 יחידות בחודש), FREESTYLE PEN NEEDLE 31GX6MM (1 יחידות ביום), INS NOVORAPID FLEX PEN 5X3ML 100IU/1ML (12 יחידות ביום), INSULIN GLARGINE INJ 100UNIT/1 100UNIT/1ML (12 יחידות ביום), CABOMETYX## TAB 40MG (1 טבליות ביום), CABOMETYX ##TAB 60MG (1 טבליות ביום), LEVOTHYROXINE SODIUM TAB 50MCG (1 טבליות ביום), OZEMPIC 1MG 3ML PR.PEN (1 מיליגרם בשבוע), DISOTHIAZIDE 25MG TAB (1 טבליות ביום), BETMIGA PR 50MG TAB (1 טבליות ביום), OMNIC OCAS 0.4MG TAB (1 טבליות ביום), AMLODIPINE-VALSARTAN 5/160 MG (2 טבליות ביום), IRON COMFORT (ALTM.) STICK PWD (1 שקית אבקה ביום), METFORMIN HCL TAB 850MG (2 טבליות ביום), ESOMEPRAZOLE TAB 40MG (1 טבליות ביום), STRIP FREESTYLE FREEDOM LITE B (2 יחידות ביום), AMLODIPINE-VALSARTAN 10/160 MG (1 טבליות ביום), FORXIGA 10MG TAB (1 טבליות ביום), ROSUVASTATIN TAB 10MG (1 טבליות ביום), LANCET 28G (1 יחידות ביום), MICROPIRIN 100MG TAB (1 טבליות ביום)." } }
+];
+
+function qa280_previewBatch5() { _qa280_runBatch("סבב 5", QA280_BATCH5, true);  }
+function qa280_applyBatch5()   { _qa280_runBatch("סבב 5", QA280_BATCH5, false); }
+
+
+const QA280_BATCH6_LUNG  = "1jG88uNOUyhoY7gb7HdQCuRpYtHT9HnEN";
+const QA280_BATCH6_ASSUTA = "1OFvNBFGlrNMmb52gFU4e51ddApaup1SN";
+const QA280_BATCH6 = [
+  { rowHint: 19, fileId: QA280_BATCH6_LUNG, summaryStart: "eGFR 103.52",
+    set: { 3: "מערכת השתן" } },
+  { rowHint: 111, fileId: QA280_BATCH6_LUNG, summaryStart: "הפניה לביצוע ספירומטריה פשוטה",
+    set: { 3: "מערכת הנשימה" } },
+  { rowHint: 112, fileId: QA280_BATCH6_LUNG, summaryStart: "הומלץ על טיפול ב-BIPAP",
+    set: { 3: "מערכת הנשימה" } },
+  { rowHint: 237, fileId: QA280_BATCH6_LUNG, summaryStart: "איפיון MIXED 7805",
+    set: { 3: "מערכת הנשימה" } },
+  { rowHint: 239, fileId: QA280_BATCH6_LUNG, summaryStart: "נינוח נשימתית",
+    set: { 3: "מערכת הנשימה" } },
+  { rowHint: 71, fileId: QA280_BATCH6_ASSUTA, summaryStart: "ביצוע בדיקת דם לתפקודי בלוטת התריס",
+    set: { 3: "המערכת האנדוקרינית" } },
+  { rowHint: 94, fileId: QA280_BATCH6_ASSUTA, summaryStart: "משככי כאבים:",
+    set: { 3: "מערכת כללית" } },
+  { rowHint: 147, fileId: QA280_BATCH6_ASSUTA, summaryStart: "קשר נוקשה 2 ס\"מ",
+    set: { 3: "המערכת האנדוקרינית" } },
+  { rowHint: 209, fileId: QA280_BATCH6_ASSUTA, summaryStart: "ללא סיבוכים, ללא צרידות",
+    set: { 3: "המערכת האנדוקרינית" } }
+];
+
+function qa280_previewBatch6() { _qa280_runBatch("סבב 6", QA280_BATCH6, true);  }
+function qa280_applyBatch6()   { _qa280_runBatch("סבב 6", QA280_BATCH6, false); }
+
+// [Task #280] סבב 6ב — הוספת עובדה משורה 222 (שתימחק) לשורה 221 של אותו ביקור,
+// לפני המחיקה. שורה 222 הפכה את צדי העיניים — רק משפט הרקע נלקח ממנה (נבדק מול עמוד 7 במקור).
+const QA280_BATCH6B = [
+  { rowHint: 221, fileId: QA280_BATCH4_FILE, summaryStart: "בדיקת רופא עיניים שגרתית",
+    set: { 5: "בדיקת רופא עיניים שגרתית: רקע — נותח בשנת 2007 להסרת משקפיים בשיטת MONOVISION; ללא תלונות עיניות. ראייה — עין ימין SGL 6/6, עין שמאל SGL 6/9 (PH 6/9). לחץ תוך עיני — ימין 14, שמאל 15. עדשה — ימין NS+, שמאל PSC עדין בחלק תחתון ו-NS. קרקעית תקינה בשתי העיניים (דיסקה, מקולה, רשתית צמודה, כלי דם). אישון מורחב תרופתית. סיכום בדיקה: תקינה. ללא סימני DR בשתי העיניים." } }
+];
+
+function qa280_previewBatch6B() { _qa280_runBatch("סבב 6ב", QA280_BATCH6B, true);  }
+function qa280_applyBatch6B()   { _qa280_runBatch("סבב 6ב", QA280_BATCH6B, false); }
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #280] מחיקת שורות מיותרות ביומן_אירועים_רפואי — תוכנית זמנית
+// הרשימה: "רשימת מחיקות לסוף" ב-claude/QA280_verification_log.md (64 שורות; 244 ו-245 הוצאו מהרשימה — מידע שאינו קיים במקום אחר).
+// כל פריט: [מספר שורה, File_ID, תחילת התקציר].
+// הגנות — אם אחת נכשלת, לא נמחקת שום שורה ולא נכתב שום תא:
+//   (1) בכל שורה ברשימה: File_ID זהה, התקציר מתחיל בטקסט הצפוי,
+//       והשורה לא מאומתת ולא חולצה (H ו-I ריקות).
+//   (2) כל הפניית כפילות (J/K) בשורה שנשארת — בפורמט "כפול מאושר — שורה X".
+// הפניות J/K בשורות שנשארות: מעודכנות למספר השורה החדש; אם השורה המקורית
+// נמחקת — J ו-K מנוקות.
+// סדר הביצוע: קודם תיקוני J/K (לפי המספרים הישנים), אחר כך מחיקה מלמטה למעלה,
+// ובסוף קריאה חוזרת: השוואת כל השורות שנשארו (File_ID + תקציר) ושל J/K.
+// לא נוגעת בשום גליון אחר ובשום עמודה אחרת.
+// הרצה: קודם qa280_previewDelete (בלי כתיבה), אחר כך qa280_applyDelete.
+// למחוק בסוף הפיתוח (#238).
+// ══════════════════════════════════════════════════════════════════
+
+const QA280_COL_DUP_FLAG = 10;  // J — Duplicate_Flag
+const QA280_COL_DUP_REF  = 11;  // K — Duplicate_Target_Ref
+const QA280_DUP_PREFIX   = "כפול מאושר — שורה ";
+
+const QA280_DELETE_ROWS = [
+  [42, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "COMPLETE BLOOD COUNT"],
+  [43, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "GLUCOSE-U STRIP: OVE"],
+  [44, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "GLUCOSE: 144 (70-100"],
+  [45, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "PSA: 5.330. בוצע במכ"],
+  [46, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "HIV Ag/ab combo: שלי"],
+  [47, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "OCCULT BLOOD STOOL:"],
+  [48, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "WBC 7.82 (תקין), RBC"],
+  [49, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "GLUCOSE-U STRIP OVER"],
+  [50, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "GLUCOSE 144 (לא תקין"],
+  [51, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "PSA 5.330 (לא תקין)."],
+  [52, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "HIV Ag/ab combo שליל"],
+  [53, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "OCCULT BLOOD STOOL ש"],
+  [55, "1LCC-nr4cmo6vyuuHzXMro0ats-lBIOkL", "GLUCOSE - U STRIP: N"],
+  [62, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "יעוץ א.א.ג עקב ירידה"],
+  [63, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "יעוץ א.א.ג עקב ירידה"],
+  [64, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "להמשיך מעקב וטיפול א"],
+  [65, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "להמשיך מעקב וטיפול א"],
+  [72, "1zFZR35ay4v2s6dEQNKbje0aFkgayCQq_", "בדיקות המוגדרות מידע"],
+  [75, "1-422Gce42j0L2neZGPPwbb-5L2RS9Qsg", "הנך מתבקש להעביר עות"],
+  [77, "1HtaF5FM2m1wzCS7Irc5K1UD85ORSSnaz", "בדיקת TRANSFERRIN מב"],
+  [78, "1Wt2EqK9iFQv36nRWf4iy0BCTunZIwM1D", "בדיקות המוגדרות מידע"],
+  [82, "1ey9nuQ1Au4FNgRnFHVZh1qSIHHT4CFam", "ALK. PHOSPHATASE: ער"],
+  [83, "1hjdPa_4j4ZvIvE6tlO2ePuKO3tkWGXkK", "אין צורך בבדיקת רמת"],
+  [93, "1OFvNBFGlrNMmb52gFU4e51ddApaup1SN", "במידה ונלקחה ביופסיה"],
+  [103, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "מעקב רופא עיניים שגר"],
+  [104, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "מעקב רופא עיניים שגר"],
+  [105, "1TbnTKvIpcVoM3L4QNfze6_f-BjLBGTIW", "קריאת המידע הרפואי ל"],
+  [106, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "לבצע הולטר ואקו לב ל"],
+  [107, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "לבצע הולטר ואקו לב ל"],
+  [114, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "דיאטה דלת קלוריות, ס"],
+  [115, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "מעקב ואיזון סכרת ולח"],
+  [116, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "הנך מתבקש להעביר עות"],
+  [117, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "דיאטה דלת קלוריות, ס"],
+  [118, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "מעקב ואיזון סכרת ולח"],
+  [121, "1hXmYMAKTsV7SRKTs2xJxvrSWvux1u5hq", "ככל האפשר, להימנע מח"],
+  [122, "1hXmYMAKTsV7SRKTs2xJxvrSWvux1u5hq", "תוקף החלטה: 6 חודשים"],
+  [125, "1icG7kRjZCG7J6MOjOfgLcUdyENt0xKLw", "נבדק/ה על ידי דר' פי"],
+  [126, "1yBQX0f9zACgbA_0gvnth_uvVS1RZwD9f", "סיכום בדיקת סקר תקופ"],
+  [128, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "אוזן ימין: חשד לליקו"],
+  [129, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "אוזן ימין: חשד לליקו"],
+  [140, "1yBQX0f9zACgbA_0gvnth_uvVS1RZwD9f", "NIDDM - NON INSULIN"],
+  [143, "1yBQX0f9zACgbA_0gvnth_uvVS1RZwD9f", "BPH - BENIGN HYPERTR"],
+  [144, "1yBQX0f9zACgbA_0gvnth_uvVS1RZwD9f", "ANEMIA (2859)"],
+  [175, "1yBQX0f9zACgbA_0gvnth_uvVS1RZwD9f", "מבחן מאמץ: לא תקין"],
+  [176, "1yBQX0f9zACgbA_0gvnth_uvVS1RZwD9f", "HYPERTENSION (4019)"],
+  [178, "1yBQX0f9zACgbA_0gvnth_uvVS1RZwD9f", "APBS, COUPLER, TRIPL"],
+  [179, "1yBQX0f9zACgbA_0gvnth_uvVS1RZwD9f", "א.ק.ג במנוחה: קצב סי"],
+  [196, "1yBQX0f9zACgbA_0gvnth_uvVS1RZwD9f", "OBESITY (2780), Gast"],
+  [222, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "בן 64, ברקע יל\"ד סכר"],
+  [223, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "בן 64, ברקע יל\"ד סכר"],
+  [233, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "בשיטת ברוס. הנבדק נו"],
+  [234, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "בשיטת ברוס, הנבדק נו"],
+  [241, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "בדיקת סקר תקופתית. ת"],
+  [243, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "אב: מחלת לב, סכרת, י"],
+  [246, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "משקל: 111 קג. גובה:"],
+  [247, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "OBESITY, S\\P SLEEVE"],
+  [248, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "בדיקת סקר תקופתית. ת"],
+  [249, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "HYPERTENSION, NIDDM-"],
+  [251, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "נשימה: OSA-BI-PAP TR"],
+  [252, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "א.ק.ג במנוחה: קצב סי"],
+  [253, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "OBESITY, S\\P SLEEVE"],
+  [255, "1hXmYMAKTsV7SRKTs2xJxvrSWvux1u5hq", "כשיר לעבודתו הרגילה."],
+  [275, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "DISOTHIAZIDE P.O 25"],
+  [276, "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw", "DISOTHIAZIDE P.O 25"]
+];
+
+function qa280_previewDelete() { _qa280_runDelete(true);  }
+function qa280_applyDelete()   { _qa280_runDelete(false); }
+
+function _qa280_runDelete(dryRun) {
+  const tag   = "[QA280-DEL] ";
+  const ss    = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(QA280_SHEET);
+  if (!sheet) { Logger.log(tag + "❌ הגליון " + QA280_SHEET + " לא נמצא"); return; }
+
+  const firstRow = SHEET_CONFIG[QA280_SHEET].FIRST_DATA_ROW;
+  const lastRow  = sheet.getLastRow();
+  if (lastRow < firstRow) { Logger.log(tag + "❌ אין שורות נתונים"); return; }
+  const data = sheet.getRange(firstRow, 1, lastRow - firstRow + 1, QA280_COL_FILE_ID).getValues();
+  const cell = function(v, col) { return (v[col - 1] === null || v[col - 1] === undefined) ? "" : v[col - 1].toString().trim(); };
+
+  // הגנה 1 — בדיקת כל שורה ברשימת המחיקה
+  const problems = [];
+  const delSet   = {};
+  QA280_DELETE_ROWS.forEach(function(item) {
+    const row = item[0], fid = item[1], start = item[2];
+    if (delSet[row]) { problems.push("שורה " + row + " מופיעה ברשימה פעמיים"); return; }
+    delSet[row] = true;
+    const v = data[row - firstRow];
+    if (!v) { problems.push("שורה " + row + " מחוץ לטווח הנתונים"); return; }
+    if (cell(v, QA280_COL_FILE_ID) !== fid) {
+      problems.push("שורה " + row + ": File_ID בגליון \"" + cell(v, QA280_COL_FILE_ID) + "\" ולא \"" + fid + "\"");
+    } else if (cell(v, QA280_COL_SUMMARY).indexOf(start) !== 0) {
+      problems.push("שורה " + row + ": התקציר אינו מתחיל ב-\"" + start + "\"");
+    } else if (cell(v, QA280_COL_VALID) || cell(v, QA280_COL_EXTRACT)) {
+      problems.push("שורה " + row + ": השורה מאומתת או חולצה — לא נמחקת");
+    }
+  });
+
+  const delRows = Object.keys(delSet).map(Number).sort(function(a, b) { return a - b; });
+  const newRowOf = function(oldRow) {
+    let shift = 0;
+    for (let i = 0; i < delRows.length && delRows[i] < oldRow; i++) shift++;
+    return oldRow - shift;
+  };
+
+  // הגנה 2 — הפניות J/K בשורות שנשארות
+  const refFixes = [];
+  data.forEach(function(v, i) {
+    const row = firstRow + i;
+    if (delSet[row]) return;
+    const kText = cell(v, QA280_COL_DUP_REF);
+    const jText = cell(v, QA280_COL_DUP_FLAG);
+    if (!kText && !jText) return;
+    const k = Number(kText);
+    if (!kText || isNaN(k) || k < firstRow) { problems.push("שורה " + row + ": ערך לא תקין בעמודה K (\"" + kText + "\")"); return; }
+    if (jText !== QA280_DUP_PREFIX + k) { problems.push("שורה " + row + ": עמודה J בפורמט לא צפוי (\"" + jText + "\")"); return; }
+    if (delSet[k]) {
+      refFixes.push({ row: row, oldJ: jText, oldK: k, newJ: "", newK: "" });
+    } else if (newRowOf(k) !== k) {
+      refFixes.push({ row: row, oldJ: jText, oldK: k, newJ: QA280_DUP_PREFIX + newRowOf(k), newK: newRowOf(k) });
+    }
+  });
+
+  if (problems.length) {
+    problems.forEach(function(p) { Logger.log(tag + "❌ " + p); });
+    Logger.log(tag + "❌ עצירה — נמצאו " + problems.length + " בעיות. לא נמחקה שום שורה ולא נכתב שום תא.");
+    return;
+  }
+
+  // מצב צפוי אחרי ההרצה — לאימות
+  const expected = [];
+  data.forEach(function(v, i) {
+    if (!delSet[firstRow + i]) expected.push(cell(v, QA280_COL_FILE_ID) + "|" + cell(v, QA280_COL_SUMMARY));
+  });
+
+  Logger.log(tag + "שורות למחיקה (" + delRows.length + "): " + delRows.join(", "));
+  refFixes.forEach(function(f) {
+    Logger.log(tag + "הפניה — שורה " + f.row + " (אחרי המחיקה: " + newRowOf(f.row) + "): \"" + f.oldJ + "\" → " +
+      (f.newJ ? "\"" + f.newJ + "\"" : "ניקוי J ו-K (השורה המקורית נמחקת)"));
+  });
+  Logger.log(tag + "צפוי: " + data.length + " שורות נתונים → " + expected.length + ", הפניות לתיקון " + refFixes.length);
+
+  if (dryRun) {
+    Logger.log(tag + "🔍 תצוגה מקדימה (לא נכתב דבר) — שורות למחיקה " + delRows.length + ", הפניות לתיקון " + refFixes.length);
+    return;
+  }
+
+  // שלב 1 — תיקוני J/K לפי המספרים הישנים
+  refFixes.forEach(function(f) {
+    sheet.getRange(f.row, QA280_COL_DUP_FLAG, 1, 2).setValues([[f.newJ, f.newK]]);
+  });
+  SpreadsheetApp.flush();
+
+  // שלב 2 — מחיקה מלמטה למעלה, בקבוצות של שורות רצופות
+  const desc = delRows.slice().reverse();
+  let idx = 0;
+  while (idx < desc.length) {
+    const end = desc[idx];
+    let start = end;
+    while (idx + 1 < desc.length && desc[idx + 1] === start - 1) { start--; idx++; }
+    sheet.deleteRows(start, end - start + 1);
+    idx++;
+  }
+  SpreadsheetApp.flush();
+
+  // שלב 3 — קריאה חוזרת והשוואה
+  let verifyFail = 0;
+  const newLast = sheet.getLastRow();
+  const after = sheet.getRange(firstRow, 1, newLast - firstRow + 1, QA280_COL_FILE_ID).getValues();
+  if (after.length !== expected.length) {
+    Logger.log(tag + "⚠️ אימות נכשל — נקראו " + after.length + " שורות נתונים, צפוי " + expected.length);
+    verifyFail++;
+  }
+  for (let i = 0; i < Math.min(after.length, expected.length); i++) {
+    const key = cell(after[i], QA280_COL_FILE_ID) + "|" + cell(after[i], QA280_COL_SUMMARY);
+    if (key !== expected[i]) {
+      Logger.log(tag + "⚠️ אימות נכשל — שורה " + (firstRow + i) + " אינה השורה הצפויה");
+      verifyFail++;
+      if (verifyFail > 10) break;
+    }
+  }
+  refFixes.forEach(function(f) {
+    const v = after[newRowOf(f.row) - firstRow];
+    if (!v || cell(v, QA280_COL_DUP_FLAG) !== f.newJ || cell(v, QA280_COL_DUP_REF) !== String(f.newK)) {
+      Logger.log(tag + "⚠️ אימות נכשל — הפניה בשורה " + newRowOf(f.row));
+      verifyFail++;
+    }
+  });
+  Logger.log(tag + "✅ הוחל — נמחקו " + delRows.length + " שורות, תוקנו " + refFixes.length +
+    " הפניות, נשארו " + after.length + " שורות נתונים, כשלי אימות " + verifyFail);
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #280] אישור שורות המעבדה של 12 התדפיסים שחולצו 01/12/2026 — תוכנית זמנית
+// במקום אימות ידני של 83 שורות בחלון S16. לכל שורה קוראת ל-s15_labApprove —
+// אותה פונקציה שחלון האימות קורא לה בלחיצה על "אישור" (כולל עדכון הקטלוג).
+// תיקונים שאושרו ע"י עמוס (01/12/2026 16:24): 6 קודי LOINC שגויים שהעשרה הציעה,
+// ומערכת כללית (SYS00) למדדי איכות הדגימה. כל שאר הערכים — כפי שההעשרה כתבה.
+// הגנות: רק שורות ב-12 הקבצים ובסטטוס "הוצע"; קוד שגוי מוחלף רק אם הוא בדיוק
+// הקוד הצפוי; קוד חדש לקטלוג — רק אם יש לו שם ותיאור ברשימה; ערכים מספריים
+// תקינים. בעיה אחת — עצירה בלי שום כתיבה. עצירה אחרי 4 דקות — הרצה חוזרת ממשיכה.
+// הרצה: קודם qa280_previewLabApprove (בלי כתיבה), אחר כך qa280_applyLabApprove.
+// למחוק בסוף הפיתוח (#238).
+// ══════════════════════════════════════════════════════════════════
+
+const QA280_LAB_FILES = [
+  "1AF7xmVZu5Wa8OVdgxh0B6iPnFKvQ2AlN", "1HtaF5FM2m1wzCS7Irc5K1UD85ORSSnaz",
+  "1SMxR2hLch-qqmQ2nPSQnYmMkpRrp415h", "1VJ9IMTzXoNiGE_v1AHj5lMyTKLThvVyQ",
+  "1VjdQPTUXJVW-e9MqdO1Pho7-HxTgWZA3", "1WpTjWZlMbf6dG1_zSaC-8QaKH-7FrktG",
+  "1Wt2EqK9iFQv36nRWf4iy0BCTunZIwM1D", "1cTZGJaAm56Cqu5ldtOmaHWLfOz9hbyKW",
+  "1ey9nuQ1Au4FNgRnFHVZh1qSIHHT4CFam", "1hjdPa_4j4ZvIvE6tlO2ePuKO3tkWGXkK",
+  "1sulnp4NfBg8I_BmqDFCN1ROxlijH_Wku", "1zFZR35ay4v2s6dEQNKbje0aFkgayCQq_"
+];
+const QA280_LAB_MAX_ROWS = 83;
+
+// שם בדיקה → [הקוד שההעשרה הציעה, הקוד הנכון]
+const QA280_LAB_FIX_CODE = {
+  "TRANSFERRIN":          ["3048-6",  "3034-6"],
+  "MICROALBUMIN-U SAMP":  ["14958-3", "14957-5"],
+  "ASCORBIC ACID-USTRIP": ["14955-9", "5768-7"],
+  "COLOR-SED":            ["30313-1", "5778-6"],
+  "CLARITY-SED":          ["30312-3", "32167-9"],
+  "PT %":                 ["5903-0",  "5894-1"]
+};
+
+// שם בדיקה → מערכת גוף (מדדי איכות דגימה — לא איבר)
+const QA280_LAB_FIX_SYSTEM = {
+  "HEMOLYTIC": "SYS00",
+  "ICTERIC":   "SYS00",
+  "LIPEMIC":   "SYS00"
+};
+
+// קודים חדשים לקטלוג: קוד → [שם רכיב, תיאור]
+const QA280_LAB_NEW_CODES = {
+  "2276-4":  ["Ferritin", "פריטין — מאגרי ברזל"],
+  "2498-4":  ["Iron", "ברזל בדם"],
+  "3034-6":  ["Transferrin", "טרנספרין — חלבון נשא ברזל"],
+  "2161-8":  ["Creatinine Urine", "קריאטינין בשתן"],
+  "14957-5": ["Microalbumin Urine", "מיקרואלבומין בשתן"],
+  "14959-1": ["Microalbumin/Creatinine Urine", "יחס מיקרואלבומין לקריאטינין בשתן"],
+  "1988-5":  ["C Reactive Protein", "חלבון מגיב C — סמן דלקת"],
+  "43396-1": ["Cholesterol non-HDL", "כולסטרול שאינו HDL"],
+  "2132-9":  ["Vitamin B12", "ויטמין B12"],
+  "5768-7":  ["Ascorbate Urinalysis", "ויטמין C בשתן (מקלון)"],
+  "5778-6":  ["Color of Urine", "צבע השתן"],
+  "32167-9": ["Clarity of Urine", "צלילות השתן"],
+  "6301-6":  ["INR", "יחס קרישה מנורמל"],
+  "5902-2":  ["Prothrombin Time", "זמן פרותרומבין (שניות)"],
+  "5894-1":  ["Prothrombin Time actual/normal", "זמן פרותרומבין באחוזים"],
+  "3255-7":  ["Fibrinogen", "פיברינוגן"],
+  "14979-9": ["aPTT", "זמן טרומבופלסטין חלקי משופעל"]
+};
+
+function qa280_previewLabApprove() { _qa280_runLabApprove(true);  }
+function qa280_applyLabApprove()   { _qa280_runLabApprove(false); }
+
+function _qa280_runLabApprove(dryRun) {
+  const tag     = "[QA280-LAB] ";
+  const started = Date.now();
+  const C       = S15_LAB_COLS;
+  const ss      = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet   = ss.getSheetByName(S15_LAB_SHEET);
+  if (!sheet) { Logger.log(tag + "❌ הגליון " + S15_LAB_SHEET + " לא נמצא"); return; }
+
+  const firstRow = SHEET_CONFIG[S15_LAB_SHEET].FIRST_DATA_ROW;
+  const lastRow  = sheet.getLastRow();
+  if (lastRow < firstRow) { Logger.log(tag + "❌ אין שורות נתונים"); return; }
+  const data = sheet.getRange(firstRow, 1, lastRow - firstRow + 1, C.enrich).getValues();
+  const cell = function(v, col) { return (v[col - 1] === null || v[col - 1] === undefined) ? "" : v[col - 1].toString().trim(); };
+
+  const catalog = _s15_readCatalog(ss, _s15_getDomain(S15_LAB_SHEET));
+  const inCatalog = {};
+  catalog.forEach(function(e) { inCatalog[e.code] = true; });
+
+  const problems = [];
+  const items    = [];
+  const newCodes = {};
+  let codeFixes = 0, systemFixes = 0;
+
+  data.forEach(function(v, i) {
+    const row = firstRow + i;
+    if (QA280_LAB_FILES.indexOf(cell(v, C.fileId)) === -1) return;
+    if (cell(v, C.enrich) !== S15_STATUS_SUGGESTED) return;
+
+    const name = cell(v, C.name);
+    let code   = cell(v, C.code);
+    let system = cell(v, C.system);
+    const panel = cell(v, C.panel);
+
+    const fixCode = QA280_LAB_FIX_CODE[name];
+    if (fixCode) {
+      if (code !== fixCode[0]) { problems.push("שורה " + row + " (" + name + "): קוד בגליון \"" + code + "\" ולא \"" + fixCode[0] + "\" הצפוי"); return; }
+      code = fixCode[1];
+      codeFixes++;
+    }
+    if (QA280_LAB_FIX_SYSTEM[name]) {
+      if (system !== QA280_LAB_FIX_SYSTEM[name]) systemFixes++;
+      system = QA280_LAB_FIX_SYSTEM[name];
+    }
+    if (!panel) { problems.push("שורה " + row + " (" + name + "): פאנל ריק"); return; }
+    if (!system) { problems.push("שורה " + row + " (" + name + "): מערכת גוף ריקה"); return; }
+
+    const names = QA280_LAB_NEW_CODES[code];
+    if (code && !inCatalog[code]) {
+      if (!names) { problems.push("שורה " + row + " (" + name + "): קוד חדש " + code + " בלי שם ותיאור ברשימה"); return; }
+      newCodes[code] = true;
+    }
+
+    const vv = {
+      code: code,
+      componentName: names ? names[0] : "",
+      description:   names ? names[1] : "",
+      medicalSystem: system,
+      panel:         panel,
+      valueNum:      v[C.valueNum - 1],
+      unit:          cell(v, C.unit),
+      refLow:        v[C.refLow - 1],
+      refHigh:       v[C.refHigh - 1]
+    };
+    if (_s15_labParseNumber(vv.valueNum) === null || _s15_labParseNumber(vv.refLow) === null || _s15_labParseNumber(vv.refHigh) === null) {
+      problems.push("שורה " + row + " (" + name + "): ערך מספרי או גבול לא תקין");
+      return;
+    }
+    items.push({ row: row, name: name, v: vv, fixed: !!fixCode || !!QA280_LAB_FIX_SYSTEM[name] });
+  });
+
+  if (items.length === 0 && problems.length === 0) { Logger.log(tag + "✅ אין שורות ממתינות — הכול כבר אושר"); return; }
+  if (items.length + problems.length > QA280_LAB_MAX_ROWS) {
+    problems.push("נמצאו " + (items.length + problems.length) + " שורות ממתינות — יותר מ-" + QA280_LAB_MAX_ROWS + " הצפויות");
+  }
+  if (problems.length) {
+    problems.forEach(function(p) { Logger.log(tag + "❌ " + p); });
+    Logger.log(tag + "❌ עצירה — נמצאו " + problems.length + " בעיות. לא אושרה שום שורה.");
+    return;
+  }
+
+  items.forEach(function(it) {
+    if (it.fixed) {
+      Logger.log(tag + "תיקון — שורה " + it.row + " (" + it.name + "): קוד " + (it.v.code || "ללא") + " | מערכת " + it.v.medicalSystem);
+    }
+  });
+  Logger.log(tag + "קודים חדשים לקטלוג (" + Object.keys(newCodes).length + "): " + Object.keys(newCodes).join(", "));
+
+  if (dryRun) {
+    Logger.log(tag + "🔍 תצוגה מקדימה (לא נכתב דבר) — שורות לאישור " + items.length +
+      ", תיקוני קוד " + codeFixes + ", תיקוני מערכת " + systemFixes + ", קודים חדשים לקטלוג " + Object.keys(newCodes).length);
+    return;
+  }
+
+  let ok = 0, failed = 0, verifyFail = 0, stopped = false;
+  for (let i = 0; i < items.length; i++) {
+    if (Date.now() - started > 4 * 60 * 1000) { stopped = true; break; }
+    const it  = items[i];
+    const res = s15_labApprove(it.row, it.v);
+    if (!res || !res.success) {
+      failed++;
+      Logger.log(tag + "⚠️ שורה " + it.row + " (" + it.name + "): " + (res ? res.msg : "אין תשובה"));
+      continue;
+    }
+    ok++;
+    const back = sheet.getRange(it.row, C.system, 1, C.enrich - C.system + 1).getDisplayValues()[0];
+    if (back[C.code - C.system] !== it.v.code || back[C.panel - C.system] !== it.v.panel ||
+        back[C.enrich - C.system] !== S15_STATUS_VERIFIED || !back[0]) {
+      verifyFail++;
+      Logger.log(tag + "⚠️ אימות נכשל — שורה " + it.row + " (" + it.name + "): " + back.join(" | "));
+    }
+  }
+  Logger.log(tag + (stopped ? "⏸ נעצר אחרי 4 דקות — להריץ שוב את qa280_applyLabApprove להמשך. " : "✅ הוחל — ") +
+    "אושרו " + ok + " מתוך " + items.length + ", נכשלו " + failed + ", כשלי אימות " + verifyFail);
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293 שלב 5] פיילוט שער 5 — חילוץ לקבוצת "דוח בדיקה"
+// (הדמיה / בדיקה תפקודית / פתולוגיה). תוכנית זמנית — קריאה בלבד:
+// קריאת Gemini אחת לכל מסמך → פריטים לפי פרקי IPS, רשימות, ציטוט מקור
+// לכל פריט, שדות פרשנות (שכבה 3) כפי שנכתבו במסמך, בלי קודים.
+// הפלט נכתב ליומן הביצוע בלבד, עם מיפוי לקטגוריית_ניתוב הקיימת והשוואה
+// לשורות הקיימות ביומן_אירועים_רפואי (אותו File_ID). לא כותבת לשום גליון.
+// שימוש: הרץ מהעורך את task293_pilotExtractTestReportNoUI → יומן ביצוע.
+// גרסה 2 (04/12/2026): מדידות — פריט נפרד רק לחריגה/התייחסות + פריט מסכם
+// לכל מבנה; שדות טווח_תקין וסימון_חריגה; פרק מדדים_חיוניים; בלי כפילות
+// בין פרקים; שכבה 3 בלי הסקה; מספרים ומידות בסדר המקורי.
+// גרסה 3 (04/12/2026): פריט לכל אבחנה/נגע; פרטים מתוך פסקת האבחנה כממצאים;
+// שדה סיבת_הבדיקה (+ בעיות_עבר כשהיא אבחנה/ממצא קודם); קצב לב בממצאים.
+// ══════════════════════════════════════════════════════════════════
+
+// שורות בגליון ניהול_מיילים: 12 = פתולוגיה, 19 = אקו לב, 68 = MRI ערמונית
+const QA293_PILOT_ROWS = [12, 19, 68];
+
+// פרק IPS → קטגוריית_ניתוב וסוג_אירוע ביומן הקיים (סוג ריק = שם הבדיקה)
+const QA293_CHAPTER_MAP = {
+  "תוצאות_אבחון": { routing: "מצב רפואי",          eventType: "" },
+  "בעיות":         { routing: "מצב רפואי",          eventType: "" },
+  "פעולות":        { routing: "ניתוח/פעולה רפואית", eventType: "" },
+  "תוכנית_טיפול":  { routing: "הנחיה",              eventType: "הנחיה רפואית" },
+  "בעיות_עבר":     { routing: "מצב רפואי",          eventType: "מחלת רקע" },
+  "אביזרים":       { routing: "מצב רפואי",          eventType: "מכשור ושתלים" },
+  "תרופות":        { routing: "מרשם תרופה",         eventType: "" },
+  "מדדים_חיוניים": { routing: "מצב רפואי",          eventType: "מדדים חיוניים" }
+};
+
+const QA293_EMPTY_CHAPTER = "לא נמצא במסמך";
+
+function task293_pilotExtractTestReportNoUI() {
+  const tag   = "[QA293-PILOT] ";
+  const ss    = SpreadsheetApp.getActiveSpreadsheet();
+  const mail  = ss.getSheetByName("ניהול_מיילים");
+  const jrnl  = ss.getSheetByName("יומן_אירועים_רפואי");
+  if (!mail || !jrnl) { Logger.log(tag + "❌ גליון ניהול_מיילים או יומן_אירועים_רפואי לא נמצא"); return; }
+
+  // שורות היומן הקיימות — לפי כותרות שורה 4, נתונים משורה 5
+  const jHeaders = jrnl.getRange(4, 1, 1, jrnl.getLastColumn()).getValues()[0];
+  const jCol = function(name) { return jHeaders.indexOf(name); };
+  const jIdx = { date: jCol("Event_Date"), type: jCol("Event_Type"), summary: jCol("Summary"),
+                 routing: jCol("Routing_Category"), fileId: jCol("File_ID") };
+  if (jIdx.fileId < 0 || jIdx.summary < 0 || jIdx.routing < 0) {
+    Logger.log(tag + "❌ עמודות File_ID / Summary / Routing_Category לא נמצאו בשורה 4 של היומן");
+    return;
+  }
+  const jLast = jrnl.getLastRow();
+  const jData = jLast >= 5 ? jrnl.getRange(5, 1, jLast - 4, jHeaders.length).getDisplayValues() : [];
+
+  let done = 0, failed = 0;
+  QA293_PILOT_ROWS.forEach(function(row, n) {
+    if (n > 0) Utilities.sleep(1500);
+    const fileId  = (mail.getRange(row, 1).getValue()  || "").toString().trim();
+    const title   = (mail.getRange(row, 9).getValue()  || "").toString().trim();
+    const issuer  = (mail.getRange(row, 10).getValue() || "").toString().trim();
+    const dateRaw = mail.getRange(row, 11).getValue();
+    const docDate = dateRaw instanceof Date
+      ? Utilities.formatDate(dateRaw, Session.getScriptTimeZone(), "dd/MM/yyyy")
+      : (dateRaw || "").toString().trim();
+
+    Logger.log(tag + "══════ שורה " + row + " | " + title + " | " + issuer + " | " + docDate + " | " + fileId);
+    if (!fileId) { failed++; Logger.log(tag + "❌ אין File_ID בעמודה A"); return; }
+
+    const part = _s09_fetchOriginalPart(fileId);
+    if (!part) { failed++; Logger.log(tag + "❌ המסמך המקורי לא נקרא (פורמט/גודל/גישה) — הפיילוט דורש מסמך מקורי"); return; }
+
+    const result = _qa293_callGemini(part, title, issuer, docDate);
+    if (!result.json) { failed++; Logger.log(tag + "❌ Gemini נכשל — " + result.error); return; }
+    done++;
+
+    const out = result.json;
+    const doc = out.doc || {};
+    Logger.log(tag + "פרטי מסמך: תאריך " + (doc["תאריך_הבדיקה"] || "") + " | מנפיק " + (doc["מנפיק"] || "") +
+      " | סוג " + (doc["סוג_בדיקה"] || "") + " | שם " + (doc["שם_הבדיקה"] || "") +
+      " | סיבה: " + (doc["סיבת_הבדיקה"] || ""));
+
+    // פריטים לפי פרק + מיפוי לקטגוריית_ניתוב
+    const chapters = out["פרקים"] || {};
+    let newCount = 0;
+    Object.keys(QA293_CHAPTER_MAP).forEach(function(ch) {
+      const items = chapters[ch];
+      const map   = QA293_CHAPTER_MAP[ch];
+      if (!Array.isArray(items) || items.length === 0) {
+        Logger.log(tag + "— " + ch + ": " + QA293_EMPTY_CHAPTER);
+        return;
+      }
+      Logger.log(tag + "— " + ch + " (" + items.length + ") → " + map.routing);
+      items.forEach(function(it, i) {
+        newCount++;
+        const quote = (it["ציטוט"] || "").toString();
+        Logger.log(tag + "   " + (i + 1) + ". [" + (it["תאריך"] || "") + "] " + (it["תיאור"] || "") +
+          " | איבר: " + (it["איבר"] || "") +
+          ((it["ערך"] || it["יחידה"]) ? " | ערך: " + (it["ערך"] || "") + " " + (it["יחידה"] || "") : "") +
+          (it["טווח_תקין"] ? " | טווח: " + it["טווח_תקין"] : "") +
+          (it["סימון_חריגה"] ? " | חריגה: " + it["סימון_חריגה"] : "") +
+          " | חומרה: " + (it["חומרה"] || "") + " | ודאות: " + (it["ודאות"] || "") +
+          " | מצב: " + (it["מצב_אבחנה"] || "") +
+          " | סוג_אירוע: " + (map.eventType || doc["שם_הבדיקה"] || "") +
+          " | ציטוט: \"" + quote.substring(0, 250) + "\"");
+      });
+    });
+
+    // השוואה לשורות הקיימות ביומן (אותו File_ID)
+    const existing = jData.filter(function(r) { return (r[jIdx.fileId] || "").toString().trim() === fileId; });
+    Logger.log(tag + "השוואה: חדש " + newCount + " פריטים | קיים ביומן " + existing.length + " שורות");
+    existing.forEach(function(r, i) {
+      Logger.log(tag + "   קיים " + (i + 1) + ". [" + r[jIdx.date] + "] " + r[jIdx.type] + " | " +
+        r[jIdx.routing] + " | " + (r[jIdx.summary] || "").toString().substring(0, 250));
+    });
+  });
+
+  Logger.log(tag + "✅ הסתיים — הצליחו " + done + " מתוך " + QA293_PILOT_ROWS.length + ", נכשלו " + failed +
+    " | לא נכתב דבר לגליונות");
+}
+
+function _qa293_callGemini(originalPart, title, issuer, docDate) {
+  try {
+    const apiKey = PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY");
+    const url    = "https://generativelanguage.googleapis.com/v1beta/models/" +
+                   S09_GEMINI_MODEL + ":generateContent?key=" + apiKey;
+
+    const itemSchema = '{ "תאריך": "", "תיאור": "", "איבר": "", "ערך": "", "יחידה": "", "טווח_תקין": "", ' +
+                       '"סימון_חריגה": "", "ציטוט": "", "חומרה": "", "ודאות": "", "מצב_אבחנה": "" }';
+    const schemaBlock = `{
+  "doc": { "תאריך_הבדיקה": "", "מנפיק": "", "סוג_בדיקה": "", "שם_הבדיקה": "", "סיבת_הבדיקה": "" },
+  "פרקים": {
+    "תוצאות_אבחון": [ ${itemSchema} ],
+    "בעיות": [ ... ],
+    "פעולות": [ ... ],
+    "תוכנית_טיפול": [ ... ],
+    "בעיות_עבר": [ ... ],
+    "אביזרים": [ ... ],
+    "תרופות": [ ... ],
+    "מדדים_חיוניים": [ ... ]
+  }
+}`;
+
+    const rulesBlock = `כללים:
+- המסמך הוא דוח בדיקה: הדמיה (MRI, CT, אולטרסאונד, רנטגן, אקו), בדיקה תפקודית (הולטר, שמיעה, תפקודי ריאות וכדומה) או פתולוגיה.
+  סוג_בדיקה חייב להיות אחד מהערכים בדיוק: "הדמיה" | "בדיקה תפקודית" | "פתולוגיה"
+- כל פרק הוא רשימה. כל ממצא, אבחנה, פעולה או המלצה נבדלים — פריט נפרד. אל תאחד ממצאים של מבנים שונים לפריט אחד
+  (מדידות מספריות — לפי כלל המדידות שלהלן)
+- פרק שאין לו מידע במסמך — כתוב בו את המחרוזת "לא נמצא במסמך" במקום רשימה. לעולם אל תמציא פריט כדי למלא פרק
+- תוצאות_אבחון: הממצאים שהבדיקה מתארת, לפי מבנה/איבר (כולל ממצא תקין שנכתב במפורש, למשל "תפקוד חדר שמאל תקין")
+- מדידות (מספרים עם יחידות): אל תיצור פריט לכל מדידה. לכל מבנה או איבר שנבדק (למשל חדר שמאל, עלייה שמאלית,
+  מסתמים, אבי העורקים, אונה) — פריט מסכם אחד שמתאר את הממצא שלו כפי שנכתב. מדידה מקבלת פריט נפרד משלה רק אם:
+  (1) הערך מחוץ לטווח התקין שמופיע לידה במסמך, או (2) המסמך מסמן אותה כחריגה (H, L, *, "מוגבר", "מוגדל" וכדומה),
+  או (3) הרופא התייחס אליה במילים בממצאים או בסיכום. כל שאר המדידות — לא נחלצות
+- טווח_תקין: הטווח שמופיע במסמך ליד הערך, בדיוק כפי שנכתב (למשל "96 g-200 g"). אם אין — השאר ריק
+- סימון_חריגה: "גבוה" אם הערך מעל הטווח, "נמוך" אם מתחתיו, או הסימון שנכתב במסמך. אם הערך בטווח או אין טווח — השאר ריק
+- מדדים_חיוניים: גובה, משקל, BMI, BSA, דופק, לחץ דם, חום, סטורציה — פריט לכל מדד, עם ערך ויחידה. מדד חיוני אינו נכנס לתוצאות_אבחון
+- קצב לב (למשל "Sinus bradycardia", "פרפור פרוזדורים") ותוצאות ניטור קצב — פריט ב"תוצאות_אבחון", לא ב"מדדים_חיוניים"
+  (מספר הדופק עצמו — ב"מדדים_חיוניים")
+- בעיות: האבחנה, המסקנה או הסיכום של הבדיקה (למשל "אבחנה סופית", "סיכום", "התרשמות", "Diagnosis", "Impression", "Conclusion")
+- פריט לכל אבחנה: כל אבחנה, גידול, נגע או ממצא מדורג נפרד — פריט נפרד ב"בעיות", גם כשכולם כתובים באותו משפט
+  (למשל שני גידולים שונים באותה אונה = 2 פריטים; "PIRADS 3 ו-PIRADS 4" = 2 פריטים). מותר שכמה פריטים באותו פרק יחלקו את אותו ציטוט
+- בלי כפילות בין פרקים: אבחנה שנכנסה ל"בעיות" לא תופיע שוב ב"תוצאות_אבחון". הציטוט של כל פריט הוא הקטע הקצר ביותר
+  שמכיל את הפריט עצמו (למשל "Surgical margins are free." ולא כל פסקת האבחנה)
+- פרטים בתוך פסקת האבחנה שאינם אבחנה בעצמם (שוליים כירורגיים, התפשטות מחוץ לאיבר, פלישה לכלי דם או לקופסית, בלוטות לימפה,
+  גודל) — כל פרט כזה הוא פריט נפרד ב"תוצאות_אבחון", גם כשהוא כתוב בתוך פסקת האבחנה
+- סיבת_הבדיקה (בפרטי המסמך): סיבת ההפניה או ההתוויה הקלינית כפי שנכתבה במסמך (למשל תחת "התוויה קלינית", "סיבת ההפניה",
+  "אבחנה ופרטים קליניים", "Clinical information"). אם לא נכתבה — השאר ריק. אם הסיבה היא אבחנה או ממצא קודם של המטופל
+  (למשל עלית PSA, גידול חשוד) — הוסף אותה גם כפריט ב"בעיות_עבר", עם הציטוט
+- פעולות: פעולה שבוצעה במטופל ומתוארת בדוח (למשל ניתוח שממנו נלקחה הדגימה, ביופסיה, הזרקת חומר ניגוד). הבדיקה עצמה אינה פעולה
+- תוכנית_טיפול: המלצה או הוראה שנכתבה למטופל הזה (מעקב, בדיקה נוספת, הפניה). הסבר כללי על מה "מומלץ לרוב" אינו המלצה למטופל
+- בעיות_עבר: מחלות ואבחנות רקע שמוזכרות במידע הקליני או בהפניה
+- אביזרים: מכשיר או שתל בגוף המטופל שמוזכר בדוח
+- תרופות: תרופה שהמטופל נוטל ושמוזכרת בדוח
+- ציטוט: העתק מדויק של הקטע מהמסמך שממנו נלקח הפריט — מילה במילה, באותה שפה ובאותו כתיב, עד 200 תווים. אל תתרגם, אל תנסח מחדש ואל תקצר באמצע מילה
+- תיאור: תיאור קצר של הפריט בעברית, נאמן למסמך. מונחים מקצועיים ומספרים — כפי שנכתבו
+- איבר: האיבר או האזור כפי שנכתב במסמך (למשל "אונה שמאלית של בלוטת התריס", "חדר שמאל"). אם לא צוין — השאר ריק
+- ערך ויחידה: רק לממצא כמותי (מדידה), בדיוק כפי שנכתבו. אחרת — השאר ריק
+- מספרים, מידות וטווחים — העתק בדיוק בסדר שבו הם כתובים במסמך, משמאל לימין, גם כשהם בתוך משפט בעברית.
+  לעולם אל תהפוך את הסדר (למשל "4x3.5x2" נשאר "4x3.5x2" ולא "2x3.5x4"; "96 g-200 g" נשאר כך). כלל זה חל גם על הציטוט
+- חומרה: רק מילת חומרה שהמסמך אומר במפורש על המחלה/האבחנה עצמה (למשל "קל", "בינוני", "קשה", "דרגה 1"). תיאור של תאים,
+  רקמה או מבנה (למשל "moderate nuclear size variability") אינו חומרה — השאר ריק
+- ודאות: רק מילה מפורשת כמו "חשד ל", "ייתכן", "סביר", "מאובחן". אם לא נכתבה — השאר ריק
+- מצב_אבחנה: רק מילה מפורשת כמו "חדש", "ידוע", "יציב", "החמרה", "שיפור", "בהפוגה". "ללא ממצא" או "תקין" אינם מצב — השאר ריק
+- חומרה, ודאות ומצב_אבחנה — לעולם אל תסיק ואל תתרגם מילה אחרת לערך בשדות אלה
+- תאריך: תאריך מפורש של הפריט אם צוין במסמך; אחרת תאריך הבדיקה. פורמט DD/MM/YYYY עם קו נטוי בלבד
+- חלץ רק מידע על המטופל עצמו. אל תחלץ הסבר כללי או ספרותי, נוסח משפטי קבוע (למשל "קריאת המידע ללא ליווי רופא עלולה..."), חתימות, פרטי מעבדה או פרטי הנהלה
+- אל תכלול קודים (ICD, LOINC, SNOMED וכדומה) בשום שדה, אלא אם הם חלק מציטוט
+- אל תמציא מידע שאינו במסמך`;
+
+    const prompt = `אתה מומחה לניתוח דוחות בדיקה רפואיים.
+קרא את המסמך המצורף וחלץ ממנו פריטים לפי פרקי תקציר המטופל הבינלאומי (IPS).
+
+פרטי המסמך (מהסיווג):
+- כותרת: ${title}
+- מנפיק: ${issuer}
+- תאריך: ${docDate}
+
+תוכן המסמך: מצורף כקובץ המקורי.
+
+החזר JSON בלבד (ללא טקסט נוסף) במבנה הבא. "[ ... ]" = רשימה של פריטים במבנה זהה לפריט הראשון:
+${schemaBlock}
+
+${rulesBlock}`;
+
+    const payload = {
+      contents: [{ parts: [originalPart, { text: prompt }] }],
+      generationConfig: { temperature: 0.1, maxOutputTokens: 32768, thinkingConfig: { thinkingBudget: 0 },
+                          responseMimeType: "application/json" }
+    };
+
+    const response = UrlFetchApp.fetch(url, {
+      method: "post",
+      contentType: "application/json",
+      payload: JSON.stringify(payload),
+      muteHttpExceptions: true
+    });
+
+    const code = response.getResponseCode();
+    const body = response.getContentText();
+    if (code !== 200) return { json: null, error: "HTTP_" + code + " | " + body.substring(0, 500) };
+
+    const json      = JSON.parse(body);
+    const candidate = json.candidates && json.candidates[0];
+    if (!candidate) return { json: null, error: "NO_CANDIDATE" };
+    if (candidate.finishReason && candidate.finishReason !== "STOP") {
+      return { json: null, error: "FINISH_" + candidate.finishReason };
+    }
+    const text = candidate.content && candidate.content.parts &&
+                 candidate.content.parts[0] && candidate.content.parts[0].text;
+    if (!text) return { json: null, error: "NO_TEXT_PART" };
+
+    const usage = json.usageMetadata || {};
+    Logger.log("[QA293-PILOT] טוקנים: קלט " + (usage.promptTokenCount || "?") +
+      " | פלט " + (usage.candidatesTokenCount || "?"));
+
+    let raw = text.replace(/```json/g, "").replace(/```/g, "").trim();
+    try {
+      return { json: JSON.parse(raw), error: "" };
+    } catch (e) {
+      // רשת ביטחון: גרשיים של קיצור עברי (ס"מ, מ"מ, ד"ר) שלא סומנו — מירכאה בין שתי
+      // אותיות עבריות מסומנת כחלק מהטקסט (\"). מירכאה שכבר מסומנת אינה משתנה.
+      let fixes = 0;
+      const repaired = raw.replace(/([\u0590-\u05FF])"(?=[\u0590-\u05FF])/g, function(m, ch) { fixes++; return ch + '\\"'; });
+      const candidates = [repaired];
+      const a = repaired.indexOf("{");
+      const b = repaired.lastIndexOf("}");
+      if (a !== -1 && b > a) candidates.push(repaired.substring(a, b + 1));
+      let lastErr = e;
+      for (let i = 0; i < candidates.length; i++) {
+        try {
+          const parsed = JSON.parse(candidates[i]);
+          Logger.log("[QA293-PILOT] ⚠️ הפלט תוקן לפני קריאה — גרשיים שסומנו: " + fixes);
+          return { json: parsed, error: "" };
+        } catch (e2) { lastErr = e2; }
+      }
+      // כשל סופי — הודעת השגיאה + 200 תווים סביב מקום השבירה
+      const posMatch = String(lastErr.message).match(/position (\d+)/);
+      const pos      = posMatch ? Number(posMatch[1]) : 0;
+      return { json: null, error: "JSON_PARSE | " + lastErr.message + " | גרשיים שסומנו: " + fixes +
+        " | סביב השבירה: " + repaired.substring(Math.max(0, pos - 100), pos + 100) };
+    }
+  } catch (e) {
+    return { json: null, error: "EXCEPTION | " + e.message };
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #296] תוכנית זמנית — הקמת הגליון פרופיל_מטופלים_מטפלים
+// בונה גליון חדש לפי ההגדרות ב-COLUMN_MAP.gs (SHEETS_MAP + SHEET_CONFIG), מעצב לפי
+// התקן (כמו qa271_createProfileSheet), מעתיק את נתוני המטופל מהגליון הישן פרופיל_מטופל
+// לשורה "מטופל / P001", מוסיף שורת נמען לבדיקה (האימייל שלך) ויוצר רשימות נפתחות.
+// הגנות: הגליון הישן נקרא בלבד ולא משתנה; אם הגליון החדש כבר קיים ויש בו נתונים — עצירה בלי כתיבה;
+// אחרי הכתיבה — קריאה חוזרת והשוואה לכל תא שנכתב.
+// בחירה מרובה בעמודות Specialties (H) ו-Body_Systems (I) — ידנית בגליון (אין לה פקודה בקוד).
+// הרצה: קודם qa296_previewPeopleSheet (בלי כתיבה), אחר כך qa296_createPeopleSheet.
+// אייקונים ותוויות — אחר כך: setupSheetStructure("פרופיל_מטופלים_מטפלים") ב-ViewEngine.gs.
+// למחוק בסוף הפיתוח (#238).
+// ══════════════════════════════════════════════════════════════════
+
+const QA296_OLD_SHEET = "פרופיל_מטופל";
+const QA296_NEW_SHEET = "פרופיל_מטופלים_מטפלים";
+const QA296_MAX_ROW   = 200;   // טווח הרשימות הנפתחות: שורות 5-200
+
+// בניית התוכנית — משותף לתצוגה המקדימה ולביצוע. לא כותב.
+function _qa296_buildPlan() {
+  const ss   = SpreadsheetApp.getActiveSpreadsheet();
+  const cols = SHEETS_MAP[QA296_NEW_SHEET];
+  const cfg  = SHEET_CONFIG[QA296_NEW_SHEET];
+  if (!cols || !cfg) throw new Error("אין הגדרה ב-SHEETS_MAP / SHEET_CONFIG עבור: " + QA296_NEW_SHEET);
+
+  const headers = new Array(cols.length).fill("");
+  cols.forEach(function(c) { headers[c.col - 1] = c.name; });
+  const colOf = {};
+  headers.forEach(function(h, i) { colOf[h] = i; });
+
+  // נתוני המטופל מהגליון הישן (קריאה בלבד) — לפי שמות הכותרות בשורה 4
+  const old = ss.getSheetByName(QA296_OLD_SHEET);
+  let oldRow = {};
+  if (old && old.getLastRow() >= 5) {
+    const oh = old.getRange(4, 1, 1, old.getLastColumn()).getValues()[0];
+    const ov = old.getRange(5, 1, 1, old.getLastColumn()).getValues()[0];
+    oh.forEach(function(h, i) { if (h) oldRow[h] = ov[i]; });
+  }
+
+  const today = new Date();
+  const patient = new Array(headers.length).fill("");
+  patient[colOf.Person_Type]  = "מטופל";
+  patient[colOf.Person_ID]    = "P001";
+  patient[colOf.Sex]          = oldRow.Patient_Sex || "";
+  patient[colOf.Birth_Year]   = oldRow.Birth_Year || "";
+  patient[colOf.Active]       = "כן";
+  patient[colOf.Data_Source]  = oldRow.Data_Source || "";
+  patient[colOf.Updated_Date] = oldRow.Updated_Date || "";
+  patient[colOf.Notes]        = "הועבר מהגליון פרופיל_מטופל (Task #296)";
+
+  const tester = new Array(headers.length).fill("");
+  tester[colOf.Person_Type]  = "מטפל";
+  tester[colOf.Person_ID]    = "P002";
+  tester[colOf.Full_Name]    = "נמען בדיקה";
+  // האימייל של בעל הגליון — דרך הרשאת הדרייב הקיימת (Session.getActiveUser דורש הרשאה שאין בפרויקט)
+  tester[colOf.Email]        = DriveApp.getFileById(ss.getId()).getOwner().getEmail();
+  tester[colOf.Specialties]  = "אורולוגיה";
+  tester[colOf.Body_Systems] = "מערכת השתן";
+  tester[colOf.Institution]  = "בדיקה פנימית";
+  tester[colOf.Active]       = "כן";
+  tester[colOf.Data_Source]  = "הדגמה";
+  tester[colOf.Updated_Date] = today;
+  tester[colOf.Notes]        = "שורת בדיקה לשליחה לעצמי — למחוק אחרי הבדיקה (Task #296)";
+
+  // 15 מערכות הגוף — קודים בני 5 תווים SYS00-SYS14 בבלוק האיברים (עמודות A-B) במיפוי_קודים
+  const codeSheet = ss.getSheetByName("מיפוי_קודים");
+  const systems = [];
+  if (codeSheet && codeSheet.getLastRow() >= 5) {
+    codeSheet.getRange(5, 1, codeSheet.getLastRow() - 4, 2).getValues().forEach(function(r) {
+      const code = (r[0] || "").toString().trim();
+      if (/^SYS\d\d$/.test(code) && r[1]) systems.push(r[1].toString().trim());
+    });
+  }
+
+  return { ss: ss, cfg: cfg, headers: headers, colOf: colOf, rows: [patient, tester],
+           oldFound: !!old, oldRow: oldRow, systems: systems, codeSheet: codeSheet };
+}
+
+function qa296_previewPeopleSheet() {
+  const tag = "[QA296-PREVIEW] ";
+  try {
+    const p = _qa296_buildPlan();
+    const existing = p.ss.getSheetByName(QA296_NEW_SHEET);
+    Logger.log(tag + "גליון חדש: " + QA296_NEW_SHEET + (existing ? " — ⚠️ כבר קיים (שורות: " + existing.getLastRow() + ")" : " — לא קיים, ייווצר"));
+    Logger.log(tag + "גליון ישן: " + QA296_OLD_SHEET + (p.oldFound ? " — נמצא (קריאה בלבד)" : " — ⚠️ לא נמצא"));
+    Logger.log(tag + "נתונים מהגליון הישן: " + JSON.stringify(p.oldRow));
+    Logger.log(tag + "כותרות (" + p.headers.length + "): " + p.headers.join(" | "));
+    p.rows.forEach(function(r, i) {
+      Logger.log(tag + "שורה " + (5 + i) + ": " + p.headers.map(function(h, k) {
+        return r[k] === "" ? null : h + "=" + (r[k] instanceof Date ? Utilities.formatDate(r[k], "Asia/Jerusalem", "dd/MM/yyyy") : r[k]);
+      }).filter(function(x) { return x; }).join(" | "));
+    });
+    Logger.log(tag + "רשימות נפתחות: A סוג רשומה | D מין | H התמחויות (מיפוי_קודים K5:K24) | I מערכות גוף (" +
+      p.systems.length + "): " + p.systems.join(", ") + " | L סוג קשר | M פעיל");
+    Logger.log(tag + "✅ תצוגה מקדימה בלבד — לא נכתב דבר");
+  } catch (e) {
+    Logger.log(tag + "❌ " + e.message);
+  }
+}
+
+function qa296_createPeopleSheet() {
+  const tag = "[QA296] ";
+  try {
+    const p   = _qa296_buildPlan();
+    const ss  = p.ss;
+    const cfg = p.cfg;
+    const n   = p.headers.length;
+
+    let sheet = ss.getSheetByName(QA296_NEW_SHEET);
+    if (sheet && sheet.getLastRow() >= cfg.FIRST_DATA_ROW) {
+      Logger.log(tag + "⛔ הגליון " + QA296_NEW_SHEET + " כבר קיים ויש בו נתונים — לא נכתב דבר");
+      return;
+    }
+    if (!sheet) {
+      sheet = ss.insertSheet(QA296_NEW_SHEET);
+      Logger.log(tag + "✅ הגליון נוצר: " + QA296_NEW_SHEET);
+    }
+
+    // כותרות ועיצוב לפי התקן
+    sheet.getRange(cfg.HEADER_ROW, 1, 1, n).setValues([p.headers])
+      .setBackground("#1A3A5C").setFontColor("#FFFFFF").setFontWeight("bold");
+    sheet.getRange(1, 1, 3, n).setBackground("#FFFFFF").setFontWeight("normal");
+    sheet.setRowHeight(1, 15);
+    sheet.setRowHeight(2, 40);
+    sheet.setRowHeight(3, 15);
+    sheet.setRowHeight(4, 26);
+    sheet.setFrozenRows(cfg.FROZEN_ROWS);
+    sheet.setFrozenColumns(cfg.FROZEN_COLS);
+    sheet.setColumnWidths(1, n, 130);
+    sheet.setColumnWidth(p.colOf.Specialties + 1, 200);
+    sheet.setColumnWidth(p.colOf.Body_Systems + 1, 200);
+    sheet.setColumnWidth(p.colOf.Notes + 1, 260);
+
+    // תבניות: נייד כטקסט, שנת לידה כמספר, תאריך עדכון
+    const dataRows = QA296_MAX_ROW - cfg.FIRST_DATA_ROW + 1;
+    sheet.getRange(cfg.FIRST_DATA_ROW, p.colOf.Mobile + 1, dataRows, 1).setNumberFormat("@");
+    sheet.getRange(cfg.FIRST_DATA_ROW, p.colOf.Birth_Year + 1, dataRows, 1).setNumberFormat("0");
+    sheet.getRange(cfg.FIRST_DATA_ROW, p.colOf.Updated_Date + 1, dataRows, 1).setNumberFormat("dd/mm/yyyy");
+
+    // נתונים: מטופל + נמען בדיקה
+    sheet.getRange(cfg.FIRST_DATA_ROW, 1, p.rows.length, n).setValues(p.rows);
+
+    // רשימות נפתחות
+    function listRule(values, strict) {
+      return SpreadsheetApp.newDataValidation().requireValueInList(values, true).setAllowInvalid(!strict).build();
+    }
+    function setRule(colIdx, rule) {
+      sheet.getRange(cfg.FIRST_DATA_ROW, colIdx + 1, dataRows, 1).setDataValidation(rule);
+    }
+    setRule(p.colOf.Person_Type,  listRule(["מטופל", "מטפל", "בן משפחה"], true));
+    setRule(p.colOf.Sex,          listRule(["M", "F"], true));
+    setRule(p.colOf.Relationship, listRule(["הורה", "בן זוג", "ילד", "אפוטרופוס", "אחר"], true));
+    setRule(p.colOf.Active,       listRule(["כן", "לא"], true));
+    if (p.codeSheet) {
+      setRule(p.colOf.Specialties, SpreadsheetApp.newDataValidation()
+        .requireValueInRange(p.codeSheet.getRange("K5:K24"), true).setAllowInvalid(true).build());
+    }
+    if (p.systems.length) setRule(p.colOf.Body_Systems, listRule(p.systems, false));
+
+    // קריאה חוזרת והשוואה
+    SpreadsheetApp.flush();
+    const back  = sheet.getRange(cfg.FIRST_DATA_ROW, 1, p.rows.length, n).getValues();
+    const hBack = sheet.getRange(cfg.HEADER_ROW, 1, 1, n).getValues()[0];
+    let fails = 0;
+    hBack.forEach(function(v, k) { if (v !== p.headers[k]) { fails++; Logger.log(tag + "❌ כותרת " + (k + 1) + ": " + v); } });
+    p.rows.forEach(function(r, i) {
+      r.forEach(function(v, k) {
+        const got = back[i][k];
+        const same = (v instanceof Date || got instanceof Date)
+          ? (v === "" ? got === "" : (got instanceof Date && v instanceof Date && got.toDateString() === v.toDateString()))
+          : String(got) === String(v);
+        if (!same) { fails++; Logger.log(tag + "❌ שורה " + (cfg.FIRST_DATA_ROW + i) + " עמודה " + p.headers[k] + ": צפוי '" + v + "' בפועל '" + got + "'"); }
+      });
+    });
+    Logger.log(tag + (fails ? "⚠️ כשלי אימות: " + fails : "✅ אומת: " + n + " כותרות ו-" + p.rows.length + " שורות — זהים"));
+    Logger.log(tag + "מערכות גוף ברשימה: " + p.systems.length + " | הגליון הישן לא שונה");
+    Logger.log(tag + "הבא: setupSheetStructure(\"" + QA296_NEW_SHEET + "\") להצבת האייקונים, ובחירה מרובה ידנית בעמודות H ו-I");
+  } catch (e) {
+    Logger.log(tag + "❌ שגיאה: " + e.message);
+  }
+}
+
+// [Task #296] הצבת האייקונים והתוויות בגליון החדש — עטיפה להרצה מהעורך (setupSheetStructure מקבלת שם גליון).
+// אינה כותבת נתונים — שורות 1-3 בלבד (אייקונים, תוויות, הקפאה). למחוק בסוף הפיתוח (#238).
+function qa296_setupPeopleSheetIcons() {
+  setupSheetStructure(QA296_NEW_SHEET);
+}
+
+// [Task #296] תיקון הרשימות הנפתחות בעמודות Specialties (H) ו-Body_Systems (I) — אחרי שעריכה ידנית
+// השאירה בהן פריט אחד בלבד. גוגל אינה מאפשרת להפעיל "בחירה מרובה" מקוד (אין לכך פקודה) —
+// לכן התוכנית מעתיקה את הכלל הקיים (copy) ומחליפה רק את רשימת הערכים, בניסיון לשמור על
+// הבחירה המרובה שהופעלה ידנית. ערך שאינו ברשימה — מותר עם אזהרה (הזנה בפסיק תמיד אפשרית).
+// לא נוגעת בנתונים ובשום עמודה אחרת. למחוק בסוף הפיתוח (#238).
+function qa296_repairDropdowns() {
+  const tag = "[QA296-DV] ";
+  try {
+    const p     = _qa296_buildPlan();
+    const sheet = p.ss.getSheetByName(QA296_NEW_SHEET);
+    if (!sheet) { Logger.log(tag + "❌ הגליון לא נמצא: " + QA296_NEW_SHEET); return; }
+    const first = p.cfg.FIRST_DATA_ROW;
+    const rows  = QA296_MAX_ROW - first + 1;
+
+    const specialties = p.codeSheet.getRange("K5:K24").getValues()
+      .map(function(r) { return (r[0] || "").toString().trim(); })
+      .filter(function(v) { return v; });
+
+    [
+      { name: "Specialties",  values: specialties },
+      { name: "Body_Systems", values: p.systems }
+    ].forEach(function(t) {
+      const range    = sheet.getRange(first, p.colOf[t.name] + 1, rows, 1);
+      const existing = range.getDataValidation();
+      const builder  = existing ? existing.copy() : SpreadsheetApp.newDataValidation();
+      range.setDataValidation(builder.requireValueInList(t.values, true).setAllowInvalid(true).build());
+      Logger.log(tag + "✅ " + t.name + " (" + range.getA1Notation() + "): " + t.values.length + " ערכים" +
+        (existing ? " — הכלל הקיים הועתק" : " — כלל חדש"));
+    });
+
+    // אימות: הכלל בתא הראשון ובתא האחרון של כל עמודה
+    SpreadsheetApp.flush();
+    ["Specialties", "Body_Systems"].forEach(function(name) {
+      const col = p.colOf[name] + 1;
+      [first, QA296_MAX_ROW].forEach(function(r) {
+        const dv = sheet.getRange(r, col).getDataValidation();
+        const n  = dv ? dv.getCriteriaValues()[0].length : 0;
+        Logger.log(tag + name + " שורה " + r + ": " + (dv ? n + " ערכים" : "❌ אין כלל"));
+      });
+    });
+    Logger.log(tag + "בדוק בגליון: פתיחת רשימה בתא H6 — אם מופיעות תיבות סימון, הבחירה המרובה נשמרה");
+  } catch (e) {
+    Logger.log(tag + "❌ שגיאה: " + e.message);
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #280 סעיף 1] אימות כל השורות הממתינות ביומן_אירועים_רפואי — תוכנית זמנית
+// החלטת עמוס (05/12/2026): להעביר את השורות הממתינות בשרשרת בלי אימות ידני (POC להדגמה).
+// כותבת רק Validation_Status="מאומת" (עמודה H) — לא נוגעת בשום עמודה אחרת ובשום גליון אחר.
+// שורה זכאית: File_ID מלא, Validation_Status ריק, Extraction_Status ריק, Duplicate_Flag ריק
+// (6 השורות שסומנו "כפול מאושר" לא מאומתות — S13 לא בודק את עמודה J ולכן היה מחלץ אותן שוב).
+// הגנות: (1) כותרות H/I/J/L נבדקות מול שורה 4 לפני הכול; (2) רק File_ID מרשימת 8 המסמכים
+// ובמספר השורות הצפוי לכל מסמך — אחרת עצירה בלי כתיבה; (3) לפני כל כתיבה — קריאה חוזרת
+// של השורה (File_ID ו-H/I/J עדיין כפי שנקראו); (4) אחרי הכתיבה — קריאה חוזרת והשוואה.
+// תצוגה מקדימה מדווחת גם שורות בלי סוג אירוע / מערכת / קטגוריית ניתוב (לידיעה — לא חוסם).
+// הרצה: קודם qa280_previewApproveRest (בלי כתיבה), אחר כך qa280_applyApproveRest.
+// אחרי זה: S13 מסמך אחר מסמך (לא באצווה). למחוק בסוף הפיתוח (#238).
+// ══════════════════════════════════════════════════════════════════
+
+const QA280R_COL_DUP = 10;  // J — Duplicate_Flag
+const QA280R_EXPECTED = {
+  "1LeNsHG0t2loW1RlUWqhWM_FabMnFZRLH":            49,
+  "1XMQhMJBWKwbHwaKi6dAMRn4clPmVtsrk":            34,
+  "13P6tDELAwS_hlN4uRThDGH-WSkcd_0u0":            15,
+  "1zmENlK1V3UAXWSulyf_kDPJDQR1JzlvC":            11,
+  "1q-JobYClu1pB20PQ4Easq7_HDjwel5Do":             8,
+  "1YGSFX5sdxZAtYgZDIg0D-J1strLuAMgI":             6,
+  "1qzj-TwBRMHOKe24FF-uibdsQV23RUKxs":             5,
+  "1Pse2KbijOkB7vuplRFbb0a4EGqFGa-PqQCJnWQkyNHw":  2
+};
+
+function qa280_previewApproveRest() { _qa280_runApproveRest(true);  }
+function qa280_applyApproveRest()   { _qa280_runApproveRest(false); }
+
+function _qa280_runApproveRest(dryRun) {
+  const tag = "[QA280-REST] ";
+  try {
+    const ss    = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(QA280_SHEET);
+    if (!sheet) { Logger.log(tag + "❌ הגליון " + QA280_SHEET + " לא נמצא"); return; }
+    const cfg = SHEET_CONFIG[QA280_SHEET];
+
+    // (1) כותרות
+    const head = sheet.getRange(cfg.HEADER_ROW, 1, 1, 12).getValues()[0];
+    const expectHead = {};
+    expectHead[QA280_COL_VALID]   = "Validation_Status";
+    expectHead[QA280_COL_EXTRACT] = "Extraction_Status";
+    expectHead[QA280R_COL_DUP]    = "Duplicate_Flag";
+    expectHead[QA280_COL_FILE_ID] = "File_ID";
+    const badHead = Object.keys(expectHead).filter(function(c) { return String(head[c - 1]).trim() !== expectHead[c]; });
+    if (badHead.length) {
+      Logger.log(tag + "❌ עצירה — כותרת לא צפויה בעמודה " + badHead.join(", ") + " (שורה " + cfg.HEADER_ROW + ")");
+      return;
+    }
+
+    const lastRow = sheet.getLastRow();
+    const data = sheet.getRange(cfg.FIRST_DATA_ROW, 1, lastRow - cfg.FIRST_DATA_ROW + 1, 12).getValues();
+    const s = function(v) { return (v === null || v === undefined) ? "" : String(v).trim(); };
+
+    // (2) איתור השורות הזכאיות
+    const rows = [], byFile = {}, warn = [], foreign = [];
+    data.forEach(function(v, i) {
+      const row = cfg.FIRST_DATA_ROW + i;
+      const fileId = s(v[QA280_COL_FILE_ID - 1]);
+      if (!fileId) return;
+      if (s(v[QA280_COL_VALID - 1]) || s(v[QA280_COL_EXTRACT - 1]) || s(v[QA280R_COL_DUP - 1])) return;
+      if (!QA280R_EXPECTED.hasOwnProperty(fileId)) { foreign.push("שורה " + row + " — File_ID " + fileId); return; }
+      rows.push({ row: row, fileId: fileId });
+      byFile[fileId] = (byFile[fileId] || 0) + 1;
+      const miss = [];
+      if (!s(v[QA280_COL_TYPE - 1]))   miss.push("סוג אירוע");
+      if (!s(v[QA280_COL_SYSTEM - 1])) miss.push("מערכת");
+      if (!s(v[5]))                    miss.push("קטגוריית ניתוב");
+      if (miss.length) warn.push("שורה " + row + " — חסר: " + miss.join(", "));
+    });
+
+    const countErr = [];
+    Object.keys(QA280R_EXPECTED).forEach(function(f) {
+      if ((byFile[f] || 0) !== QA280R_EXPECTED[f]) {
+        countErr.push(f.substring(0, 8) + "…: נמצאו " + (byFile[f] || 0) + ", צפוי " + QA280R_EXPECTED[f]);
+      }
+    });
+
+    Logger.log(tag + (dryRun ? "תצוגה מקדימה (בלי כתיבה)" : "ביצוע") + " — שורות זכאיות: " + rows.length + " | מסמכים: " + Object.keys(byFile).length);
+    Object.keys(QA280R_EXPECTED).forEach(function(f) {
+      Logger.log(tag + "  " + f.substring(0, 8) + "… — " + (byFile[f] || 0) + " שורות");
+    });
+    if (warn.length) Logger.log(tag + "⚠ שורות עם שדה חסר (לידיעה, לא חוסם): " + warn.length + "\n" + warn.join("\n"));
+    if (foreign.length) Logger.log(tag + "⚠ שורות ממתינות ממסמך שלא ברשימה (לא ייכתבו): " + foreign.length + "\n" + foreign.join("\n"));
+    if (countErr.length) {
+      Logger.log(tag + "❌ עצירה — מספר השורות לא תואם את הצפוי, לא נכתב דבר:\n" + countErr.join("\n"));
+      return;
+    }
+    if (dryRun) { Logger.log(tag + "✅ התצוגה המקדימה תקינה — אפשר להריץ qa280_applyApproveRest"); return; }
+
+    // (3) כתיבה — עם קריאה חוזרת של כל שורה רגע לפני
+    let written = 0;
+    const skipped = [];
+    rows.forEach(function(x) {
+      const now = sheet.getRange(x.row, 1, 1, 12).getValues()[0];
+      if (s(now[QA280_COL_FILE_ID - 1]) !== x.fileId || s(now[QA280_COL_VALID - 1]) ||
+          s(now[QA280_COL_EXTRACT - 1]) || s(now[QA280R_COL_DUP - 1])) {
+        skipped.push("שורה " + x.row + " — השתנתה מאז הסריקה");
+        return;
+      }
+      sheet.getRange(x.row, QA280_COL_VALID).setValue("מאומת");
+      written++;
+    });
+    SpreadsheetApp.flush();
+
+    // (4) אימות אחרי הכתיבה
+    const after = sheet.getRange(cfg.FIRST_DATA_ROW, 1, lastRow - cfg.FIRST_DATA_ROW + 1, 12).getValues();
+    const failed = rows.filter(function(x) {
+      return s(after[x.row - cfg.FIRST_DATA_ROW][QA280_COL_VALID - 1]) !== "מאומת" &&
+             skipped.every(function(t) { return t.indexOf("שורה " + x.row + " ") !== 0; });
+    });
+    Logger.log(tag + "✅ נכתב \"מאומת\": " + written + " | דולגו: " + skipped.length + " | כשלים באימות: " + failed.length +
+      (skipped.length ? "\n" + skipped.join("\n") : "") +
+      (failed.length ? "\n" + failed.map(function(x) { return "שורה " + x.row; }).join("\n") : ""));
+  } catch (e) {
+    Logger.log(tag + "❌ שגיאה: " + e.message);
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #280] אבחון כשל S13 — תוכנית זמנית, קריאה בלבד (לא כותבת לשום גליון)
+// בונה את אותה בקשה ש-S13 שולח למסמך אחד (אותה קבוצת שורות, קטלוג ודוגמאות),
+// שולחת ל-Gemini ורושמת ביומן את מבנה התשובה: המפתחות, מספר התוצאות ו-1,500 התווים הראשונים.
+// הרצה: qa280_diagS13 (מסמך 1qzj-TwB, 5 שורות). למחוק בסוף הפיתוח (#238).
+// ══════════════════════════════════════════════════════════════════
+
+const QA280D_FILE_ID = "1qzj-TwBRMHOKe24FF-uibdsQV23RUKxs";
+
+function qa280_diagS13() {
+  const tag = "[QA280-DIAG] ";
+  try {
+    const ss    = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(S13_SOURCE_SHEET);
+    const group = _s13_getEligibleGroups(sheet).filter(function(g) { return g.fileId === QA280D_FILE_ID; })[0];
+    if (!group) { Logger.log(tag + "❌ לא נמצאה קבוצת שורות זכאיות למסמך " + QA280D_FILE_ID); return; }
+    Logger.log(tag + "שורות בקבוצה: " + group.rows.map(function(r) { return r.row + " (" + r.routingCategory + ")"; }).join(", "));
+
+    const catalog = _s13_loadCatalog();
+    if (catalog) catalog.examples = _s13_loadVerifiedExamples(ss, group.fileId);
+    Logger.log(tag + "קטלוג נטען: " + (catalog ? "כן" : "לא") +
+      " | דוגמאות: " + (catalog && catalog.examples ? (catalog.examples.length !== undefined ? catalog.examples.length : "אובייקט") : "אין"));
+
+    const prompt = _s13_buildPrompt(group, null, catalog);
+    Logger.log(tag + "אורך הבקשה: " + prompt.length + " תווים");
+
+    const response = _s13_callGemini(prompt);
+    Logger.log(tag + "סיבת כשל (אם יש): " + (_s13_lastFailReason || "אין"));
+    if (response === null || response === undefined) { Logger.log(tag + "התשובה: null"); return; }
+
+    const text = JSON.stringify(response);
+    Logger.log(tag + "סוג התשובה: " + (Array.isArray(response) ? "מערך באורך " + response.length : typeof response) +
+      " | מפתחות: " + (Array.isArray(response) ? "—" : Object.keys(response).join(", ")) +
+      " | results: " + (response.results ? (Array.isArray(response.results) ? response.results.length + " פריטים" : typeof response.results) : "חסר"));
+    Logger.log(tag + "1,500 התווים הראשונים: " + text.substring(0, 1500));
+  } catch (e) {
+    Logger.log(tag + "❌ שגיאה: " + e.message);
+  }
 }
