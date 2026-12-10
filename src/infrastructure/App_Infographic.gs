@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   MedicalPilot — App_Infographic.html
-  @version     1.9.0 | @updated 07/12/2026 20:15 | @service S17
+  @version     1.10.0 | @updated 10/12/2026 19:54 | @service S17
   @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/App_Infographic.html
   @description דף התצוגה של יישום האינפוגרפיקה לרופא (Task #260) — מצב אירוע:
                מסמך אחד בכל מסך. כותרת = אייקון הבדיקה + קיצור בינלאומי לפי קוד
@@ -74,6 +74,9 @@
                ב-#294). אייקון לפי סוג הנחיה + תג מערכת. מעבדה — דמות גוף נפתחת/נסגרת עם סמן לאיבר המטרה של
                בדיקה חריגה. קובץ לנמען — פתיחה בהיסטוריה לפי ההתמחות, בלי קישורי מקור. לשונית שביעית "מדריך"
                (7 חלקים, מתג עברית / English) ופס "חדש כאן? ← מדריך" בקובץ לנמען.
+               [v1.10.0] התאמה לטלפון (Task #297) — חל רק במסך צר מ-600 פיקסלים: הגדלה של 20%, לשוניות
+               בגלילה אופקית, עמודה אחת בכל הלשוניות, שורות גנטיקה ובדיקות נשברות לשתי שורות, גובה דמות
+               מותאם. במחשב ובטאבלט אין שינוי. CSS בלבד — אין שינוי בקוד.
   @impacts     תצוגה בלבד — אינו כותב לשום גליון. מקבל dataJson מ-s17_renderPage
                (S17_InfographicApp.gs): רשומות, מסמכים, מסמך פתיחה, אייקונים,
                hostMode (web/dialog), requested (found/lab/missing), requestedKey,
@@ -84,6 +87,7 @@
                [v1.7.0] records[].itemStatus / relation (S17 v1.7.0).
                [v1.8.0] אין שדה חדש — records[].itemStatus נקרא גם בשורות אבחנה A8.
                [v1.9.0] נקראים גם openSpecialty, recipientMode ו-builtAt (S17, Task #296). עדיין תצוגה בלבד.
+               [v1.10.0] אין שדה חדש — מוצג גם דרך הקישור החי (S18_LinkViewer, פרויקט הצופה).
   @callers     S17_InfographicApp.gs (s17_renderPage, template.evaluate)
   @functions   eventAbbr | dotDate | esc | iconImg | iconBox | sideChip | chipsFor |
                labelFor | itemRow | positionsFor | bodySvg | render | buildSelect |
@@ -102,7 +106,7 @@
                [v1.9.0] vmark | VITAL_REF | insIconHtml | notDocText | btileHtml | isActiveHx | isPastHx |
                bindTileToggles | histSummaryHtml | vitalsTileHtml | procTileHtml | probGroups | bodyMark |
                GUIDE | renderGuide | hideGuideBar
-  @changes     [v1.9.0] Task #260 (+ #249, #285, #252, #250, #296) — מצב נוכחי במסך אחד, התראות, ✓ אימות, מדריך עברית/English
+  @changes     [v1.10.0] Task #297 — התאמה לטלפון (מסך צר מ-600 פיקסלים): הגדלה 20%, עמודה אחת, גנטיקה ובדיקות
 -->
 <html dir="rtl" lang="he">
 <head>
@@ -501,6 +505,33 @@
   .guidebar button { border: 1px solid #00828e; background: #00828e; color: #fff; border-radius: 8px;
                      padding: 4px 12px; font-size: 14px; font-weight: 700; cursor: pointer; }
   .guidebar button.x { background: #fff; color: #00828e; font-weight: 400; margin-inline-start: auto; }
+  /* ── [Task #297] התאמה לטלפון — חל רק במסך צר מ-600 פיקסלים; במחשב ובטאבלט אין שינוי.
+     הגדלה של 20% (zoom) לקריאות — הפריסה מתאימה את עצמה לרוחב המסך ── */
+  @media (max-width: 600px) {
+    body { overflow-x: hidden; }
+    .app { padding: 6px 8px; zoom: 1.2; }
+    .tabs { display: flex; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .tabs button { flex: 0 0 auto; padding: 7px 10px; white-space: nowrap; }
+    .nav select { min-width: 0; }
+    .main, .labmain { grid-template-columns: minmax(0, 1fr); }
+    .nowwrap { height: auto; min-height: 0; }
+    .now4, .now4.exp-prob, .now4.exp-meds, .now4.exp-ins { grid-template-columns: minmax(0, 1fr); }
+    .ncol { max-height: 70vh; }
+    .tgrid, .labmain .tgrid { grid-template-columns: minmax(0, 1fr); max-height: none; }
+    .trow { grid-template-columns: minmax(60px, 1fr) 56px auto 18px; }
+    .trow svg { width: 56px; }
+    .ggrid { grid-template-columns: minmax(0, 1fr); max-height: none; }
+    .grow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+    .grow .gn { flex: 1 1 55%; min-width: 0; white-space: normal; }
+    .stlist { max-height: none; }
+    .strow { grid-template-columns: 12px 78px 50px minmax(0, 1fr); }
+    .strow .ics { grid-column: 2 / -1; }
+    .bodybox, .hbody, .lbody { height: 62vh; min-height: 300px; }
+    .marker .num, .gmark .cnt { top: -5px; right: -5px; width: 13px; min-width: 13px; height: 13px;
+                                font-size: 8px; line-height: 13px; }
+    .gmark .warn { width: 11px; height: 11px; bottom: -5px; left: -5px; }
+  }
+
 </style>
 </head>
 <body>
