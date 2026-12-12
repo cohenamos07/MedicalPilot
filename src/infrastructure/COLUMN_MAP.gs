@@ -1,111 +1,33 @@
 /**
  * MedicalPilot — COLUMN_MAP.gs
- * @version 2.26.0 | @updated 07/12/2026 18:54 | @service COLUMN_MAP
+ * @version 2.27.0 | @updated 12/12/2026 20:26 | @service COLUMN_MAP
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/COLUMN_MAP.gs
- * @description מאגר עמודות מרכזי — Single Source of Truth לכל גיליוני המערכת.
- * @impacts גיליונות: ניהול_מיילים (27 עמודות), דוגמאות_למידה, מנהל_משאבים, S10, מסנכרן_קבצים,
- *          יומן_אירועים_רפואי (12 עמודות — [v2.10.0] עודכן מ-11, Task #205:
- *          נוספה S_Row בעמודה 7 [writers: VIEWENGINE], File_ID הוזז לעמודה 12).
- *          [v2.11.0] יומן_מצב_רפואי מתועד עכשיו כ-21 עמודות (היה 15 — כלל 3
- *          שדות שהוסרו בפועל: ET_CODE/Body_System_Normalized/Event_Type_
- *          Normalized). מיפוי_קודים מתועד עכשיו כ-29 עמודות, 6 בלוקים
- *          (איברים A-D/אירועים E-I/התמחות J-N/חומרה O-S/אבחנה T-X/וודאות
- *          Y-AC), במקום 4 עמודות שטוחות Type|Key. תיעוד בלבד — עדכון
- *          בדיעבד למבנה שכבר קיים בייצור מ-10/09/2026 (task214a/task215a).
- *          [v2.11.1] יומן_מצב_רפואי — 22 עמודות: נוספה Organ_Code (עמודה 22,
- *          writers: S16), Task #219.
- *          [v2.12.0] יומן_מצב_רפואי — 24 עמודות: נוספו Organ_State_Code (23)
- *          ו-Organ_Side_Code (24), writers: S13+S16, Task #224. מיפוי_קודים —
- *          39 עמודות, 8 בלוקים: נוספו מצב_איבר AD-AH ו-צד_איבר AI-AM.
- *          [v2.13.0] Task #256 (שלב 5) — תרופות_קבועות: 19 עמודות (היה 12) —
- *          נוספו M-S (ATC_Code | Dose_Amount | Dose_Unit | Times_Per_Day |
- *          Days_Per_Week | Enrich_Status | Treatment_Type), writers: S15.
- *          B, E ו-L — writers: S13+S15 (S15 כותב באישור). מיפוי_קודים — 58
- *          עמודות, 9 בלוקים: נוספו רזרבה AN-AZ (Reserved_01-13) ובלוק תרופות
- *          BA-BF (מפתח = קוד ATC), writers: S15+עמוס, readers: S15.
- *          [v2.14.0] Task #261 (שלב 5) — הנחיות_רפואיות_ומשימות: 13 עמודות (היה 9)
- *          — נוספו J-M (Instruction_Code | Instruction_Kind | Target_Code |
- *          Enrich_Status), writers: S15. E, F ו-I — writers: S13+S15 (S15 כותב
- *          באישור); F — ערכים פתוח|בוצע|בוטל. מיפוי_קודים — 63 עמודות: נוסף בלוק
- *          סוגי_הנחיות BX-CB (76-80, מפתח = INS00-INS09, רשימה סגורה), writers:
- *          עמוס, readers: S15. BG-BW (59-75) שמורות ל-Task #263/#264 — לא נרשמו.
- *          [v2.15.0] Task #262 — יומן_מצב_רפואי: 26 עמודות (היה 24) — נוספו
- *          Allergen_Code (25, קוד ATC מבלוק התרופות BA) ו-Reaction (26), writers:
- *          S13+S16, רק בשורות קוד אירוע A7. מיפוי_קודים — בלוק אירועים E-I מתועד
- *          כ-A0-A7 (נוספה משפחת A7 רגישויות ואלרגיות: A7A/A7B/A7C).
- *          [v2.16.0] Task #263 (שלב 6) — בדיקות_דם: 19 עמודות (היה 11) — נוספו
- *          L-S (LOINC_Code | Panel_Code | Specimen | Value_Num | Unit | Ref_Low |
- *          Ref_High | Enrich_Status), שורה לכל תוצאה; K — בוטל "תמיד SYS06" (S15
- *          כותב מהקטלוג). מיפוי_קודים — 74 עמודות: נוספו בלוק מאפייני_מעבדה BG-BL
- *          (59-64, מפתח = קוד LOINC, writers: S15+עמוס) ובלוק פאנלים BS-BW (71-75,
- *          PNL-L00-PNL-L16, רשימה סגורה, writers: עמוס). BM-BR (65-70) שמורות ל-#264.
- *          [v2.17.0] Task #264 (שלב 5) — בדיקות_גנטיות: 17 עמודות (היה 9) — נוספו
- *          J-Q (Trait_Code | Panel_Code | Tendency | Gene_Symbol | Variant_ID |
- *          Genotype | ACMG_Class | Enrich_Status), שורה לכל תכונה; I — בוטל "תמיד
- *          SYS14" (S15 כותב מהקטלוג). מיפוי_קודים — 86 עמודות: נוספו בלוק
- *          תכונות_גנטיות BM-BR (65-70, מפתח = GTR-nnn, writers: S15+עמוס) ובלוק
- *          גנים CC-CH (81-86, מפתח = סמל גן HGNC, writers: S15+עמוס). בלוק פאנלים
- *          BS-BW כולל עכשיו גם PNL-G00-PNL-G09.
- *          [v2.18.0] Task #277 — S10_למידה_רפואי הוסר (הגליון נמחק; הלמידה נמצאת
- *          בדוגמאות_למידה_S10 מאז Task 185). מסנכרן_קבצים — 15 עמודות A-O בפועל
- *          (היה 11 בשמות ישנים), writers: DEV_SYNC, כותרות בשורה 4.
- *          [v2.19.0] Task #281 — יומן_מצב_רפואי: 29 עמודות (היה 26) — נוספו
- *          Finding_Term (27, מונח בינלאומי קצר), Finding_Size (28, מספר+יחידה) ו-
- *          Finding_Cause (29, post-op או חומר פעיל), writers: S13 — בסיס לאינפוגרפיקה.
- *          [v2.20.0] Task #269 — מיפוי_קודים: 91 עמודות (היה 86) — נוסף בלוק שיוך_איברים CI-CM
- *          (87-91: Item_Code | Item_Type | Organ_Code | Link_Role | Description), writers: עמוס,
- *          readers: S17 (מתוכנן). יומן_מצב_רפואי: 30 עמודות — נוספה Secondary_Organs (30).
- *          [v2.21.0] Task #271 — פרופיל_מטופל (חדש): 4 עמודות (Patient_Sex | Birth_Year |
- *          Data_Source | Updated_Date), שורת נתונים אחת (שורה 5), writers: עמוס, readers: S17.
- *          [v2.22.0] Task #271 ב1 — יומן_מצב_רפואי: 32 עמודות (היה 30) — נוספו Item_Status (31,
- *          פעיל/חלף/כרוני/נשלל) ו-Family_Relation (32, קרבה), writers: S13/S16, readers: S17.
- *          [v2.23.0] Task #282 — יומן_מצב_רפואי: Item_Status (31) — ערכים פעיל/כרוני/בהפוגה/חלף/נשלל,
- *          גם בשורות משפחת אירוע A8 (אבחנה, מחלת רקע) — מצב קליני. אין שינוי במספר העמודות.
- *          [v2.9.4] תרופות_קבועות (11), יומן_מצב_רפואי (11), בדיקות_דם (10),
- *          בדיקות_גנטיות (8), הנחיות_רפואיות_ומשימות (8) — 5 גליונות יעד של S09,
- *          נוספו ל-SHEET_CONFIG/SHEETS_MAP עם כותרות באנגלית, יושרו בפועל
- *          לתקן 4-השורות המוגן (Task 183/184).
- *          [v2.9.5] 5 גליונות היעד לעיל: writers תוקן מ-["S09"] ל-["S13"]
- *          (הכותב האמיתי כיום, Task 188) — 48 שדות. תרופות_קבועות (12),
- *          בדיקות_דם (11), בדיקות_גנטיות (9), הנחיות_רפואיות_ומשימות (9):
- *          נוספה עמודת Medical_System (Enum SYS00-SYS14, קבוע/דינמי לפי גליון).
- *          יומן_מצב_רפואי לא השתנה במספר עמודות — כבר היה לו Medical_System.
- *          תלויים ישירים: S03 (A-H), S05 (M,O,P,R,S,T), S06 (M,O,P,Q,S,T,X,Y,Z),
- *          S07 (I,J,K,L,M,N,Q,R,S,T), S08 (I,J,K,L,M,U), S09 (גיליון S10),
- *          S09 (יומן_אירועים_רפואי A-G, ו-5 גליונות היעד לעיל).
- *          שינוי מספר עמודה = שבירת כל שירות שכותב אליה — לא לשנות ללא בדיקת כל התלויים.
- *          פונקציות printSheetMap, restoreHeaders, checkWritePermissions — כלי אבחון ידני בלבד.
- *          restoreHeaders() אינה ניתנת להרצה ישירה מהעורך (getUi()) — לגליונות היעד
- *          החדשים בוצע עדכון ידני חד-פעמי דרך QA_Tests.gs (ראה שם).
- *          [v2.9.6] נוספה פונקציית נורמליזציה משותפת _medDate_normalizeDate —
- *          נקראת מ-S07, S08 ו-S11 (E34). Task #178 — נבדק ואומת בגליון החי
- *          (S11 תפס ותיקן שורות עם פורמט תאריך שגוי בפועל).
- *          [v2.24.0] Task #290 — SHEET_CONFIG: לכל גליון נוספו GROUP (א1/א2/ב1) ו-FROZEN_COLS;
- *          נוספו ניהול_משימות ו-מסנכרן_קבצים (ב1). גיבויים, ב2 ו-מנהל_משאבים (#291) — לא ב-SHEET_CONFIG.
- *          [v2.25.0] Task #293 (שלב 5) — SHEETS_MAP["יומן_אירועים_רפואי"]: נוספה עמודה
- *          13 (Source_Citation, writers: S09) — ציטוט מקור לכל פריט, לשימוש עתידי
- *          בשער הבדיקה (שער 7). 12→13 עמודות.
- *          [v2.26.0] Task #296 — פרופיל_מטופלים_מטפלים (חדש): 17 עמודות (Person_Type … Notes), רשומה לכל אדם
- *          (מטופל / מטפל / בן משפחה), 4 עמודות מקובעות (A-D), writers: עמוס + S17 (Last_Sent), readers: S17.
- *          פרופיל_מטופל הוסר מ-SHEET_CONFIG ומ-SHEETS_MAP (הגליון נמחק 07/12/2026).
- * @callers System_Doc_Builder (buildSheetFromMap, buildMedicalEventsSheet), ViewEngine (restoreHeaders),
- *          כל שירותי ה-Pipeline
- *          [v2.13.0] S15_EnrichCatalog (SHEET_CONFIG) — עמודות תרופות_קבועות M-S ובלוק BA-BF במיפוי_קודים
- *          [v2.14.0] S15_EnrichCatalog (SHEET_CONFIG) — עמודות הנחיות_רפואיות_ומשימות J-M ובלוק BX-CB במיפוי_קודים
- *          [v2.16.0] S15_EnrichCatalog (SHEET_CONFIG) — עמודות בדיקות_דם K-S ובלוקים BG-BL ו-BS-BW במיפוי_קודים
- *          [v2.17.0] S15_EnrichCatalog (SHEET_CONFIG) — עמודות בדיקות_גנטיות I-Q ובלוקים BM-BR ו-CC-CH במיפוי_קודים
- *          [v2.20.0] S17_InfographicApp (מתוכנן, Task #269 שלב 8) — בלוק CI-CM במיפוי_קודים ועמודה 30 ביומן_מצב_רפואי
- *          [v2.21.0] S17_InfographicApp (s17_buildProfile) — פרופיל_מטופל; QA_Tests (qa271_createProfileSheet) —
- *          הקמת הגליון לפי SHEET_CONFIG/SHEETS_MAP (חד-פעמית)
- *          [v2.24.0] ViewEngine (setupSheetStructure) — GROUP, FROZEN_ROWS, FROZEN_COLS לקיבוע ולהצבת אייקונים
- *          [v2.26.0] S17_InfographicApp (s17_buildProfile, שליחה לרופא — כותב Last_Sent) ו-ViewEngine (אייקונים, מצב הוספה H/I) — פרופיל_מטופלים_מטפלים
+ * @description מאגר עמודות מרכזי — Single Source of Truth לכל גיליוני המערכת: SHEET_CONFIG (שורות כותרת,
+ *          שורת נתונים ראשונה, קבוצה, עמודות מקובעות), SHEETS_MAP (שם, מספר, אזור, כותבים, קוראים, ערכים
+ *          והערות לכל עמודה), SHEETS_DEFAULT_DATA, ופונקציות עזר ואבחון.
+ * @impacts גיליונות (מספר עמודות): ניהול_מיילים (27), ניהול_מיילים_ארכיון (27), יומן_אירועים_רפואי (13),
+ *          יומן_מצב_רפואי (32), תרופות_קבועות (19), בדיקות_דם (19), בדיקות_גנטיות (17),
+ *          הנחיות_רפואיות_ומשימות (13), דוגמאות_למידה (8), דוגמאות_למידה_S10 (11), מנהל_משאבים (11 — לא
+ *          ב-SHEET_CONFIG עד #291), מסנכרן_קבצים (15), פרופיל_מטופלים_מטפלים (17), ניהול_משימות (SHEET_CONFIG
+ *          בלבד), מיפוי_קודים (98: בלוקים צמודים A-CM, רזרבה AN-AZ ו-CN, טווחי_ייחוס CO-CT).
+ *          תלויים ישירים: S03 (A-H), S05 (M,O,P,R,S,T), S06 (M,O,P,Q,S,T,X,Y,Z), S07 (I,J,K,L,M,N,Q,R,S,T),
+ *          S08 (I,J,K,L,M,U), S09 (יומן_אירועים_רפואי, גליון S10), S13 (5 גליונות היעד), S15 / S16 / S17
+ *          (גליונות היעד ובלוקי מיפוי_קודים).
+ *          שינוי מספר עמודה = שבירת כל שירות שכותב אליה או קורא ממנה — לא לשנות ללא בדיקת כל התלויים.
+ *          במיפוי_קודים הקוד מאתר את רוב הבלוקים לפי מספרי עמודה קבועים (S13/S15/S16/S17/ViewEngine) —
+ *          שדה חדש לבלוק קיים נוסף כבלוק השלמה בסוף הגליון, לא עמודה בתוך הבלוק.
+ *          printSheetMap, restoreHeaders, checkWritePermissions — כלי אבחון ידני בלבד; restoreHeaders אינה
+ *          ניתנת להרצה ישירה מהעורך (getUi()).
+ *          _medDate_normalizeDate — נורמליזציית תאריך משותפת, נקראת מ-S07, S08 ו-S11.
+ * @callers System_Doc_Builder (buildSheetFromMap, buildMedicalEventsSheet), ViewEngine (restoreHeaders,
+ *          setupSheetStructure — GROUP / FROZEN_ROWS / FROZEN_COLS, אייקונים, מצב הוספה H/I), כל שירותי
+ *          ה-Pipeline, S15_EnrichCatalog (SHEET_CONFIG — גליונות היעד ובלוקי הקטלוג), S17_InfographicApp
+ *          (פרופיל_מטופלים_מטפלים, שיוך_איברים, טווחי_ייחוס), QA_Tests (תוכניות זמניות)
  * @functions SHEET_CONFIG, SHEETS_MAP, SHEETS_DEFAULT_DATA,
  *            insertEditorGitLinesColumns, printSheetMap, printColumnDetail,
  *            restoreHeaders, checkWritePermissions, buildSheetFromMap,
- *            buildS10LearningSheet, buildDevSyncSheet,
- *            _promptSheetName, _colToLetter, _letterToCol, _medDate_normalizeDate
- *            [v2.18.0] buildS10LearningSheet הוסרה (Task #277).
- * @changes     [v2.26.0] Task #296 — פרופיל_מטופלים_מטפלים (17 עמודות) במקום פרופיל_מטופל
+ *            buildDevSyncSheet, _promptSheetName, _colToLetter, _letterToCol, _medDate_normalizeDate
+ * @changes     [v2.27.0] Task #294 (+ #292) — בלוק טווחי_ייחוס CO-CT במיפוי_קודים, ניקוי כותרת
  */
 // ══════════════════════════════════════════════════════════════════
 // תיעוד — מבנה עמודות גליון ניהול_מיילים
@@ -667,7 +589,19 @@ const SHEETS_MAP = {
     { col: 88, name: "Item_Type",        zone: "מיפוי", writers: ["עמוס"], readers: ["S17"], values: "LOINC|PNL|GTR|ATC", notes: "[Task #269] סוג הפריט — קובע באיזה בלוק נמצא הקוד. קודי אירוע ואבחנה — מחוץ להיקף (אינם תלויי איבר)" },
     { col: 89, name: "Organ_Code",       zone: "מיפוי", writers: ["עמוס"], readers: ["S17"], values: "קוד איבר או מערכת מבלוק איברים A-D (למשל SYS05B, SYS08)", notes: "[Task #269] פריט בלי איבר ספציפי — קוד מערכת קיים (למשל SYS00B מדדים כלליים), בלי קודי אזור תפקודי חדשים" },
     { col: 90, name: "Link_Role",        zone: "מיפוי", writers: ["עמוס"], readers: ["S17"], values: "ראשי|משני", notes: "[Task #269] ראשי = איבר המטרה, בדיוק אחד לכל פריט; משני = איבר ייחוס, ללא הגבלה" },
-    { col: 91, name: "Description",      zone: "מיפוי", writers: ["עמוס"], readers: [], values: "טקסט חופשי בעברית — \"שם הפריט → שם האיבר\"", notes: "[Task #269] תיעוד לקריאה ידנית בלבד" }
+    { col: 91, name: "Description",      zone: "מיפוי", writers: ["עמוס"], readers: [], values: "טקסט חופשי בעברית — \"שם הפריט → שם האיבר\"", notes: "[Task #269] תיעוד לקריאה ידנית בלבד" },
+
+    // [Task #294] עמודה CN (92) — רזרבה ריקה, בלי כותרת. בלוק טווחי_ייחוס (CO-CT) — טווח ייחוס ושם קצר לפי קוד LOINC. כותרת שורה 3: "טווחי_ייחוס".
+    // S17 מאתר את הבלוק לפי התווית בשורה 3 (לא לפי מספר עמודה). שורה לכל מין כשהטווח תלוי מין (Sex = M/F), אחרת שורה אחת עם ALL.
+    // שימוש: טווח מהמסמך (Ref_Low/Ref_High בבדיקות_דם) קודם תמיד; הבלוק משלים רק נקודה שאין לה טווח, וסימון H/L מחושב רק כשאין סימון מהמסמך.
+    // מקור הערכים: הטבלה הזמנית VITAL_REF מ-App_Infographic.html (Task #249). נכתב בתוכנית זמנית ב-QA_Tests.gs (qa294_createRefBlock, 12/12/2026); הזנה ידנית בהמשך.
+    // כלל עבודה (12/12/2026): שדה חדש לבלוק קיים במיפוי_קודים — נוסף כבלוק השלמה בסוף הגליון עם אותו קוד, לא עמודה בתוך הבלוק (הקוד מאתר בלוקים לפי מספרי עמודה קבועים).
+    { col: 93, name: "Item_Code",        zone: "מיפוי", writers: ["עמוס"], readers: ["S17"], values: "קוד LOINC (למשל 8480-6)", notes: "[Task #294] מפתח הבלוק (לא ייחודי — שורה לכל מין). עמודה בעיצוב טקסט — קוד כמו 8302-2 מתפרש אחרת כתאריך" },
+    { col: 94, name: "Short_Name",       zone: "מיפוי", writers: ["עמוס"], readers: ["S17"], values: "שם קצר בינלאומי (למשל SBP, BMI)", notes: "[Task #294] מחליף בתצוגה את שם הבדיקה; השם המלא נשמר לחלונית ההסבר. ריק = השם הרגיל" },
+    { col: 95, name: "Sex",              zone: "מיפוי", writers: ["עמוס"], readers: ["S17"], values: "M|F|ALL", notes: "[Task #294] לפי המין בפרופיל המטופל; אין שורה למין המטופל — שורת ALL" },
+    { col: 96, name: "Ref_Low",          zone: "מיפוי", writers: ["עמוס"], readers: ["S17"], values: "מספר או ריק", notes: "[Task #294] גבול תחתון; ריק = אין גבול תחתון" },
+    { col: 97, name: "Ref_High",         zone: "מיפוי", writers: ["עמוס"], readers: ["S17"], values: "מספר או ריק", notes: "[Task #294] גבול עליון; ריק = אין גבול עליון. שני הגבולות ריקים = שם קצר בלבד, בלי טווח" },
+    { col: 98, name: "Description",      zone: "מיפוי", writers: ["עמוס"], readers: [], values: "טקסט חופשי בעברית", notes: "[Task #294] תיעוד לקריאה ידנית בלבד" }
   ],
 
   // [Task #296] גליון פרופיל_מטופלים_מטפלים — החליף את פרופיל_מטופל (הגליון הישן הוסר 07/12/2026).
