@@ -1,160 +1,37 @@
 <!--
   MedicalPilot — S08_Sidebar.html
   @file        S08_Sidebar.html
- @version 1.0.23 | @updated 13/08/2026 16:04 | @service S08
- @changes     [v1.0.23] Task 179 — updateAndLearn(): הוסרה בדיקת
-              res.isDuplicate שקדמה ל-res.success והציגה "השמירה נעצרה"
-              גם כש-success:true (הנתונים כן נשמרו בפועל בשרת). כעת
-              showStatus מציג ישירות את res.msg לפי res.success בלבד,
-              בהתאמה לתיקון המקביל ב-S08_Validate.gs v1.0.32. אומת
-              בבדיקת שטח מבודדת.
- @changes     [v1.0.22] Tasks 168+169 — כרטיס אזהרת E25/E31 מקבל כפתור
-               שני ("עזרה ראשונה"): qaWarningActionBtn. לוגו/ריק (E25) —
-               "אשר לוגו/ריק → סמן למחיקה" (s08_confirmLogoEmptyFlag).
-               טקסט פגום (E31) — "מחק TXT + החזר להמרה" (s08_reset
-               CorruptedTextForReconvert, S08_Validate.gs v1.0.29). מודל
-               אישור נפרד (qaWarningActionModal) — פעולה הרסנית/בלתי הפיכה.
+  @version     1.0.24 | @updated 12/12/2026 20:44 | @service S08
   @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S08_Sidebar.html
-  @description ממשק Dialog לאימות ידני ולמידה — S08.
-               מציג מסמך מקורי + טקסט TXT + שדות עריכה לכותרת/מנפיק/תאריך/קטגוריה.
-               כפתורים: אישור, עדכון ולמידה, למידה יזומה, מחיקה.
-               [v1.0.17] כפתור נוסף בכותרת — "🗑️ מחק מאושרות": מחיקה מרוכזת
-               (בכל הגליון, לא רק השורה הנוכחית) של כל שורה שR שלה מתחיל
-               ב"מאושר למחיקה", מאחורי מודל אישור מפורש המציג מראש את
-               רשימת השורות שיימחקו (s08_previewApprovedForDeletion — קריאה
-               בלבד) לפני קריאה בפועל ל-s08_deleteApproved הקיימת.
-               [v1.0.15] כשיש חשד כפילות (R מכיל "כפול מאושר") — עמודת
-               שמאל מציגה שני מסמכי מקור (נוכחי+תאום) זה מעל זה, ללא ניווט,
-               עם כפתור טוגל עצמאי מסמך↔TXT לכל אחד. ראה @changes v1.0.15.
-               [v1.0.9] Task 111 — prevRow/nextRow מעבירים כיוון (1/-1) ל-
-               navigateTo, שמעביר אותו הלאה ל-s08_loadRowByNumber ב-
-               S08_Validate.gs — מדלג אוטומטית על שורות "כפול מאושר" בניווט.
-               קפיצה ידנית (jumpToRow) לא מעבירה כיוון ואינה מדלגת.
-               תלוי ב: S08_Validate.gs — כל הלוגיקה מתבצעת שם.
-  @impacts     נקרא מ-S08_Validate.gs דרך HtmlService.
-               כל פעולות הכתיבה לגליון מתבצעות ב-S08_Validate.gs בלבד.
-               [v1.0.17] מחק מאושרות פועל על כל גיליון ניהול_מיילים —
-               לא רק על השורה הנוכחית בסיידבר. אין כתיבה ללא אישור מפורש.
+  @description ממשק Dialog לאימות ידני ולמידה — S08, שורה בניהול_מיילים. ימין — שדות עריכה (כותרת, מנפיק,
+               תאריך, קטגוריה) וכפתורים: אישור, עדכון ולמידה, למידה יזומה, מחיקה; שמאל — מסמך המקור עם טוגל
+               למסמך / TXT (ה-TXT מוצג כטקסט בתוך pre — עוקף הרשאת iframe).
+               ניווט: הקודם / הבא מעבירים כיוון (1/-1) ל-s08_loadRowByNumber, שמדלג על שורות "כפול מאושר";
+               קפיצה ידנית (jumpToRow) לא מדלגת; אפשרות לכלול כפולים.
+               חשד כפילות (R מכיל "כפול מאושר") — שני מסמכי מקור זה מעל זה (נוכחי ותאום), טוגל מסמך↔TXT לכל
+               אחד, קפיצה לשורת התאום וביטול סימון הכפילות. בלמידה — בדיקת כפילות מול דוגמאות הלמידה.
+               כרטיס אזהרת QA (E25 לוגו / ריק, E31 טקסט פגום) — ביטול האזהרה, או פעולת "עזרה ראשונה": אישור
+               לוגו / ריק לסימון מחיקה, או מחיקת ה-TXT והחזרה להמרה — מאחורי מודל אישור נפרד.
+               "🗑️ מחק מאושרות" — מחיקה מרוכזת בכל הגליון של שורות שעמודה R שלהן מתחילה ב"מאושר למחיקה",
+               אחרי מודל שמציג מראש את רשימת השורות. אחרי עדכון ולמידה — ההודעה לפי res.success בלבד.
+  @impacts     תצוגה בלבד — כל הכתיבה לגליון ב-S08_Validate.gs. קריאות לשרת: s08_loadRowData,
+               s08_loadRowByNumber, s08_fetchTxtContent, s08_getDuplicateRowData, s08_findLearningDuplicate,
+               s08_approve, s08_updateAndLearn, s08_learnOnly, s08_delete, s08_cancelDuplicateFlag,
+               s08_cancelLogoEmptyFlag, s08_cancelCorruptedTextFlag, s08_confirmLogoEmptyFlag,
+               s08_resetCorruptedTextForReconvert, s08_previewApprovedForDeletion (קריאה בלבד),
+               s08_deleteApproved (על כל הגליון — רק אחרי אישור מפורש).
   @callers     S08_Validate.gs (showMainSidebar)
-  @functions   loadInitial, renderRow, showError, prevRow, nextRow, jumpToRow,
-               navigateTo, loadTxtContent, showTxtContent, loadDuplicateData,
-               renderDupCard, jumpToDupRow, checkLearningDuplicate,
-               renderLearnDupCard, approveRow, updateAndLearn, learnOnly,
-               confirmDelete, deleteRow, closeDialog, setBusy, setButtonsEnabled,
-               buildNormalColHtml, buildCompareColHtml, toggleDocView,
-               renderCompareTxt, cancelDuplicateFlag, closeCancelDupModal,
-               confirmCancelDuplicateFlag, confirmDeleteApproved,
-               closeDeleteApprovedModal, doDeleteApproved, toggleIncludeDuplicates,
-               confirmCancelQaWarning, closeCancelQaWarningModal, qaWarningDoCancel,
-               confirmQaWarningAction, closeQaWarningActionModal, qaWarningDoAction
-  @changes     [v1.0.17] בקשת עמוס — s08_deleteApproved() (Task 114, 07/07)
-               הייתה קיימת בשרת אך מעולם לא חוברה לממשק, ומופעלת עד כה רק
-               ידנית מהעורך ללא כל בקשת אישור. נוסף כפתור "🗑️ מחק מאושרות"
-               בכותרת הדיאלוג (פעולה גלובלית על כל הגליון, לא תלוית שורה
-               נוכחית) + מודל אישור ייעודי (deleteApprovedModal): לחיצה
-               ראשונה קוראת ל-s08_previewApprovedForDeletion (חדשה,
-               S08_Validate.gs v1.0.20 — קריאה בלבד) ומציגה בפועל את
-               מספרי השורות וסיבת הסימון של כל אחת; רק אישור מפורש שני
-               ("🗑️ מחק לצמיתות") קורא ל-s08_deleteApproved הקיימת — שלא
-               השתנתה כלל. נוספה CSS ייעודית (#deleteApprovedModal) לרוחב
-               מודל מותאם ותמיכה בטקסט רב-שורות (white-space:pre-wrap).
-  @changes     [v1.0.15] Task 125 — עמודת שמאל מפוצלת לשני מצבים לפי קיום
-               חשד כפילות (data.duplicateFlag), נבחר ב-buildBodyHtml:
-               (1) אין חשד — buildNormalColHtml: זהה לגמרי להתנהגות הקיימת
-                   (מסמך מקור + TXT, של השורה הנוכחית בלבד) — ללא שינוי.
-               (2) יש חשד — buildCompareColHtml: שני בלוקים עצמאיים
-                   ("doc-compare-block") זה מעל זה — הראשון של השורה
-                   הנוכחית (iframe נטען מיד ב-renderRow, כמו במצב הרגיל),
-                   השני של שורת התאום (נטען ב-renderDupCard ברגע שמגיע
-                   sourceUrl מ-s08_getDuplicateRowData v1.0.16 — ריק/"טוען"
-                   עד אז). לכל בלוק כפתור toggleDocView('current'/'dup')
-                   עצמאי, מחליף בין iframe למסמך לבין תצוגת TXT (עם lazy-
-                   load + cache ב-compareTxtCache, נטען פעם אחת דרך
-                   s08_fetchTxtContent הקיימת). ה-currentRow לא משתנה בשום
-                   שלב — אין ניווט, בהתאם לדרישה המפורשת.
-               נוסף כפתור "🚫 בטל חשד כפילות" בתוך dupCard (סטטי, disabled
-               עד ש-renderDupCard מאשרת dup.row) — פותח מודל אישור (לא
-               window.confirm, לעקביות עם confirmDelete הקיים) וקורא
-               ל-s08_cancelDuplicateFlag(currentRow, dup.row) (S08_Validate.gs
-               v1.0.16) — מנקה R בשתי השורות סימטרית, ואז טוען מחדש את
-               השורה הנוכחית (navigateTo(currentRow)) כדי לשקף את הניקוי.
-  @changes     [v1.0.16] Task 123 (המשך) — "לא נמצאו נתוני שורה" עדיין
-               הופיע, בעקביות מיד אחרי מחיקה מוצלחת + קפיצה אוטומטית
-               ל-nextRow (900ms אחר כך). קריאה חוזרת אישרה: s08_loadRowByNumber
-               מבנית לא יכולה להחזיר null בשום נתיב — כל branch מחזיר
-               אובייקט. במקביל לתיקון בצד השרת (S08_Validate.gs v1.0.17 —
-               SpreadsheetApp.flush() אחרי מחיקה), נוספה כאן הגנה זהה בצד
-               הלקוח: handleNavResult, אם מקבלת falsy result (מצב שלא אמור
-               לקרות אך נצפה בפועל), מנסה שוב אוטומטית פעם אחת (800ms) את
-               אותה קריאת navigateTo בדיוק (row+skipDirection נשמרים ב-
-               _lastNavRow/_lastNavSkip) — במקום לדדוק-אנד מיד. רק אם גם
-               הניסיון החוזר נכשל, מוצגת שגיאה (עם ציון "נכשל גם בניסיון
-               חוזר" לצורך אבחון עתידי). בנוסף: setTimeout אחרי מחיקה
-               (deleteRow) הוארך מ-900ms ל-1500ms — שולי בטיחות נוסף.
-  @changes     [v1.0.14] Task 123 — אבחון: כפתור "קפוץ לשורה" בכרטיס כפילות
-               הציג "לא נמצאו נתוני שורה" (הודעת renderRow's !result, מגיעה
-               רק מ-loadInitial()→s08_loadRowData()). קריאה בקוד החי אישרה
-               ש-s08_loadRowByNumber (המסלול של navigateTo/jumpToDupRow)
-               תמיד מחזירה אובייקט — לא null — כך שאין הסבר קוד ודאי לתרחיש
-               שדווח; ייתכן תקלה חד-פעמית/רשתית שלא שוחזרה. במקום להמשיך
-               לנחש, נוספה הקשחה דו-כיוונית: (1) לוגי console.log/console.error
-               בכל שלב של jumpToDupRow/navigateTo/handleNavResult/renderRow
-               — אבחון מיידי דרך F12 אם התקלה תחזור. (2) dupJumpBtn מוצג
-               כעת במצב "טוען..." (disabled) עד ש-renderDupCard מאשרת בפועל
-               dup.row תקין — מבטל כל אפשרות תיאורטית ללחיצה לפני שהיעד
-               מוכן, גם אם לא הוכח כסיבה בפועל במקרה הזה.
-  @changes     [v1.0.13] Task 122 — תיקון קריטי: שורת התיעוד של v1.0.12 (למטה)
-               הכילה בטעות את התבנית הליטרלית עצמה (תג-פתיחת-scriptlet + שווה
-               + row + תג-סגירה) בתוך ההערה. מנוע ה-templating של Apps Script
-               (HtmlService.createTemplateFromFile(...).evaluate()) סורק את
-               כל הטקסט הגולמי של הקובץ אחר תבניות scriptlet — כולל בתוך
-               הערות HTML, ללא הבנת הקשר. זה גרם ל-ReferenceError: row is
-               not defined בזמן evaluate() בתוך showMainSidebar(), הנקראת
-               מתוך try/catch שקט ב-runS08ViewIcon (ViewEngine.gs) שרק כותב
-               ל-Logger.log בלי ui.alert — ומכאן "מסך הבקרה" לא נפתח בכלל
-               אחרי לחיצה על "כן" בדיאלוג האישור, ללא הודעת שגיאה גלויה.
-               התיקון: שורת התיעוד ב-v1.0.12 שונתה (למטה) כדי להציג את
-               התבנית באמצעות תיאור מילולי במקום התו הליטרלי — אין עוד שום
-               מופע של "&lt;?" בקובץ. אומת: node -c על ה-JS + grep שלילי.
-  @changes     [v1.0.12] Task 122 המשך — הוסרה התלות ב-scriptlet-tag+שווה+row+scriptlet-close-tag
-               (שהיה קיים בשורה הראשונה של ה-script). scriptlet מסוג זה
-               מתמלא בערך אמיתי רק כש-HtmlService.createTemplateFromFile
-               (...).evaluate() מריץ אותו בפועל (showMainSidebar) — אך כפתור
-               Preview (עין) בעורך Apps Script אינו מריץ את מנוע ה-templating,
-               ומציג את הקובץ הגולמי. זה גרם ל-"Uncaught SyntaxError:
-               Unexpected token '<'" בבדיקת Preview בלבד (לא באג אמיתי,
-               אומת ע"י עמוס בצילום מסך). התיקון: currentRow מאותחל כעת
-               ל-null, והשורה הראשונה נטענת אך ורק דרך google.script.run
-               (s08_loadRowData) ב-loadInitial() — בדיוק כמו כל ניווט אחר.
-               מסיר את התלות ב-scriptlet לחלוטין ומונע את השגיאה גם ב-Preview.
-  @changes     [v1.0.11] Task 122 (תיקון חירום) — הקובץ בעורך נמצא קטוע: נחתך
-               באמצע בלוק ה-<style>, ללא <body> וללא <script> בכלל. זה גרם
-               לחלון האימות להיפתח ריק לגמרי (Task 122 QA report). שוחזרו
-               במלואם: מבנה ה-body (עמודות col-right/col-left), כל ה-script
-               (טעינת שורה, ניווט, טעינת TXT, בדיקת כפילות, שמירת/אישור/
-               מחיקת שורה), וכל ה-CSS החסר (שדות עריכה, כפתורי פעולה, תצוגת
-               TXT, תצוגת מסמך מקור). כלל תוכן v1.0.10 (כותרת/@changes) נשמר
-               במלואו ולא נמחק — רק הושלם. כולל את תוספת מספר המילים
-               (currentWordCount / wordCount) שתועדה ב-v1.0.10 אך מעולם לא
-               הייתה קיימת בפועל בקובץ הקטוע — כעת ממומשת ב-renderDupCard.
-  @changes     [v1.0.10] Task (בקשת עמוס) — הוספת "מספר מילים" לבאדג' הזיהוי
-               (השורה הנוכחית) ולכרטיס חשד הכפילות (שורת התאום) — שדה
-               currentWordCount + wordCount חדשים ב-loadDuplicateData,
-               מוזנים מ-s08_getDuplicateRowData המעודכן (S08_Validate.gs
-               v1.0.15). מטרה: לחזק חשד כפילות ע"י הצגת הקריטריון החמישי
-               מתוך 5 שS07 משתמש בו (הפרש מספר מילים ≤10%).
-  @changes     [v1.0.9] Task 111 — prevRow(): navigateTo(ROW-1, -1).
-                        nextRow(): navigateTo(ROW+1, 1).
-                        navigateTo(row, skipDirection): מקבלת פרמטר שני
-                        ומעבירה אותו כארגומנט נוסף ל-s08_loadRowByNumber
-                        בקריאת google.script.run. jumpToRow() לא השתנה —
-                        ממשיך לקרוא navigateTo(val) בלי ארגומנט שני.
-               [v1.0.8] תיקון Tasks 12,13 — עדכון @git ל-GitHub API URL + @changes מלא
-               [v1.0.7] הוספת @impacts וכותרת מלאה לפי סטנדרט
-               [v1.0.6-ד] Dialog מוגדל ל-1100×750
-               [v1.0.6-ג] ?rm=minimal בpreview URL
-               [v1.0.6-ב] עמודה R מוצגת מתחת לזיהוי + כפתור קפיצה
-               [v1.0.6-א] TXT מוצג כטקסט בתוך pre — עוקף הרשאת iframe
+  @functions   loadInitial, renderRow, showError, buildBodyHtml, buildNormalColHtml, buildCompareColHtml,
+               prevRow, nextRow, jumpToRow, toggleIncludeDuplicates, navigateTo, handleNavResult,
+               loadTxtContent, showTxtContent, loadDuplicateData, renderDupCard, jumpToDupRow,
+               checkLearningDuplicate, renderLearnDupCard, setButtonsEnabled, showStatus, hideStatus,
+               approveRow, updateAndLearn, learnOnly, confirmDelete, closeDeleteModal, deleteRow,
+               toggleDocView, renderCompareTxt, cancelDuplicateFlag, closeCancelDupModal,
+               confirmCancelDuplicateFlag, confirmCancelQaWarning, closeCancelQaWarningModal,
+               qaWarningDoCancel, confirmQaWarningAction, closeQaWarningActionModal, qaWarningDoAction,
+               confirmDeleteApproved, closeDeleteApprovedModal, doDeleteApproved, closeDialog,
+               escapeHtml, formatDateForInput
+  @changes     [v1.0.24] Task #292 — ניקוי כותרת
 -->
 
 <!DOCTYPE html>
