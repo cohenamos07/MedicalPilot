@@ -1,216 +1,43 @@
 /**
  * MedicalPilot — S16_ValidateMedicalStatus.gs
- * @version     2.8.0 | @updated 29/11/2026 18:27 | @service S16
+ * @version     2.8.1 | @updated 12/12/2026 20:38 | @service S16
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S16_ValidateMedicalStatus.gs
- * @description שער אימות אנושי לכל קודי הסיווג בגליון יומן_מצב_רפואי (21
- *              עמודות, task214a): קוד מערכת גוף (Medical_System) — select
- *              סגור מ-S13_BODY_SYSTEMS, ללא שינוי. קוד אירוע/התמחות/חומרה/
- *              אבחנה — קטלוג פתוח משותף (מנוע גנרי אחד, S16_CODE_FIELDS),
- *              כל אחד קורא/כותב לבלוק העמודות שלו במיפוי_קודים (task215a):
- *              אירועים E-I, התמחות J-N, חומרה O-S, אבחנה T-X. וודאות אבחנה
- *              (Diagnosis_Certainty) — select סגור פשוט מבלוק וודאות Y-AC,
- *              בלי הוספת קוד חדש. שכתוב מלא, מחליף את הגרסה הישנה (v1.0.0)
- *              שהתבססה על מבנה 15 העמודות שהוסר (task214a, 10/09/2026) —
- *              קבועי S16_COL_* הישנים (ET_CODE/Event_Type_Normalized)
- *              כבר לא קיימים בגליון. ארכיטקטורה סוכמה עם עמוס ב-15/09/2026.
- *              [v2.1.0] קוד איבר (Organ_Code, עמודה 22) — select סגור של
- *              תת-קודי איבר מבלוק A-D במיפוי_קודים (למשל SYS12A ערמונית),
- *              מסונן בחלון לפי המערכת שנבחרה; ריק = ללא איבר.
- *              [v2.2.0] הצעה אוטומטית לכל השדות לפי מילות מפתח מהקטלוג
- *              (Raw_Value) בטקסט הגולמי של השורה, ועדכון המלצה מהחלון.
- *              [v2.3.0] וודאות אבחנה — "+ קוד חדש" מהחלון (בלוק Y-AC), ושם
- *              המערכת (עמודה 10) מתעדכן באישור לפי הקוד שנבחר.
- *              [v2.4.0] מצב וצד איבר אחרי ניתוח (עמודות 23-24) — שני select
- *              סגורים מבלוקי מצב_איבר AD-AH וצד_איבר AI-AM, מוצגים רק בשורת
- *              ניתוח (קוד אירוע A6B / סוג אירוע "ניתוח") או כשכבר שמור ערך.
- *              [v2.5.0] רגישות/אלרגיה (עמודות 25-26) — חומר גורם (select סגור
- *              מבלוק התרופות BA-BF, קוד ATC) ותגובה (טקסט חופשי), מוצגים רק בשורת
- *              רגישות (קוד אירוע A7 / סוג אירוע "רגישות"/"אלרגי") או כשכבר שמור ערך.
- *              [v2.6.0] איברי ייחוס (משניים, עמודה 30) — תגיות בחלון: הוספה מרשימה
- *              מקובצת לפי מערכת (בלי האיבר הראשי), הסרה, וכפתור "הצע" שקורא ל-Gemini
- *              (רק בלחיצה, קודים מבלוק A-D בלבד). Organ_Code(22) = איבר המטרה. וגם
- *              השלמת ממצא (עמודות 27-29: מונח, גודל, גורם) — שדות טקסט (Task #240).
- *              [v2.7.0] היסטוריה ורקע (עמודות 31-32) — סטטוס הפריט (select סגור:
- *              פעיל/חלף/כרוני/נשלל) וקרבה (select סגור), מוצגים בשורת משפחת אירוע A9
- *              (הקרבה רק ב-A9A) או כשכבר שמור ערך; באישור נקבעים לפי קוד האירוע שאושר.
- *              [v2.8.0] מצב קליני לכל אבחנה — אותו אזור (עמודה 31) מוצג גם בשורת משפחת
- *              אירוע A8 (אבחנה, מחלת רקע) בכותרת "מצב קליני" ובלי שדה קרבה; ערכים:
- *              פעיל/כרוני/בהפוגה/חלף/נשלל (נוסף "בהפוגה" — S13_ITEM_STATUSES).
- * @impacts     יומן_מצב_רפואי: קורא שורה בודדת (21 עמודות), כותב
- *              Medical_System(18), Event_Code(11)+Event_Description(12),
- *              Specialty_Name(9)+Specialty_Code(19),
- *              Severity_Name(13)+Severity_Code(20),
- *              Diagnosis_Name(14)+Diagnosis_Code(21),
- *              Diagnosis_Certainty(15), Record_Status(7) — ברמת השורה
- *              הפעילה בלבד. Event_Type(2)/Doc_Issuer(6) נקראים בלבד —
- *              לעולם לא נכתבים (טקסט גולמי מ-S13/Gemini).
- *              [v2.1.0] קורא עד עמודה 22 (או פחות אם אינה קיימת בגליון)
- *              וכותב Organ_Code(22) באישור — רק אם העמודה קיימת.
- *              [v2.2.0] כותב Recommendations(5) באישור — רק אם נשלח ערך
- *              (לא null) והוא שונה מהקיים בתא.
- *              מיפוי_קודים: קורא (4 בלוקים פתוחים: E-I/J-N/O-S/T-X, בלוק
- *              Y-AC לקריאה בלבד, [v2.1.0] בלוק A-D לקריאה בלבד), כותב/מעדכן שורות קוד בבלוקים הפתוחים דרך
- *              s16_saveCatalogCode (כפתור נפרד לכל שדה, ללא קשר לאישור
- *              השורה).
- *              [v2.3.0] כותב Medical_System_Name(10) באישור (שם מ-S13_BODY_
- *              SYSTEMS לפי הקוד שנבחר). מיפוי_קודים: s16_saveCatalogCode
- *              כותב גם לבלוק הוודאות Y-AC (key="certainty", ללא Raw_Value).
- *              נקרא גם ע"י S13_ExtractMedical.gs (_s16_readCatalogBlock,
- *              S16_CODE_FIELDS, S16_CERTAINTY/ORGAN_MAP_FIRST_COL — v1.4.0).
- *              תלויות: S16_Sidebar.html, COLUMN_MAP.gs (SHEET_CONFIG),
- *              ViewEngine.gs (MEDICAL_STATUS_SHEET_NAME, CODE_MAP_SHEET_NAME),
- *              S13_ExtractMedical.gs (S13_BODY_SYSTEMS).
- *              [v2.4.0] קורא עד עמודה 24 וכותב Organ_State_Code(23) +
- *              Organ_Side_Code(24) באישור — רק אם נשלחו מהחלון (השדות הוצגו) ורק
- *              אם העמודות קיימות. מיפוי_קודים: בלוקים AD-AH/AI-AM לקריאה בלבד.
- *              [v2.5.0] קורא עד עמודה 26 וכותב Allergen_Code(25) + Reaction(26)
- *              באישור — רק אם נשלחו מהחלון (השדות הוצגו), רק אם העמודות קיימות,
- *              ורק קוד חומר שקיים בבלוק התרופות. מיפוי_קודים: בלוק BA-BF לקריאה בלבד.
- *              [v2.6.0] קורא עד עמודה 30 וכותב Finding_Term(27) + Finding_Size(28) +
- *              Finding_Cause(29) ו-Secondary_Organs(30) באישור — רק אם נשלחו מהחלון
- *              (השדות הוצגו) ורק אם העמודות קיימות; איבר משני — רק קוד מבלוק A-D,
- *              בלי האיבר הראשי ובלי כפילות, מופרדים בפסיק. s16_suggestSecondaryOrgans
- *              קורא את השורה ואת בלוק A-D ולא כותב דבר. תלות חדשה: S15_EnrichCatalog.gs
- *              (_s15_callGemini והגדרות S15_GEMINI_*).
- *              [v2.7.0] קורא עד עמודה 32 וכותב Item_Status(31) + Family_Relation(32)
- *              באישור — רק ערך מהרשימות הסגורות (S13_ITEM_STATUSES / S13_FAMILY_RELATIONS,
- *              S13_ExtractMedical.gs). קוד אירוע שאושר ואינו A9 → שתי העמודות מתרוקנות
- *              (גם אם האזור לא נשלח, ורק אם העמודות קיימות); A9 שאינו A9A → הקרבה מתרוקנת.
- *              [v2.8.0] Item_Status(31) נשמר באישור גם כשקוד האירוע שאושר הוא A8; קוד שאינו
- *              A9 ואינו A8 → מתרוקן כמקודם. Family_Relation(32) — רק ב-A9A, ללא שינוי.
- * @callers     ViewEngine.gs (אייקון "[ S16 אימות ]", MEDICAL_STATUS_ICON_MAP —
- *              script: "showS16Sidebar")
+ * @description שער אימות אנושי לקודי הסיווג ביומן_מצב_רפואי — שורה אחת בכל פעם, בחלון S16_Sidebar.html.
+ *              קוד מערכת גוף — select סגור מ-S13_BODY_SYSTEMS. קודי אירוע / התמחות / חומרה / אבחנה —
+ *              קטלוג פתוח משותף (מנוע גנרי אחד, S16_CODE_FIELDS), כל אחד בבלוק שלו במיפוי_קודים (E-I, J-N,
+ *              O-S, T-X), עם "+ קוד חדש". ודאות אבחנה — select מבלוק Y-AC, עם "+ קוד חדש". איבר (Organ_Code
+ *              = איבר המטרה) — תת-קודי המערכת מבלוק A-D. מצב וצד איבר (בלוקים AD-AH, AI-AM) — בשורת ניתוח
+ *              או כשיש ערך. רגישות / אלרגיה — חומר גורם מבלוק התרופות BA-BF ותגובה, בשורת A7 או כשיש ערך.
+ *              איברי ייחוס (משניים) — תגיות, כפתור "הצע" שקורא ל-Gemini (רק בלחיצה, קודים מבלוק A-D בלבד).
+ *              ממצא — מונח, גודל, גורם. היסטוריה ורקע (A9: סטטוס וקרבה ב-A9A) ומצב קליני (A8: סטטוס) —
+ *              ערכים מהרשימות הסגורות של S13. הצעה אוטומטית לכל השדות לפי מילות מפתח מהקטלוג (Raw_Value)
+ *              בטקסט השורה; עדכון ההמלצה מהחלון.
+ * @impacts     יומן_מצב_רפואי — קריאת השורה (עד עמודה 32, או פחות אם אינה קיימת); כתיבה באישור, בשורה
+ *              הפעילה בלבד: Record_Status(7), Specialty_Name(9)+Specialty_Code(19), Medical_System_Name(10),
+ *              Event_Code(11)+Event_Description(12), Severity_Name(13)+Severity_Code(20),
+ *              Diagnosis_Name(14)+Diagnosis_Code(21), Diagnosis_Certainty(15), Medical_System(18),
+ *              Organ_Code(22), Recommendations(5, רק אם שונתה); Organ_State_Code(23), Organ_Side_Code(24),
+ *              Allergen_Code(25, רק קוד שקיים בבלוק), Reaction(26), Finding_Term/Size/Cause(27-29),
+ *              Secondary_Organs(30, קודי A-D מופרדים בפסיק, בלי האיבר הראשי) — רק אם נשלחו מהחלון ורק אם
+ *              העמודה קיימת; Item_Status(31) — נשמר ב-A9 וב-A8, אחרת מתרוקן; Family_Relation(32) — רק
+ *              ב-A9A, אחרת מתרוקן. Event_Type(2) ו-Doc_Issuer(6) — קריאה בלבד, לעולם לא נכתבים.
+ *              מיפוי_קודים — קריאה: בלוקים A-D, E-I, J-N, O-S, T-X, Y-AC, AD-AH, AI-AM, BA-BF (קבועי
+ *              *_MAP_FIRST_COL); כתיבה: שורות קוד חדשות בבלוקים הפתוחים ובבלוק הוודאות דרך s16_saveCatalogCode
+ *              (כפתור נפרד לכל שדה, בלי קשר לאישור השורה). s16_suggestSecondaryOrgans — קריאה בלבד.
+ *              נקרא גם ע"י S13_ExtractMedical.gs (_s16_readCatalogBlock, S16_CODE_FIELDS,
+ *              S16_CERTAINTY/ORGAN/ORGAN_STATE/ORGAN_SIDE/ALLERGEN_MAP_FIRST_COL).
+ *              תלויות: S16_Sidebar.html, COLUMN_MAP.gs (SHEET_CONFIG), ViewEngine.gs
+ *              (MEDICAL_STATUS_SHEET_NAME, CODE_MAP_SHEET_NAME), S13_ExtractMedical.gs (S13_BODY_SYSTEMS,
+ *              S13_ITEM_STATUSES, S13_FAMILY_RELATIONS), S15_EnrichCatalog.gs (_s15_callGemini, S15_GEMINI_*).
+ * @callers     ViewEngine.gs (אייקון "[ S16 אימות ]", MEDICAL_STATUS_ICON_MAP — script: "showS16Sidebar")
  * @functions   showS16Sidebar | _s16_buildPayload | _s16_buildFieldPayload |
  *              _s16_readCatalogBlock | _s16_formatDate | s16_loadRowData |
  *              s16_loadRowByNumber | s16_approve | s16_saveCatalogCode |
  *              _s16_saveCatalogCode | _s16_getCurrentPayload |
  *              _s16_keywordMatches | _s16_findKeywordSuggestion |
- *              _s16_buildOrganStatePayload | _s16_buildAllergyPayload
- *              [v2.6.0] s16_suggestSecondaryOrgans
- *              [v2.7.0] _s16_buildHistoryPayload
- * @changes     [v2.8.0] Task #282 — מצב קליני לכל אבחנה (IPS Problem List). קבוע חדש
- *              S16_DIAGNOSIS_EVENT_CODE_PREFIX="A8". _s16_buildHistoryPayload — האזור מוצג גם
- *              בשורת A8 ומחזיר isDiagnosis (true רק כשאין קרבה) לכותרת "מצב קליני" בחלון.
- *              s16_approve — keepsStatus: הסטטוס נשמר כשקוד האירוע שאושר מתחיל ב-A9 או ב-A8;
- *              אחרת שתי העמודות מתרוקנות; הקרבה רק ב-A9A כמקודם. אומת מול הקוד החי (diff
- *              מדויק, node --check) ובבדיקה בפועל 29/11/2026: יומן_מצב_רפואי שורות 5 (בהפוגה),
- *              10 (כרוני) ו-27 (חלף) — נשמרו בעמודה AE, הקרבה ריקה, שורות A9 (59-68) ללא שינוי.
- * @changes     [v2.7.0] Task #271 ב1 — היסטוריה ורקע בחלון האימות. קבועים: S16_COL_ITEM_STATUS=31,
- *              S16_COL_FAMILY_RELATION=32, S16_HISTORY_EVENT_CODE_PREFIX="A9", S16_FAMILY_EVENT_CODE="A9A".
- *              _s16_buildHistoryPayload (חדשה) — האזור מוצג בשורת A9 או כשיש ערך, שדה הקרבה רק ב-A9A
- *              או כשיש בו ערך, הרשימות מ-S13. _s16_buildPayload — קריאה עד עמודה 32 ושדה history.
- *              s16_approve — פרמטר 13 history: ערך שאינו ריק חייב להיות מהרשימה הסגורה; תיקון באג
- *              (28/11): הסטטוס והקרבה נקבעים לפי קוד האירוע שאושר בפועל — קוד שאינו A9 מרוקן את
- *              שתי העמודות גם כשהאזור לא נשלח (writeHistory הפך ל-let), A9 שאינו A9A מרוקן את הקרבה
- *              (לפני כן אחרי החלפת קוד מ-A9 לקוד אחר נשאר הסטטוס הישן). אומת מול הקוד החי (diff
- *              מדויק, node --check) ובבדיקה בפועל: יומן_מצב_רפואי 59-64 (חלק היסטוריה ורקע, קרבה
- *              63 → דוד); 67 ו-72 (A6B) — AE67/AE72 התרוקנו באישור חוזר; 66 (A9D) — "חלף" נשמר.
- * @changes     [v2.6.0] Task #269 (שלב 5) + Task #240 — איברי ייחוס ושדות ממצא בחלון
- *              האימות. קבועים: S16_COL_FINDING_TERM/SIZE/CAUSE=27-29,
- *              S16_COL_SECONDARY_ORGANS=30, S16_SECONDARY_MAX_SUGGEST=4. _s16_buildPayload —
- *              קריאה עד עמודה 30, payload.secondaryOrgans (מערך קודים) ו-payload.finding
- *              ({term,size,cause}); רשימת הבחירה נבנית בחלון מ-organOptions + bodySystemOptions
- *              (בלי שכפול ב-payload — מגבלת גודל ב-Script Properties). s16_approve — פרמטרים
- *              11-12 (secondaryOrgans, finding); null = לא הוצג — לא נכתב (תאימות לאחור);
- *              בדיקת קודים מול בלוק A-D לפני כל כתיבה. s16_suggestSecondaryOrgans (חדשה) —
- *              פרומפט עם טקסט השורה ורשימת קודי A-D, דרך _s15_callGemini; מסננת קודים
- *              שאינם בקטלוג, את האיבר הראשי וכפילויות, עד 4. אומת מול הקוד החי (diff מדויק
- *              לכל בלוק, node --check), בהדמיית שרת (הצעה/אישור/דחיית קוד שגוי/אישור בלי
- *              הפרמטרים החדשים) ובבדיקה בפועל: שורה 9 — הוצע SYS06C, נשמר SYS07A ב-AD9 וגודל
- *              ב-AB9 (נוקו אחר כך — הגליון זהה למצב שלפני הבדיקה); שורה 35 — "לא נמצאו".
- * @changes     [v2.5.1] Task #229 — כותרת חלון האימות (showModalDialog ב-showS16Sidebar)
- *              לא כוללת עוד את מספר השורה: נקבעה פעם אחת בפתיחת החלון ולא התעדכנה
- *              במעבר בחיצים. המספר הנכון מוצג בשורה הסגולה שבתוך החלון (rowMeta).
- *              אותו תיקון בארבעת חלונות S15 (S15_EnrichCatalog.gs v1.8.0). אומת מול
- *              הקוד החי (diff מדויק, node --check) ובבדיקה פונקציונלית בגליון.
- * @changes     [v2.5.0] Task #262 — רגישות/אלרגיה בשורות קוד אירוע A7. קבועים
- *              חדשים: S16_COL_ALLERGEN=25, S16_COL_REACTION=26, S16_ALLERGEN_MAP_
- *              FIRST_COL=53 (בלוק התרופות BA), S16_ALLERGEN_SUGGEST_COLS (אבחנה
- *              וחומרה), S16_ALLERGY_EVENT_CODE_PREFIX="A7", S16_ALLERGY_EVENT_TYPE_
- *              KEYWORDS. פונקציה חדשה _s16_buildAllergyPayload — אפשרויות חומר
- *              מהקטלוג והצעה לפי שם החומר הפעיל/השם המסחרי בטקסט, באותה תבנית של
- *              _s16_buildOrganStatePayload. _s16_buildPayload — רוחב קריאה 26
- *              ושדה allergy בנתונים. s16_approve — פרמטרים 9-10 (allergenCode,
- *              reaction), נכתבים רק אם נשלחו, עם בדיקת עמודות וקוד חומר מול
- *              הקטלוג. אומת מול הקוד החי (diff מדויק לכל בלוק, node --check)
- *              ובבדיקת שטח: שורות 13 (ניתוח) ו-5 (מחלת רקע) ללא שינוי; שורה 28
- *              (רגישות לסימבסטטין) — אזור הרגישות הוצג עם C10AA01 ו"כאבי שרירים",
- *              ואושרה עם A7C.
- * @changes     [v2.4.0] Task #224 (שלב 3) — מצב וצד איבר אחרי ניתוח. קבועים
- *              חדשים: S16_COL_ORGAN_STATE=23, S16_COL_ORGAN_SIDE=24, בלוקים
- *              S16_ORGAN_STATE/SIDE_MAP_FIRST_COL=30/35, עמודות טקסט להצעה
- *              (Event_Type/Primary_Diagnosis/Severity_Status) וזיהוי ניתוח
- *              (A6B / "ניתוח"). _s16_buildOrganStatePayload (חדשה): show רק
- *              בשורת ניתוח או כשיש ערך שמור; הצעת מצב לפי מילת המפתח הארוכה
- *              מ-Raw_Value; הצעת צד רק כשנמצאו מילות מפתח של קוד צד אחד —
- *              יותר מאחד → sideConflict (אזהרה בחלון, בלי הצעה).
- *              _s16_buildPayload: רוחב קריאה עד 24 + שדה organState.
- *              s16_approve: פרמטרים 7-8 organStateCode/organSideCode —
- *              undefined/null = לא נכתבים (תאימות לאחור). אומת מול הקוד החי
- *              (diff מדויק לכל בלוק, node --check), בסימולציה של 5 מקרים
- *              (כולל סתירת צד כמו שורה 244), ובבדיקת שטח: שורה 8 — החלון ללא
- *              שינוי; שורה 12 (ניתוח מסמך 52, חולץ מאירוע 244) — השדות הוצגו
- *              ובאישור נכתבו OST1/LAT2, Record_Status=מאומת, שורות 5-11 ללא
- *              שינוי. ממצא: S13 כתב ב-Primary_Diagnosis את הממצא ולא את הניתוח
- *              — לכן לא הוצע מצב/צד; יטופל ב-S13 (שלב 4).
- * @changes     [v2.3.0] Task #220 שלב ב — נוסף S16_COL_MEDICAL_SYSTEM_NAME=10;
- *              s16_approve כותב לעמודה 10 את שם המערכת (S13_BODY_SYSTEMS)
- *              לפי הקוד שנבחר — במקום הטקסט החופשי מ-S09 (למשל "אורולוגיה"
- *              בשורה 7). s16_saveCatalogCode — fieldKey="certainty" ממופה
- *              לבלוק הוודאות (S16_CERTAINTY_MAP_FIRST_COL, Y-AC) — מאפשר
- *              "+ קוד חדש" לוודאות מהחלון; Raw_Value נשמר ריק (אין עמודה
- *              גולמית בשורה). הרכיבים S16_CODE_FIELDS/_s16_readCatalogBlock
- *              משמשים גם את S13 v1.4.0 (קודי קטלוג מ-Gemini). אומת מול
- *              הקוד החי (diff מדויק, node --check) ובבדיקת שטח: שורות 9
- *              (מאירועים 130 — נמחקה, ו-137) — עמודה 10 נכונה באישור;
- *              CRT9 ניסיוני נכתב ל-Y9:Z9 ונמחק.
- * @changes     [v2.2.0] Task #220 שלב א' — הצעת סיווג אוטומטית לפי מילות
- *              מפתח. חדש: _s16_keywordMatches (מילה שלמה, עד 2 אותיות שימוש
- *              ו/ה/ב/כ/ל/מ/ש לפניה — "ערמונית" ב"הערמונית", "קל" לא ב"קליני")
- *              ו-_s16_findKeywordSuggestion (מילת המפתח הארוכה גוברת; תיקו —
- *              הראשון בקטלוג). S16_CODE_FIELDS קיבל suggestCols: התמחות ←
- *              Doc_Issuer+Event_Type, חומרה ← Severity_Status+Primary_Diagnosis,
- *              אבחנה ← Primary_Diagnosis+Event_Type; קוד אירוע — ללא שינוי
- *              (התאמה מלאה ל-Event_Type). הסיבה: Raw_Value בבלוקים אלה הוא
- *              רשימת מילות מפתח, וההתאמה המלאה הישנה לעולם לא מצאה. נוספו
- *              S16_CERTAINTY_SUGGEST_COLS / S16_ORGAN_SUGGEST_COLS ובנתוני
- *              החלון certaintySuggestion + organSuggestion (כולל systemCode
- *              של האיבר — רמז אם שייך למערכת אחרת). _s16_readCatalogBlock
- *              מחזיר גם desc (עמודה שלישית בבלוק; בבלוק איברים A-D זו עמודת
- *              Raw_Value — שם האיבר + מילים נוספות משמשים להצעה). הצעה נשלחת
- *              רק אם שונה מהקוד השמור. s16_approve קיבל פרמטר שישי
- *              recommendation (null = לא שונה). אומת מול הקוד החי (diff
- *              מדויק, node --check), בסימולציה עם נתוני הגליון, ובבדיקת שטח
- *              מלאה S10→S13→S16→כרטיס על 2 שורות חדשות (7: MRI ערמונית,
- *              8: פתולוגיה תריס) — הצעת איבר, בחירה מראש, היעדר הצעה שגויה
- *              בממצא שלילי, כתיבת המלצה; שורות 5-6 והקטלוג ללא שינוי.
- * @changes     [v2.1.0] Task #219 — קוד איבר: נוספו S16_COL_ORGAN_CODE=22 ו-
- *              S16_ORGAN_MAP_FIRST_COL=1. _s16_buildPayload קורא עד עמודה 22
- *              (Math.min מול getMaxColumns — לא נשבר בגליון בלי העמודה)
- *              ומחזיר currentOrganCode + organOptions (קוד, שם, systemCode —
- *              קוד מערכת מ-S13_BODY_SYSTEMS שהאיבר מתחיל בו; קוד שמור שלא
- *              בקטלוג נשמר כאפשרות). s16_approve קיבל פרמטר חמישי organCode:
- *              נדחה אם אינו שייך למערכת שנבחרה, או אם חסרה עמודה 22 ונבחר
- *              איבר; נכתב לעמודה 22 (ריק = ללא איבר). קריאה ישנה עם 4
- *              פרמטרים כותבת איבר ריק. אומת מול הקוד החי (diff מדויק,
- *              node --check) ובבדיקת שטח: שורה 6 → V6 = SYS12A. הוחזרה
- *              השורה הריקה אחרי S16_PROP_KEY שנמחקה בהדבקת הבלוק הראשון.
- * @changes     [v2.0.0] Task #214 — שכתוב מלא: מנגנון גנרי אחד (S16_CODE_
- *              FIELDS, 4 רשומות: eventCode/specialty/severity/diagnosis)
- *              במקום לוגיקה כפולה לכל שדה — _s16_readCatalogBlock ו-
- *              _s16_saveCatalogCode משותפות לכל הארבעה, קוראות/כותבות
- *              לבלוק העמודות המתאים במיפוי_קודים לפי קונפיג (לא A-D שטוח
- *              כמו הגרסה הקודמת של Event_Code בקובץ זה). Medical_System
- *              נשאר ללא שינוי (S13_BODY_SYSTEMS, בחירה סגורה). נוסף אימות
- *              Diagnosis_Certainty — select סגור פשוט מבלוק וודאות Y-AC
- *              (4 ערכים, בלי הוספת קוד — לא היה קיים בגרסה הקודמת בכלל).
- *              s16_approve קיבל חתימה חדשה (systemCode, certaintyCode,
- *              fieldValues) הכותבת את כל העמודות הרלוונטיות בבת אחת.
- *              הוסרו קבועי S16_COL_ET_CODE/EVENT_TYPE_NORM (עמודות לא
- *              קיימות יותר בגליון מאז המיגרציה ל-21 עמודות, task214a).
- *              Sidebar עודכן במקביל לפריסת שתי-עמודות (כמו S10): שמאל —
- *              Event_Date/Doc_Issuer + תצוגת מסמך מקור; ימין — כל שדות
- *              האימות. אומת מול הקוד החי (diff מדויק, node --check).
+ *              _s16_buildOrganStatePayload | _s16_buildAllergyPayload |
+ *              s16_suggestSecondaryOrgans | _s16_buildHistoryPayload
+ * @changes     [v2.8.1] Task #292 — ניקוי כותרת
  */
 
 // ══════════════════════════════════════════════════════════════════
