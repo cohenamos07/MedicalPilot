@@ -1,26 +1,23 @@
 /**
  * @file        S07_Classify.gs
- * @version     2.15.0 | @updated 18/08/2026 19:39 | @service S07
+ * @version     2.15.1 | @updated 12/12/2026 20:46 | @service S07
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S07_Classify.gs
- * @description סיווג מסמכים רפואיים בעזרת Gemini API.
- *              קורא טקסט מ-TXT_URL (X) או Raw_Text (Z).
- *              מחלץ: כותרת, מנפיק, תאריך, קטגוריה, מורכבות.
- *              בודק כפולים — 5 קריטריונים, סף 3/5.
- *              מופעל משורה בודדת (כל תא) או אצווה (עמודה M) — אינו אוטומטי.
- * @impacts     ניהול_מיילים:
- *              I(9)=Doc_Title | J(10)=Doc_Issuer | K(11)=Doc_Date
- *              L(12)=Doc_Category | M(13)=Pipeline_Status
- *              N(14)=Extraction_Status | Q(17)=Complexity
- *              R(18)=Duplicate_Flag | S(19)=Error_Code | T(20)=Error_Detail
- *              AA(27)=Duplicate_Target_FileID [v2.9.0, Task 131]
- *              קורא: X(24)=TXT_URL | Z(26)=Raw_Text
- *              [v2.10.0] כותב גם לתוך תוכן קובץ ה-TXT עצמו (Drive) — ראה @changes.
- *              תלויות: GEMINI_API_KEY, COLUMN_MAP.SHEETS_MAP,
- *              COLUMN_MAP._medDate_normalizeDate (Task #178, v2.15.0),
- *              מנהל_משאבים (getAvailableExtractor),
- *              דוגמאות_למידה (גליון)
- * @callers     runS07Icon (ViewEngine) | classifyDocument (תפריט, ידני בלבד)
- *              run_S07_ActiveRow (תפריט, ידני בלבד)
+ * @description סיווג מסמכים בעזרת Gemini. קורא טקסט מ-TXT_URL (X) או Raw_Text (Z), מחלץ כותרת, מנפיק, תאריך,
+ *              קטגוריה ומורכבות, ובודק כפולים — 5 קריטריונים, סף 3/5 (מסמך התאום נרשם בעמודה AA). דוגמאות
+ *              למידה מגליון דוגמאות_למידה. שדה ש-Gemini החזיר כ"לא ידוע" נחשב ריק. תאריך — נורמליזציה דרך
+ *              _medDate_normalizeDate (COLUMN_MAP.gs). שורה שכבר סווגה — לא מסווגת שוב (_guardAlreadyClassified_S07).
+ *              המורכבות הסופית מסונכרנת גם לשורת "מורכבות:" בתוך קובץ ה-TXT (_s07_syncComplexityToTxt; כשל —
+ *              ללוג בלבד). מופעל ידנית בלבד — שורה בודדת (כל תא) או אצווה (עמודה M, 3 שורות) — לא אוטומטי.
+ * @impacts     ניהול_מיילים — כתיבה: I(9)=Doc_Title | J(10)=Doc_Issuer | K(11)=Doc_Date | L(12)=Doc_Category |
+ *              M(13)=Pipeline_Status | N(14)=Extraction_Status | Q(17)=Complexity | R(18)=Duplicate_Flag |
+ *              S(19)=Error_Code | T(20)=Error_Detail | AA(27)=Duplicate_Target_FileID;
+ *              קריאה: X(24)=TXT_URL | Z(26)=Raw_Text.
+ *              Drive — כתיבה לתוך תוכן קובץ ה-TXT (שורת המורכבות בלבד).
+ *              תלויות: GEMINI_API_KEY, COLUMN_MAP.gs (SHEETS_MAP, _medDate_normalizeDate), מנהל_משאבים
+ *              (getAvailableExtractor), דוגמאות_למידה (גליון).
+ * @callers     runS07Icon (ViewEngine.gs, אייקון "[ S07 סיווג AI ]" בעמודה M בניהול_מיילים) →
+ *              run_S07_ActiveRow (שורה) או _processS07Batch (אצווה) | classifyDocument — גשר לתפריט (התפריט
+ *              מנוטרל, Menu_PROD_DL)
  * @functions   classifyDocument | run_S07_ActiveRow | executeS07Classification
  *              _processS07Batch | _getS07ColumnMap | _getColDefByName
  *              _safeWrite | _safeClear | _callAiWithFullPrompt_S07
@@ -30,130 +27,7 @@
  *              _calculateDuplicates_S07 | _extractTxtHeader_S07
  *              _guardAlreadyClassified_S07 | _s07_syncComplexityToTxt
  *              S07_ValidateWritePermissions
- * @changes     [v2.14.0] Task 176 — תיקון שורש: _isFilled_S07 סופרת ערכי-
- *              סנטינל של AI ('לא זוהה') כ"שדה מלא", מה שגרם למסמכים עם
- *              0 מילים (כשל OCR/סריקה) "לעבור סיווג" עם ערכים כוזבים.
- *              נוספה _isAiUnknownSentinel_S07 + בדיקה מוקדמת ב-
- *              executeS07Classification: אם title+issuer+date כולם
- *              סנטינל — זורקת AI_NO_MEANINGFUL_CONTENT לפני כתיבה, במקום
- *              להמשיך בשקט. אומת בשטח על שורות 19+25 (שני מסמכים עם
- *              0 מילים אמיתי) — Error_Code/Detail נכתבים נכון, M/N לא
- *              מתקדמים יותר בטעות.
- * @changes     [v2.15.0] Task #178 — שורה 433 (כתיבת Doc_Date): הערך נעטף
- *              כעת ב-_medDate_normalizeDate (COLUMN_MAP.gs) לפני הכתיבה,
- *              כדי לנעול פורמט DD/MM/YYYY אחיד בעמודה K. נבדק ואומת בגליון
- *              החי — S11 (בדיקת E34 החדשה) תפס ותיקן בהצלחה שורות עם
- *              פורמט שגוי שכבר נכתבו בעבר. ראה גם S08_Validate.gs ו-S11_QArun.gs.
- * @changes     [v2.12.1] Task 146 — תיקון קוסמטי בלבד: טקסט דיאלוג האישור
- *              ב-_guardAlreadyClassified_S07 הזכיר "R+Note" — מנגנון ה-Note
- *              הוסר לגמרי מהארכיטקטורה ב-Task 131 (הוחלף בעמודה 27,
- *              Duplicate_Target_FileID). שינוי טקסט תצוגה בלבד, ללא שינוי
- *              לוגי — לא משפיע על שום פונקציונליות.
- * @changes     [v2.12.0] Task 155(א) (בקשת עמוס) — _calculateDuplicates_S07:
- *              בתחילת הפונקציה נוספה בדיקת V (עמודה 22, QA_Dismiss_Note) —
- *              אם השורה הנוכחית סומנה ידנית "נבדק ידנית — לא רלוונטי
- *              (כפול)" (דרך s08_cancelDuplicateFlag, S08_Validate.gs
- *              v1.0.25) — הפונקציה חוזרת מיד בלי לבדוק כפילות בכלל. גם
- *              במסננת המועמדים (שלב 2) נוסף אותו תנאי — מועמד עם V
- *              מסומן מדולג. מונע לולאת-דגל-חוזר: לפני התיקון, R+עמודה27
- *              שנוקו ע"י s08_cancelDuplicateFlag היו יכולים לגרום
- *              לזיהוי מחדש של אותה כפילות בדיוק בהרצה חוזרת של S07.
- * @changes     [v2.11.0] Task 156 (בקשת עמוס) — _getLearningExamples_S07
- *              שוכתבה: (1) תיקון באג שורש — קריאה משורה 2 קשיחה הוחלפה
- *              ב-SHEET_CONFIG["דוגמאות_למידה"].FIRST_DATA_ROW (5). לאחר
- *              מיגרציית Task 154 (הזזת נתונים 1→4) הפונקציה קראה בפועל
- *              משורות הקפאה/כותרת ולא מנתונים אמיתיים. (2) לוגיקה חדשה:
- *              סריקת כל שורות הגליון (לא רק 3 הראשונות) וסינון לפי
- *              התאמת Issuer (עמודה 2) כתת-מחרוזת בטקסט הגולמי של המסמך
- *              החדש (fullText, חיפוש טקסט רגיל — לא AI, לא קריאת Gemini
- *              נוספת). התאמה→עד 5 דוגמאות מאותו מנפיק בלבד (הגבלה לפי
- *              בקשת עמוס, מונעת פרומפט ענק למנפיק עם הרבה שורות). אין
- *              התאמה→נפילה לברירת מחדל (3 הראשונות, כפי שהיה). מטרה:
- *              מנפיק חוזר (למשל "אסותא") ילמד את המודל לזהות תבנית.
- *              הפונקציה מקבלת כעת פרמטר נוסף fullText — נקודת הקריאה
- *              ב-executeS07Classification עודכנה בהתאם.
- * @changes     [v2.10.0] תיקון שורש (בקשת עמוס, חקירת אמינות עמודה Q) —
- *              4 שינויים ב-executeS07Classification + פונקציות תומכות:
- *              (1) רובריקת מורכבות-תוכן אוניברסלית (לא תלוית קטגוריה) נוספה
- *                  לפרומפט ב-_callAiWithFullPrompt_S07 — במקום "בחר אחד
- *                  מ-3" בלי שום קריטריון.
- *              (2) fullText.substring(0, 3800) → substring(0, 15000) —
- *                  יישור לאותו סף שכבר קיים במסלולי DOCX/TXT של S06 עצמו
- *                  (execute_Direct_Path/execute_Text_Path). התיקון הישן חתך
- *                  מסמכים ארוכים לפני שה-AI בכלל הגיע לתוכן המהותי שלהם.
- *              (3) generationConfig.temperature=0.1 נוסף לקריאת S07 (כמו
- *                  שכבר קיים במסלולי S06 PDF/תמונה) — צמצום אקראיות בשיפוט
- *                  מורכבות סובייקטיבי.
- *              (4) _extractTxtHeader_S07 הורחבה לשלוף גם complexity מהכותרת
- *                  הקיימת בקובץ ה-TXT (מה שS06 קבע במקור). ברירת המחדל
- *                  השתנתה מ-"בינוני" עיוור ל-aiResult.complexity ||
- *                  header.complexity || "בינוני" (נופל על קביעת S06 לפני
- *                  שנופל על קבוע). אם הערך הסופי שונה מהכותרת המקורית —
- *                  _s07_syncComplexityToTxt (חדשה) כותבת אותו בחזרה גם
- *                  לתוך קובץ ה-TXT ב-Drive, כדי שהוא וQ יישארו מסונכרנים
- *                  תמיד (מכינה את הבסיס לבדיקת התאמה עתידית ב-S11, טרם
- *                  נכתבה). כשל בסנכרון ה-TXT נרשם ללוג בלבד — לא מפיל את
- *                  הסיווג עצמו.
- * @changes     [v2.9.0] Task 131 [שלב 3/8, שרשרת עמודה 27] — שינוי בלוק
- *              זיהוי הכפילות (Task 91 המקורי) בתוך executeS07Classification.
- *              (1) שתי קריאות ה-setNote(File_ID) על עמודה R (18) — הוחלפו
- *              ב-setValue(File_ID) על עמודה 27 (AA, Duplicate_Target_FileID),
- *              סימטרי לשתי השורות, בדיוק כמו קודם. R (18) עצמה נשארת עם
- *              setValue של Duplicate_Flag בלבד — לא Note. (2) הוסר "— שורה X"
- *              מטקסט R שנכתב לשתי השורות. "| ניקוד Y/5" נשאר בטקסט בינתיים
- *              (החלטה מפורשת — עמודת ניקוד נפרדת נדחתה לעתיד). הפורמט
- *              החדש: "כפול מאושר | ניקוד Y/5" במקום "כפול מאושר — שורה X
- *              | ניקוד Y/5". (3) מחרוזת "חשוד כלוגו/ריק" (E25, נכתבת ע"י
- *              S11 לא ע"י S07) אינה מושפעת כלל משינוי זה.
- *              ⚠️ תלות הפעלה קריטית: קוד זה תלוי בכך ש-Task 129+130 כבר
- *              רצו בהצלחה (עמודה 27 קיימת ומאוכלסת מנתונים היסטוריים).
- *              ⚠️ אזהרת רצף עבודה: לפי החלטת עמוס — אין להריץ סיווג מסמכים
- *              (executeS07Classification/_processS07Batch) בפועל אחרי
- *              העלאת גרסה זו, עד ש-Task 132 (S11_QArun.gs) ו-Task 133
- *              (S08_Validate.gs) יועלו גם הם — אחרת כפילויות חדשות שייכתבו
- *              רק לעמודה 27 לא יזוהו נכון ע"י הגרסאות הישנות של S11/S08
- *              שעדיין קוראות מ-Note/"שורה X".
- * @changes     [v2.8.1] Task 119 — תיקון תיעוד @callers: הוסר אזכור שגוי של
- *              "nightlyConvertBatch (S_Scheduler — אצווה לילית)". אומת בקריאת
- *              קוד חי: nightlyConvertBatch (ב-S06_ConvertTXT.gs) קוראת אך ורק
- *              ל-_processRow (המרת TXT) ואינה קוראת בשום מקום ל-
- *              executeS07Classification או ל-_processS07Batch. הקריאה
- *              היחידה ל-S07 מתבצעת ידנית (אייקון/תפריט) — תואם את שורה 9
- *              בתיאור ("אינו אוטומטי") שהייתה נכונה כל העת; רק שורת
- *              @callers הייתה שגויה/מיושנת. אין שינוי בלוגיקה — תיעוד בלבד.
- * @changes     [v2.8.0] Task 120 (השלמה) — התיקון ב-v2.7.0 חסם רק את
- *              הכתיבה ל-R+Note כש-R כבר "מאושר למחיקה", אך _calculateDuplicates_S07
- *              (עד 500 שורות + קריאות Drive בפועל לכל מועמד — הרצה יקרה)
- *              עדיין רצה בכל פעם ללא תנאי, וללא הגנה על "כפול מאושר" (רק
- *              על "מאושר למחיקה"). כעת: בדיקת כניסה מוקדמת (isAlreadySettled)
- *              — לפני הקריאה ל-_calculateDuplicates_S07 בכלל — בודקת אם R
- *              של השורה הנוכחית מתחיל ב"כפול מאושר" (כבר טופלה ע"י S07
- *              בעבר) או "מאושר למחיקה" (החלטת QA סופית מ-S11). אם כן —
- *              מדלגים לגמרי על החישוב היקר (לא רק על הכתיבה), עם רישום
- *              ל-Logger. אין כרגע דגל מפורש לבקשת "בדיקה חוזרת" (Task 120
- *              מציין זאת כתנאי עתידי) — כשיתווסף כזה, יש לשלב אותו כאן.
- *              בנוסף: הגנת שורת ה"תאום" (v2.7.0) הורחבה לבדוק גם "כפול
- *              מאושר" ולא רק "מאושר למחיקה", לעקביות עם הבדיקה הראשית.
- * @changes     [v2.7.0] Tasks 107+120:
- *              (1) Task 107 — נוספה _guardAlreadyClassified_S07: בודקת אם
- *                  Doc_Title מלא או Pipeline_Status="עבר סיווג " לפני הרצה בודדת
- *                  (classifyDocument במסלול תא-בודד + run_S07_ActiveRow).
- *                  אם כן — דיאלוג אישור (YES_NO) לפני המשך; ביטול = יציאה
- *                  שקטה עם toast. _processS07Batch לא שונה (כבר מוגן).
- *              (2) Task 120 — ב-executeS07Classification, לפני כתיבת
- *                  Duplicate_Flag+Note (גם בשורה הנוכחית וגם בשורת ה"תאום"),
- *                  נבדק אם R הקיים כבר מתחיל ב-"מאושר למחיקה" (החלטת QA
- *                  סופית מ-S11) — אם כן, לא נדרס; רק רישום ל-Logger.
- * @changes     [v2.6.1] Task 91 fix — תיקון Note: שורה Y מקבלת File_ID של X,
- *                       שורה X מקבלת File_ID של Y (כיוונים מתוקנים).
- *              [v2.6.0] Task 91 — הוספת setNote(File_ID) לתא R בכתיבת Duplicate_Flag.
- *                       Task 73 — תיקון פרומפט Gemini + נרמול category.
- *              [v2.5.1] תיקון קריטי — SHEET_CONFIG.FIRST_DATA_ROW (5).
- *              [v2.5.0] תיקון Duplicate_Flag + סימטריה.
- *              [v2.4.0] תיקון Complexity דינמי + כותרת מורחבת.
- *              [v2.3.6] שיפור _calculateDuplicates_S07 — 5 קריטריונים, סף 3/5.
- *              [v2.3.5] תיקון _calculateDuplicates_S07 — מחזיר מספר שורה.
- *              [v2.3.4] טריגר אצווה עבר לעמודה M | גודל אצווה 3.
+ * @changes     [v2.15.1] Task #292 — ניקוי כותרת
  */
 // ══════════════════════════════════════════════════════════════════
 // גשר לתפריט
