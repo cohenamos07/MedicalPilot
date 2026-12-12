@@ -1,148 +1,42 @@
 /**
  * @file        S15_EnrichCatalog.gs
- * @version     1.9.0 | @updated 03/12/2026 21:18 | @service S15
+ * @version     1.10.1 | @updated 12/12/2026 20:40 | @service S15
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S15_EnrichCatalog.gs
- * @description שירות העשרת קטלוגים — מנוע כללי שמוגדר לפי תחום (S15_DOMAINS).
- *              לכל גליון יעד: סורק שורות שעמודת הסטטוס שלהן ריקה, מחפש כל
- *              שם בבלוק הקטלוג שלו במיפוי_קודים (לפי Normalized_Value או
- *              Raw_Value), ושולח את כל השורות הממתינות בקריאת Gemini אחת
- *              לאצווה — לקבלת קוד קטלוג מוצע ולפירוק השדות המובנים. כותב
- *              הצעות בלבד (סטטוס "הוצע"); הקטלוג עצמו לא נכתב — הצעות לקודים
- *              חדשים נשמרות ב-Script Properties (S15_PENDING_CATALOG) עד אישור
- *              אנושי (שלב האימות, Task #256 שלב 4). בשלב זה מוגדר תחום אחד:
- *              תרופות_קבועות (בלוק Medications, BA-BF, מפתח = קוד ATC).
- *              [v1.1.0] אימות אנושי בחלון S16_Sidebar.html במצב "medication":
- *              s15_showValidation שומר את נתוני השורה תחת S16_PROP_KEY ופותח את
- *              החלון; ניווט (s15_loadRowByNumber) ואישור (s15_approve). באישור:
- *              קוד חדש נכתב כשורה בבלוק הקטלוג, קוד קיים — נתוני הקטלוג גוברים
- *              ורק השם המסחרי נוסף ל-Raw_Value; ההצעה הממתינה נמחקת, השורה
- *              מסומנת "מאומת" וסוג הטיפול (כרוני / זמני / לפי הצורך) נכתב.
- *              [v1.2.0] תחום שני: הנחיות_רפואיות_ומשימות (בלוק סוגי_הנחיות, BX-CB,
- *              מפתח = INS00-INS09). תחום עם handler ב-S15_DOMAINS מקבל מטפל ייעודי
- *              (פרומפט ופענוח משלו) דרך _s15_getHandler; תחום בלי handler
- *              (התרופות) ממשיך בנתיב הקיים ללא שינוי. בהנחיות — רשימה סגורה:
- *              לא מוצעים קודים חדשים לקטלוג.
- *              [v1.3.0] אימות הנחיות בחלון S16_Sidebar.html במצב "instruction":
- *              s15_showValidation מעביר את גליון ההנחיות ל-_s15_instrShowValidation;
- *              ניווט (s15_instrLoadRowByNumber) ואישור (s15_instrApprove). רשימה
- *              סגורה — סוג, אופי, קוד יעד (התמחות/ATC מהקטלוג), מערכת גוף, סטטוס
- *              (פתוח / בוצע / בוטל) ותאריך יעד; הקטלוג לא נכתב.
- *              [v1.4.0] תחום שלישי: בדיקות_דם (מעבדה ומדדים; בלוק מאפייני_מעבדה,
- *              BG-BL, מפתח = קוד LOINC). מטפל ייעודי (_s15_labHandler): קטלוג
- *              פתוח — קוד LOINC תקין שאינו בקטלוג נשמר כהצעה ב-S15_PENDING_CATALOG;
- *              פאנל מרשימה סגורה (בלוק פאנלים, BS-BW), ברירת מחדל PNL-L00;
- *              מערכת גוף SYSnn מהרשימה. התאמה בקטלוג גוברת על הצעת Gemini.
- *              [v1.5.0] אימות מעבדה בחלון S16_Sidebar.html במצב "lab":
- *              s15_showValidation מעביר את גליון בדיקות_דם ל-_s15_labShowValidation;
- *              ניווט (s15_labLoadRowByNumber) ואישור (s15_labApprove). קוד LOINC,
- *              פאנל (חובה, רשימה סגורה), מערכת גוף, ערך מספרי, יחידה וגבולות
- *              טווח; קוד חדש נכתב כשורה בבלוק BG-BL. קודי LOINC נכתבים בעיצוב
- *              טקסט, כדי שגוגל שיטס לא יפרש אותם כתאריך.
- *              [v1.6.0] תחום רביעי: בדיקות_גנטיות (בלוק תכונות_גנטיות, BM-BR,
- *              מפתח = קוד פנימי GTR-nnn — לתכונות אין קידוד בינלאומי). מטפל
- *              ייעודי (_s15_genHandler): קטלוג פתוח — תכונה מוכרת (בקטלוג המאומת
- *              או בהצעה ממתינה) מקבלת את הקוד הקיים, תכונה חדשה את הקוד הפנוי
- *              הבא, ותכונות עם אותו שם מנורמל באותה ריצה — קוד אחד. פאנל מרשימה
- *              סגורה (קודי PNL-G בבלוק פאנלים, BS-BW), ברירת מחדל PNL-G00; מערכת
- *              גוף SYSnn מהרשימה. גן תקין (עמודה M) שאינו בקטלוג הגנים (CC-CH)
- *              נשמר כהצעה ממתינה. הצעות מסומנות block="traits" / block="genes".
- *              [v1.7.0] אימות גנטיקה בחלון S16_Sidebar.html במצב "gen":
- *              s15_showValidation מעביר את גליון בדיקות_גנטיות ל-_s15_genShowValidation;
- *              ניווט (s15_genLoadRowByNumber) ואישור (s15_genApprove). קוד תכונה
- *              נבחר רק מהקודים המוכרים (מאומתים או ממתינים); קוד ממתין נכתב
- *              כשורה בבלוק BM-BR, קוד מאומת — נתוני הקטלוג גוברים ורק השם
- *              נוסף. Raw_Value מחושב בשרת ואינו נשלח מהחלון (לקח #266). גן
- *              תקין שאינו בקטלוג — שורה חדשה בבלוק CC-CH. הצעה שהוחלפה ואינה
- *              בשימוש נמחקת. הנטייה (L) לתצוגה בלבד.
- *              [v1.8.0] בקוד חדש בתרופות ובמעבדה — Raw_Value בקטלוג מתחיל רק מהשם
- *              בשורה שמאושרת (לא מהחלון ולא מהצעת Gemini). כותרות חלונות האימות
- *              ללא מספר שורה (המספר מוצג בתוך החלון ומתעדכן במעבר).
- *              [v1.8.1] הנחיות: קוד תמיד מרשימה סגורה (לעולם לא חדש) — לכן
- *              _s15_instrBuildRow כותב Enrich_Status="מאומת" ישירות, בלי מעבר
- *              דרך S16 (שער 6, שכבות 1-2 ללא אימות).
- *              [v1.9.0] תרופות/מעבדה/גנטיקה: קוד שמזוהה מהקטלוג המאומת →
- *              Enrich_Status="מאומת" ישירות (בלי S16); קוד חדש (לא בקטלוג) →
- *              נשאר "הוצע" כרגיל. בגנטיקה: גם גן חדש (עמודה M) בנפרד מהתכונה
- *              גורם לשורה להישאר "הוצע".
- * @impacts     תרופות_קבועות: קורא A-E (שם, חומר פעיל, מינון, תדירות, סיבה),
- *              כותב M-R בלבד (ATC_Code | Dose_Amount | Dose_Unit |
- *              Times_Per_Day | Days_Per_Week | Enrich_Status="הוצע").
- *              לא נוגע בעמודות A-L. שורה עם R לא ריק — לא מעובדת שוב.
- *              מיפוי_קודים: קורא בלבד, בלוק BA-BF (עמודות 53-58).
- *              Script Properties: S15_PENDING_CATALOG (הצעות קטלוג, JSON).
- *              תלויות: SHEET_CONFIG (COLUMN_MAP.gs), CODE_MAP_SHEET_NAME
- *              (ViewEngine.gs), S13_BODY_SYSTEMS (S13_ExtractMedical.gs —
- *              לשמות המערכות בפרומפט, עם בדיקת typeof), GEMINI_API_KEY.
- *              [v1.1.0] אימות (s15_approve): תרופות_קבועות — כותב B (חומר
- *              פעיל, אם לא ריק), E (סיבה), L (מערכת גוף — רק כשיש קוד ומערכת)
- *              ו-M-S (S = Treatment_Type, R = "מאומת"); A, C, D, F-K לא נכתבים.
- *              מיפוי_קודים — כותב שורה חדשה בבלוק BA-BF (קוד חדש) או מעדכן
- *              Raw_Value (BD) בקוד קיים. Script Properties: S16_CURRENT_PAYLOAD
- *              (S16_PROP_KEY) ומחיקת הצעה מ-S15_PENDING_CATALOG. תלויות נוספות:
- *              S16_PROP_KEY (S16_ValidateMedicalStatus.gs, עם בדיקת typeof),
- *              S16_Sidebar.html (תבנית החלון), LockService.
- *              [v1.2.0] הנחיות_רפואיות_ומשימות: קורא B-E ו-I (גורם מנחה, תיאור,
- *              סוג גולמי, תאריך יעד, מערכת גוף), כותב J-M בלבד (Instruction_Code |
- *              Instruction_Kind | Target_Code | Enrich_Status="הוצע"). לא נוגע
- *              ב-A-I. מיפוי_קודים: קורא בלבד — BX-CB (סוגי הנחיות), J-N (התמחויות)
- *              ו-BA-BF (תרופות, לקוד יעד). Script Properties: לא נכתב בתחום זה.
- *              [v1.3.0] אימות הנחיות (s15_instrApprove): הנחיות_רפואיות_ומשימות —
- *              כותב E-F (Due_Date לפי אזור הזמן של הגליון, Status), I (מערכת גוף)
- *              ו-J-M (M = "מאומת"); A-D ו-G-H לא נכתבים. מיפוי_קודים: קורא בלבד
- *              (BX-CB, J-N, BA-BF). Script Properties: S16_CURRENT_PAYLOAD.
- *              [v1.4.0] בדיקות_דם: קורא B-D, N ו-P (שם הבדיקה, קטגוריה, ערך,
- *              סוג דגימה, יחידה), כותב K-M (Medical_System | LOINC_Code |
- *              Panel_Code) ו-S (Lab_Status="הוצע") בלבד; A-J ו-N-R לא נכתבים.
- *              מיפוי_קודים: קורא בלבד — BG-BL (מאפייני מעבדה) ו-BS-BW (פאנלים).
- *              Script Properties: S15_PENDING_CATALOG (הצעות LOINC חדשות).
- *              [v1.5.0] אימות מעבדה (s15_labApprove): בדיקות_דם — כותב K-M
- *              (מערכת, LOINC, פאנל) ו-O-S (ערך מספרי, יחידה, גבול תחתון, גבול
- *              עליון, S = "מאומת"); A-J ו-N לא נכתבים. K-M נכתבים בעיצוב טקסט
- *              (גם בהעשרה, _s15_labHandler). מיפוי_קודים — שורה חדשה בבלוק
- *              BG-BL בעיצוב טקסט (קוד חדש) או עדכון Raw_Value (BJ) בקוד קיים;
- *              קורא BS-BW (פאנלים). Script Properties: S16_CURRENT_PAYLOAD
- *              ומחיקת הצעה מ-S15_PENDING_CATALOG. LockService באישור.
- *              [v1.6.0] בדיקות_גנטיות: קורא B-E ו-M (שם הפאנל במסמך, גן או
- *              וריאנט, שם התכונה, משמעות, סמל גן), כותב I-K (Medical_System |
- *              Trait_Code | Panel_Code, בעיצוב טקסט) ו-Q (Enrich_Status="הוצע")
- *              בלבד; A-H ו-L-P לא נכתבים. מיפוי_קודים: קורא בלבד — BM-BR
- *              (תכונות), BS-BW (פאנלים) ו-CC-CH (גנים). Script Properties:
- *              S15_PENDING_CATALOG (הצעות תכונות וגנים, קריאה וכתיבה).
- *              [v1.7.0] אימות גנטיקה (s15_genApprove): בדיקות_גנטיות — כותב I-K
- *              (מערכת, קוד תכונה, פאנל; בעיצוב טקסט) ו-Q ("מאומת"); M (סמל גן)
- *              רק אם שונה בחלון; A-H, L ו-N-P לא נכתבים. מיפוי_קודים — שורה
- *              חדשה ב-BM-BR (קוד ממתין) או הוספת שם ל-Raw_Value (קוד מאומת),
- *              ושורה חדשה ב-CC-CH (גן חדש), בעיצוב טקסט; קורא BS-BW. Script
- *              Properties: S16_CURRENT_PAYLOAD ומחיקת הצעות מ-S15_PENDING_CATALOG.
- *              LockService באישור.
- *              [v1.8.0] s15_approve ו-_s15_labWriteCatalog: שורה חדשה בבלוק BA-BF /
- *              BG-BL נכתבת עם Raw_Value = שם התרופה / שם הבדיקה בשורה בלבד; השדות
- *              tradeNames / rawNames שנשלחים מהחלון לא נקראים יותר.
- *              [v1.8.1] _s15_instrBuildRow (הנחיות): עמודה M (Enrich_Status)
- *              נכתבת "מאומת" במקום "הוצע". J-L ללא שינוי.
- *              [v1.9.0] runS15Enrich (מסלול גנרי, תרופות): rowValues[5] = "מאומת"
- *              אם item.catalogMatch, אחרת "הוצע". _s15_labBuildRow: values[3] =
- *              isNew ? "הוצע" : "מאומת". _s15_genBuildRow: isNew מורחב לשקף גם
- *              גן חדש (לא רק תכונה חדשה); values[3] תלוי בו.
- * @callers     runS15EnrichIcon (ViewEngine.gs, אייקון "[ S15 העשרה ]")
- *              runS15ValidateIcon (ViewEngine.gs, אייקון "[ S16 אימות ]") →
- *              s15_showValidation; S16_Sidebar.html → s15_loadRowByNumber,
- *              s15_approve
- *              [v1.2.0] runS15EnrichIcon גם מאייקון בגליון הנחיות_רפואיות_ומשימות
- *              (A2, הוצב ידנית)
- *              [v1.3.0] runS15ValidateIcon גם מאייקון בגליון הנחיות_רפואיות_ומשימות
- *              (B2, הוצב ידנית) → s15_showValidation; S16_Sidebar.html →
- *              s15_instrLoadRowByNumber, s15_instrApprove
- *              [v1.4.0] runS15EnrichIcon גם מאייקון בגליון בדיקות_דם (A2, הוצב
- *              ידנית)
- *              [v1.5.0] runS15ValidateIcon גם מאייקון בגליון בדיקות_דם (B2, הוצב
- *              ידנית) → s15_showValidation; S16_Sidebar.html →
- *              s15_labLoadRowByNumber, s15_labApprove
- *              [v1.6.0] runS15EnrichIcon גם מאייקון בגליון בדיקות_גנטיות (A2,
- *              הוצב ידנית)
- *              [v1.7.0] runS15ValidateIcon גם מאייקון בגליון בדיקות_גנטיות (B2,
- *              הוצב ידנית) → s15_showValidation; S16_Sidebar.html →
- *              s15_genLoadRowByNumber, s15_genApprove
+ * @description שירות העשרת קטלוגים ואימותם — מנוע כללי לפי תחום (S15_DOMAINS), תחום עם handler מקבל
+ *              פרומפט ופענוח משלו (_s15_getHandler). לכל גליון יעד: סורק שורות שעמודת הסטטוס שלהן ריקה,
+ *              מחפש כל שם בבלוק הקטלוג שלו במיפוי_קודים (Normalized_Value / Raw_Value) ושולח את הממתינות
+ *              בקריאת Gemini אחת לאצווה. קוד שמזוהה מהקטלוג המאומת → Enrich_Status="מאומת" ישירות; קוד חדש →
+ *              "הוצע", וההצעה לקטלוג נשמרת ב-Script Properties (S15_PENDING_CATALOG) עד אישור. ארבעה תחומים:
+ *              תרופות_קבועות — בלוק BA-BF, מפתח ATC; Treatment_Type אוטומטי (_s15_suggestTreatmentType, בלי
+ *                Gemini) רק לתרופה עם קוד ורק כשהתא ריק.
+ *              הנחיות_רפואיות_ומשימות — בלוק BX-CB, INS00-INS09, רשימה סגורה (לעולם לא קוד חדש) → "מאומת".
+ *              בדיקות_דם — בלוק BG-BL, מפתח LOINC (קטלוג פתוח); פאנל מרשימה סגורה BS-BW (ברירת מחדל PNL-L00).
+ *              בדיקות_גנטיות — בלוק BM-BR, מפתח GTR-nnn (קוד פנימי; תכונה חדשה — הקוד הפנוי הבא, אותו שם
+ *                מנורמל — קוד אחד); פאנל PNL-G (ברירת מחדל PNL-G00); גן שאינו בבלוק CC-CH — הצעה ממתינה.
+ *              אימות אנושי בחלון S16_Sidebar.html (s15_showValidation לפי הגליון הפעיל): מצבי medication /
+ *              instruction / lab / gen, ניווט וטעינה מחדש ואישור לכל תחום. באישור: קוד חדש נכתב כשורה בבלוק
+ *              הקטלוג (Raw_Value = השם בשורה בלבד), קוד קיים — נתוני הקטלוג גוברים ורק השם נוסף ל-Raw_Value;
+ *              ההצעה הממתינה נמחקת; השורה מסומנת "מאומת". קודי LOINC / GTR / PNL נכתבים בעיצוב טקסט.
+ *              Raw_Value מחושב בשרת ואינו נשלח מהחלון (לקח #266). LockService באישור.
+ * @impacts     תרופות_קבועות — העשרה: קורא A-E ו-G (End_Date), כותב M-R ו-S (Treatment_Type, רק כשריק);
+ *              אימות: כותב B (אם לא ריק), E, L (רק כשיש קוד ומערכת), M-S.
+ *              הנחיות_רפואיות_ומשימות — העשרה: קורא B-E ו-I, כותב J-M; אימות: כותב E-F, I, J-M.
+ *              בדיקות_דם — העשרה: קורא B-D, N, P, כותב K-M ו-S; אימות: כותב K-M ו-O-S.
+ *              בדיקות_גנטיות — העשרה: קורא B-E ו-M, כותב I-K ו-Q; אימות: כותב I-K, Q, ו-M רק אם שונה.
+ *              שורה שעמודת הסטטוס שלה לא ריקה — לא מעובדת שוב בהעשרה.
+ *              מיפוי_קודים — קריאה: BA-BF, BX-CB, J-N (התמחויות, S15_SPECIALTY_FIRST_COL), BG-BL, BS-BW
+ *              (S15_LAB_PANEL_FIRST_COL), BM-BR, CC-CH (S15_GEN_GENE_FIRST_COL); כתיבה באישור בלבד: שורה חדשה
+ *              או עדכון Raw_Value ב-BA-BF, BG-BL, BM-BR, CC-CH. הקוד מאתר את הבלוקים לפי מספרי עמודה קבועים.
+ *              Script Properties: S15_PENDING_CATALOG (הצעות קטלוג, JSON), S16_CURRENT_PAYLOAD (S16_PROP_KEY).
+ *              תלויות: SHEET_CONFIG (COLUMN_MAP.gs), CODE_MAP_SHEET_NAME (ViewEngine.gs), S13_BODY_SYSTEMS
+ *              (S13_ExtractMedical.gs, עם בדיקת typeof), S16_PROP_KEY (S16_ValidateMedicalStatus.gs, עם בדיקת
+ *              typeof), S16_Sidebar.html (תבנית החלון), GEMINI_API_KEY. _s15_callGemini והגדרות S15_GEMINI_*
+ *              משמשים גם את S16 (s16_suggestSecondaryOrgans).
+ * @callers     runS15EnrichIcon (ViewEngine.gs, אייקון "[ S15 העשרה ]" — בתרופות_קבועות, ובתא A2 בהנחיות,
+ *              בבדיקות_דם ובבדיקות_גנטיות) | runS15ValidateIcon (ViewEngine.gs, אייקון "[ S16 אימות ]" — באותם
+ *              גליונות, תא B2) → s15_showValidation | S16_Sidebar.html → s15_loadRowByNumber, s15_approve,
+ *              s15_instrLoadRowByNumber, s15_instrApprove, s15_labLoadRowByNumber, s15_labApprove,
+ *              s15_genLoadRowByNumber, s15_genApprove | S16_ValidateMedicalStatus.gs (_s15_callGemini)
  * @functions   runS15Enrich | _s15_getDomain | _s15_readCatalog | _s15_normalizeName |
  *              _s15_findInCatalog | _s15_collectPendingRows | _s15_buildPrompt |
  *              _s15_callGemini | _s15_cleanCode | _s15_cleanNumber |
@@ -164,7 +58,7 @@
  *              _s15_genBuildValidationPayload | s15_genLoadRowByNumber |
  *              _s15_genWriteTraitCatalog | _s15_genWriteGene | _s15_genCleanupPending |
  *              s15_genApprove
- * @changes     [v1.9.0] Task #293 — תרופות/מעבדה/גנטיקה: אימות אוטומטי לקוד מהקטלוג (ללא S16)
+ * @changes     [v1.10.1] Task #292 — ניקוי כותרת
  */
 
 // ══════════════════════════════════════════════════════════════════
@@ -296,6 +190,7 @@ function runS15Enrich() {
     let fromCatalog   = 0;
     let newSuggested  = 0;
     let failed        = 0;
+    let typed         = 0;   // [Task #245] סוג טיפול שנקבע לפי הכלל הקבוע
     const suggestions = {};
 
     results.forEach(function(result) {
@@ -355,12 +250,23 @@ function runS15Enrich() {
       ];
       sheet.getRange(item.row, domain.firstTargetCol, 1, rowValues.length).setValues([rowValues]);
       written++;
+
+      // [Task #245] סוג טיפול לפי הכלל הקבוע (_s15_suggestTreatmentType, בלי Gemini) — רק לתרופה עם קוד
+      // ATC ורק כשעמודת סוג הטיפול (S) ריקה. בלי קוד (למשל משפחת תרופות) — נשאר ריק. חלון האימות יכול לשנות.
+      if (code && sheet.getMaxColumns() >= S15_MED_COLS.treatmentType) {
+        const typeCell = sheet.getRange(item.row, S15_MED_COLS.treatmentType);
+        if (!String(typeCell.getValue() || "").trim()) {
+          const endDate = sheet.getRange(item.row, S15_MED_COLS.end).getValue();
+          typeCell.setValue(_s15_suggestTreatmentType(endDate, item.ctx.frequency, item.ctx.dosage));
+          typed++;
+        }
+      }
     });
 
     _s15_savePendingCatalog(domain, suggestions);
 
     Logger.log("[S15] " + sheet.getName() + " — נכתבו: " + written + " | מהקטלוג: " + fromCatalog +
-      " | הצעות חדשות: " + newSuggested + " | נכשלו: " + failed);
+      " | הצעות חדשות: " + newSuggested + " | נכשלו: " + failed + " | סוג טיפול: " + typed);
 
     ui.alert(
       "✅ העשרה הושלמה — " + domain.label + "\n\n" +
@@ -368,6 +274,7 @@ function runS15Enrich() {
       "זוהו בקטלוג המאומת: " + fromCatalog + "\n" +
       "הצעות לקוד חדש (ממתינות לאימות): " + newSuggested + "\n" +
       (failed ? "נכשלו: " + failed + "\n" : "") +
+      (typed ? "סוג טיפול נקבע לפי הכלל הקבוע: " + typed + "\n" : "") +
       (pending.length > written ? "לא טופלו (נשארו ממתינות): " + (pending.length - written) + "\n" : "") +
       "\nהקטלוג במיפוי_קודים לא שונה — הוא מתעדכן רק באישור בחלון האימות."
     );
