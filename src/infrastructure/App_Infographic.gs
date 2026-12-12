@@ -1,112 +1,44 @@
 <!DOCTYPE html>
 <!--
   MedicalPilot — App_Infographic.html
-  @version     1.10.0 | @updated 10/12/2026 19:54 | @service S17
+  @version     1.11.0 | @updated 12/12/2026 20:23 | @service S17
   @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/App_Infographic.html
-  @description דף התצוגה של יישום האינפוגרפיקה לרופא (Task #260) — מצב אירוע:
-               מסמך אחד בכל מסך. כותרת = אייקון הבדיקה + קיצור בינלאומי לפי קוד
-               האירוע + תאריך (למשל CT · 11.01.2025), קישור למסמך המקור ותווית
-               follow-up. רשימת ממצאים ממוספרת (מונח בינלאומי בלבד, תגי צד /
-               גודל / גורם / removed / partial) לצד דמות גוף גבר עם סמנים
-               ממוספרים לפי קוד איבר וצד; ממצא בלי מיקום — בפס systemic מתחת
-               לרשימה. צבע מסגרת לפי חומרה (normal/mild/moderate/severe כמו ב-v5),
-               מעוין = s/p (מצב איבר OST1/OST2), נקודה אפורה = שורה שלא אומתה.
-               ניווט: הקודם/הבא (מהחדש לישן), רשימה נפתחת ומקשי חצים. גובה
-               הדמות מותאם לגובה החלון. בחלון בתוך הגליון — כפתור "סגור וחזרה
-               לגליון" והודעה כשלשורה שנבחרה אין רשומות.
-               קודים בלבד — לא מוצג טקסט חופשי מהגליון.
-               [v1.1.0] לשוניות אירוע | היסטוריה. היסטוריה: כל הרשומות על הדמות,
-               מקובצות לפי מיקום (ספירה, צבע החומרה החמורה, "!" לשורה שלא
-               אומתה, שקיפות כשאף שורה לא אומתה; ממצא דו-צדדי בשני הצדדים),
-               פס systemic, סינון לפי מערכות גוף או התמחות (רק ערכים שיש להם
-               רשומות), רשימת רשומות לסמן (תאריך · קיצור · מונח) ← פתיחת המסמך
-               במצב אירוע עם "חזרה להיסטוריה", ציר זמן משמאל לימין עם חץ ו-t
-               (דקדוק 2.2) ופס HX למחלות רקע (ודאות CRT4).
-               [v1.2.0] לשונית מעבדה: שורת אריחים (פאנל לכל אריח — קיצור, אייקון
-               מערכת, מספר בדיקות, חריגים) ופאנל אחד פתוח בעמודות לכל רוחב המסך;
-               לכל בדיקה: שם בינלאומי, קו מגמה על רקע הטווח התקין, ערך אחרון,
-               סימון H/L; לחיצה — גרף מפורט עם קישורים למקור. "חריגים בלבד" —
-               מכל הפאנלים. פתיחה משורת מעבדה — הלשונית נפתחת והתוצאות של
-               המסמך מודגשות. ההודעה הצהובה — רק בלשונית אירוע, כשהמסמך לא
-               נמצא ביומן המצב וגם לא במעבדה.
-               [v1.3.0] שש לשוניות: אירוע | היסטוריה | בדיקות | מעבדה | מצב נוכחי |
-               גנטיקה. בדיקות: כל מסמכי הבדיקה לפי קוד האירוע של הכותרת — דימות
-               (A0), בדיקות תפקוד (A2), אנדוסקופיה (A3), פתולוגיה (A4); אריח לכל
-               קבוצה ולכל סוג בדיקה (מספר וצבע החומרה הגבוהה), רשימה מהחדשה לישנה
-               (תאריך, סוג, מספר ממצאים, אייקוני איברים) ← פתיחה במצב אירוע עם
-               "חזרה לבדיקות". מצב נוכחי: רצועת אלרגיות (A7*, החומר לפי ATC), לוח
-               תרופות לפי אזור (כרוניות / זמניות / לפי הצורך / לא מסווגות /
-               הסתיימו), הנחיות פתוחות לפי תאריך יעד (באיחור, עד 30 יום, מתמשכת).
-               גנטיקה: אריח לכל פאנל PNL-G, שורה לכל תכונה — קוד GTR, סמל גן /
-               וריאנט / גנוטיפ, שם התכונה מהקטלוג (עברית), פס נטייה 4 דרגות, ACMG;
-               "נטייה בינונית וגבוהה בלבד" מכל הפאנלים. כל הטקסט שאינו מונח
-               מקצועי — בעברית (מקרא, כותרות, תוויות); מונחים וקיצורים מקצועיים
-               (MRI, CT, CBC, H/L, ATC, ACMG, s/p, post-op, R/L) — באנגלית. אייקון
-               איבר ברשימות ההיסטוריה; תווית עליונה בגרף מעבדה מפורט לא נחתכת.
-               [v1.4.0] פס פרופיל מטופל בתחילת הסרגל העליון, בכל הלשוניות: סמל מין
-               בינלאומי (♂/♀) וגיל; אין נתון — "?" ורקע אפור; אישה — ⚠ (דמות הגוף
-               מוצגת כגבר); ערך הדגמה — מסגרת מקווקוות ותג "הדגמה"; פירוט בריחוף.
-               [v1.5.0] אזורי "לא תועד" בלשונית מצב נוכחי (תקן IPS): אלרגיות, תרופות
-               והנחיות בלי שורות — "לא תועדו · נבדקו N מסמכים" (ולא אזור ריק שנקרא כ"אין");
-               הנחיות שכולן בוצעו — "אין הנחיות פתוחות"; שורת אריחים אפורה קבועה "אין מידע
-               במסמכים" לחיסונים, מכשור רפואי ושתלים, היסטוריה חברתית ומשפחתית (יחוברו
-               לנתונים ב-#271 שלב ב).
-               [v1.6.0] היסטוריה — שכבת "מעבדה חריגה" (מתג, כבויה כברירת מחדל): בדיקות שהתוצאה
-               האחרונה שלהן חריגה, מקובצות לפי איבר המטרה לסמן אחד עם מונה (עיגול בצבע הסימון H/L/A);
-               בלי מיקום — בפס "מערכתי". בחירת סמן (רשומות או מעבדה) — קו כחול מקווקו ועיגול חלול לכל
-               איבר ייחוס, ותגיות מטרה/ייחוס ברשימה; לחיצה על בדיקה ברשימה — פתיחה בלשונית מעבדה.
-               הסינון לפי מערכת/התמחות חל גם על השכבה. מקרא: מעבדה חריגה, ייחוס.
-               [v1.7.0] היסטוריה ורקע (משפחת אירוע A9 — היסטוריה משפחתית, אורח חיים, חיסון, מכשור):
-               לא על דמות הגוף ולא בציר הזמן. היסטוריה — לא בסמנים, בפס "מערכתי", בציר הזמן, בפס HX
-               ובכפתורי הסינון. אירוע — אזור "היסטוריה ורקע" ברשימה (קיצור FHX/SHX/IMM/DEVICE, קרבה,
-               מונח, סטטוס), בלי סמן ומספר. מצב נוכחי — שורת האריחים הקבועה הוחלפה בארבעה אריחי IPS
-               מחוברים לנתונים: תועד (לבן, רשימה) | נשלל (ירוק בהיר) | לא תועד (אפור מקווקו, מספר
-               המסמכים שנבדקו); היסטוריה משפחתית — שורה לכל קרוב, המונחים משמאל לימין, בלי כפילויות.
-               [v1.8.0] מצב קליני לכל אבחנה (תקן IPS — Problem List): תגית סטטוס ליד האבחנה (רשימת
-               האירוע, רשימת הסמן בהיסטוריה) וסטטוס בחלונית הריחוף; אבחנה שחלפה — סמן, אייקון ושורה
-               שקופים, ומקרא "שקוף = חלף". מצב נוכחי — אזור "בעיות רפואיות" מתחת לאלרגיות: פעילות |
-               כרוניות | בהפוגה פתוחים, "חלפו או נשללו" ו"לא סווגו" מקופלים (הצג/הסתר); אותה אבחנה
-               ממסמכים שונים — שורה אחת עם ×N, התאריך האחרון והסטטוס האחרון; נקודה אפורה = לא אומת.
-               [v1.9.0] מצב נוכחי במסך אחד, רק מה שפעיל עכשיו: פס "⚠ התראות" (אלרגיה/ADR, נוגד קרישה, איבר
-               שהוסר, שתל פעיל, מחלה פעילה חמורה) ו-4 עמודות (בעיות | תרופות | הנחיות | מצב ברגע זה) עם גלילה
-               פנימית והגדלה בלחיצה על כותרת. היסטוריה — אזור "מה היה" (10 אריחים). סימון אימות: ✓ ירוק = אומת
-               מול המסמך (במקום נקודה אפורה). מדדים חיוניים — שמות קצרים וטווחי ייחוס זמניים (VITAL_REF, יועבר
-               ב-#294). אייקון לפי סוג הנחיה + תג מערכת. מעבדה — דמות גוף נפתחת/נסגרת עם סמן לאיבר המטרה של
-               בדיקה חריגה. קובץ לנמען — פתיחה בהיסטוריה לפי ההתמחות, בלי קישורי מקור. לשונית שביעית "מדריך"
-               (7 חלקים, מתג עברית / English) ופס "חדש כאן? ← מדריך" בקובץ לנמען.
-               [v1.10.0] התאמה לטלפון (Task #297) — חל רק במסך צר מ-600 פיקסלים: הגדלה של 20%, לשוניות
-               בגלילה אופקית, עמודה אחת בכל הלשוניות, שורות גנטיקה ובדיקות נשברות לשתי שורות, גובה דמות
-               מותאם. במחשב ובטאבלט אין שינוי. CSS בלבד — אין שינוי בקוד.
-  @impacts     תצוגה בלבד — אינו כותב לשום גליון. מקבל dataJson מ-s17_renderPage
-               (S17_InfographicApp.gs): רשומות, מסמכים, מסמך פתיחה, אייקונים,
-               hostMode (web/dialog), requested (found/lab/missing), requestedKey,
-               specialties, specialtyFilter, lab, [v1.3.0] now, gen, requested=gen, [v1.4.0] profile. כולל את
-               App_BodyModels.html דרך s17_include.
-               [v1.5.0] now.docCount — מספר המסמכים שנבדקו.
-               [v1.6.0] lab.tests[].organ / secondary / linkFrom, records[].secondary.
-               [v1.7.0] records[].itemStatus / relation (S17 v1.7.0).
-               [v1.8.0] אין שדה חדש — records[].itemStatus נקרא גם בשורות אבחנה A8.
-               [v1.9.0] נקראים גם openSpecialty, recipientMode ו-builtAt (S17, Task #296). עדיין תצוגה בלבד.
-               [v1.10.0] אין שדה חדש — מוצג גם דרך הקישור החי (S18_LinkViewer, פרויקט הצופה).
+  @description דף התצוגה של יישום האינפוגרפיקה לרופא (Task #260). מקבל את כל הנתונים מ-S17 כ-JSON ובונה
+               את התצוגה מהקודים בלבד — לא מוצג טקסט חופשי מהגליון. שבע לשוניות:
+               אירוע — מסמך אחד במסך: אייקון, קיצור בינלאומי לפי קוד האירוע, תאריך, קישור למקור ותווית
+                 follow-up; ממצאים ממוספרים לצד דמות גוף גבר עם סמנים לפי איבר וצד; פס "מערכתי"; צבע לפי
+                 חומרה, מעוין = s/p, שקוף = חלף; אזור "היסטוריה ורקע" (A9); ניווט בין מסמכים.
+               היסטוריה — כל הרשומות על הדמות מקובצות לפי מיקום, סינון לפי מערכת גוף או התמחות, ציר זמן
+                 ופס מחלות רקע; שכבת "מעבדה חריגה" עם קו לאיבר ייחוס; אזור "מה היה".
+               בדיקות — מסמכי דימות, תפקוד, אנדוסקופיה ופתולוגיה לפי קבוצה וסוג.
+               מעבדה — אריח לכל פאנל, קו מגמה על רקע הטווח התקין, סימון H/L, גרף מפורט, דמות גוף נפתחת.
+                 השם הקצר והטווח למדדים מגיעים מ-S17 (בלוק טווחי_ייחוס במיפוי_קודים).
+               מצב נוכחי — רק מה שפעיל עכשיו, במסך אחד: פס התראות, בעיות, תרופות, הנחיות, מצב ברגע זה;
+                 אזורי "לא תועד" לפי תקן IPS.
+               גנטיקה — אריח לכל פאנל, שורה לכל תכונה, פס נטייה ו-ACMG.
+               מדריך — 7 חלקים, מתג עברית / English.
+               פס פרופיל מטופל (מין וגיל) בכל הלשוניות; ✓ = אומת מול המסמך. קובץ לנמען — פתיחה בהיסטוריה
+               לפי ההתמחות, בלי קישורי מקור, פס "חדש כאן? ← מדריך". מסך צר מ-600 פיקסלים — התאמה לטלפון
+               (CSS בלבד). טקסט שאינו מונח מקצועי — בעברית; מונחים וקיצורים מקצועיים — באנגלית.
+  @impacts     תצוגה בלבד — אינו כותב לשום גליון. מקבל dataJson מ-s17_renderPage (S17_InfographicApp.gs):
+               records (כולל secondary, itemStatus, relation), docs, icons, hostMode (web/dialog), requested
+               (found/lab/gen/missing), requestedKey, specialties, specialtyFilter, lab (tests עם organ,
+               secondary, linkFrom, fullName), now (כולל docCount), gen, profile, openSpecialty, recipientMode,
+               builtAt. כולל את App_BodyModels.html דרך s17_include. מוצג גם דרך הקישור החי (S18_LinkViewer).
   @callers     S17_InfographicApp.gs (s17_renderPage, template.evaluate)
-  @functions   eventAbbr | dotDate | esc | iconImg | iconBox | sideChip | chipsFor |
-               labelFor | itemRow | positionsFor | bodySvg | render | buildSelect |
-               go (JS פנימי בעמוד) | [v1.1.0] sevColor | sevRank | layoutPoint |
-               pctPos | legendHtml | renderEvent | matchesFilter | filteredIndexes |
-               filterButtonsHtml | buildGroups | groupMarkHtml | recListHtml |
-               timelineHtml | renderHistory | openRecord | setMode | [v1.2.0]
-               panelAbbr | lastPoint | isAbnormal | fmtNum | trendSvg | hasFile |
-               renderLab | [v1.3.0] todayTs | medZone | doseText | medRowHtml |
-               insRowHtml | renderNow | genPanelName | genHasFile | tendBarHtml |
-               genRowHtml | renderGen | testDocs | renderTests | [v1.4.0] renderProfile | [v1.5.0] NOT_DOC_DOMAINS |
-               [v1.6.0] organPoint | organLabel | labMatchesFilter | labLayerTests |
-               labGroups | labMarkHtml | linkOverlaySvg | secondaryHtml | labRefs | labSelHtml
-               [v1.7.0] isHxRec | IPS_HX_DOMAINS | hxItemHtml | hxTileHtml (במקום NOT_DOC_DOMAINS)
-               [v1.8.0] RESOLVED_STATUS | isResolved | statusChip | PROB_ZONES | probRowHtml | probHtml
-               [v1.9.0] vmark | VITAL_REF | insIconHtml | notDocText | btileHtml | isActiveHx | isPastHx |
-               bindTileToggles | histSummaryHtml | vitalsTileHtml | procTileHtml | probGroups | bodyMark |
-               GUIDE | renderGuide | hideGuideBar
-  @changes     [v1.10.0] Task #297 — התאמה לטלפון (מסך צר מ-600 פיקסלים): הגדלה 20%, עמודה אחת, גנטיקה ובדיקות
+  @functions   eventAbbr | dotDate | esc | iconImg | iconBox | sideChip | chipsFor | labelFor | itemRow |
+               positionsFor | bodySvg | render | buildSelect | go | sevColor | sevRank | layoutPoint | pctPos |
+               legendHtml | renderEvent | matchesFilter | filteredIndexes | filterButtonsHtml | buildGroups |
+               groupMarkHtml | recListHtml | timelineHtml | renderHistory | openRecord | setMode | panelAbbr |
+               lastPoint | isAbnormal | fmtNum | trendSvg | hasFile | renderLab | todayTs | medZone | doseText |
+               medRowHtml | insRowHtml | renderNow | genPanelName | genHasFile | tendBarHtml | genRowHtml |
+               renderGen | testDocs | renderTests | renderProfile | organPoint | organLabel | labMatchesFilter |
+               labLayerTests | labGroups | labMarkHtml | linkOverlaySvg | secondaryHtml | labRefs | labSelHtml |
+               isHxRec | IPS_HX_DOMAINS | hxItemHtml | hxTileHtml | RESOLVED_STATUS | isResolved | statusChip |
+               PROB_ZONES | probRowHtml | probHtml | vmark | insIconHtml | notDocText | btileHtml | isActiveHx |
+               isPastHx | bindTileToggles | histSummaryHtml | vitalsTileHtml | procTileHtml | probGroups |
+               bodyMark | GUIDE | renderGuide | hideGuideBar
+  @changes     [v1.11.0] Task #294 (+ #292) — הוסרה הטבלה הזמנית VITAL_REF (עברה ל-S17), ניקוי כותרת
 -->
 <html dir="rtl" lang="he">
 <head>
@@ -2223,37 +2155,6 @@ function renderProfile() {
   el.title = tip;
   el.className = "profile" + ((!p.sex && ageTxt === "?") ? " nodata" : "") + (p.demo ? " isdemo" : "");
 }
-
-// [Task #249] מדדים חיוניים — שם קצר בינלאומי וטווח ייחוס למבוגר, לפי קוד LOINC. זמני בקובץ התצוגה:
-// יועבר לבלוק "טווחי_ייחוס" בגליון מיפוי_קודים (משימה #294). הטווח משלים רק נקודה שאין לה טווח
-// מהמסמך; סימון H/L מחושב רק כשאין סימון מהמסמך. sex: M/F/ALL — לפי המין בפרופיל המטופל.
-var VITAL_REF = {
-  "8302-2":  { short: "HT" },
-  "29463-7": { short: "WT" },
-  "39156-5": { short: "BMI", ALL: [18.5, 24.9] },
-  "8480-6":  { short: "SBP", ALL: [90, 120] },
-  "8462-4":  { short: "DBP", ALL: [60, 80] },
-  "8867-4":  { short: "HR",  ALL: [60, 100] },
-  "8280-0":  { short: "WC",  M: [null, 102], F: [null, 88] }
-};
-(function applyVitalRef() {
-  var sex = (DATA.profile && DATA.profile.sex) || "";
-  ((DATA.lab && DATA.lab.tests) || []).forEach(function(t) {
-    var ref = VITAL_REF[t.loinc];
-    if (!ref) return;
-    t.fullName = t.name;
-    t.name = ref.short;
-    var rng = ref[sex] || ref.ALL;
-    if (!rng) return;
-    t.points.forEach(function(p) {
-      if (p.low !== null || p.high !== null) return;
-      p.low = rng[0]; p.high = rng[1];
-      if (!p.flag && p.v !== null) {
-        p.flag = (p.low !== null && p.v < p.low) ? "L" : (p.high !== null && p.v > p.high) ? "H" : "N";
-      }
-    });
-  });
-})();
 
 // [Task #260 סבב 2] הסבר סימן האימות — בשורת התחתית של כל הלשוניות
 document.getElementById("footer").innerHTML = '<span class="vchk">✓</span> אומת מול המסמך המקורי · ' +
