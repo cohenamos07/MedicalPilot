@@ -1,132 +1,33 @@
 /**
  * MedicalPilot — S11_QArun.gs
- * @version 1.46.2 | @updated 28/08/2026 18:12 | @service S11
+ * @version 1.46.3 | @updated 12/12/2026 20:48 | @service S11
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S11_QArun.gs
- * @description בדיקת תקינות Pipeline — סריקת גליון ניהול_מיילים לפי חוקי QA
- *              (E0A-E28 + E30-E34, ללא E23/E24/E29; #149). E0A (שינוי שם
- *              מ-E00 ב-v1.46.0) נוספה ב-v1.45.0 — נעילה מלאה מול
- *              יומן_אירועים_רפואי. E0B נוספה ב-v1.46.0 — נעילה חלקית
- *              לשורות מאושרות עם TXT ונתונים מלאים (Task #203).
- * @impacts בודק עקביות עמודות L, M, N, Q, R, S, T, U, V, וכעת גם עמודה 27 (AA)
- *          לפי ציר התקדמות S03→S09, וכעת גם קורא (לא כותב) מיומן_אירועים_רפואי
- *          לצורך E0A/E15.
- *          כותב לעמודות: M, N, Q, R, S+T, U, V (V — סמן נעילת E0A/E0B).
- *          S11 אינו מוחק אף שורה בעצמו — רק מסמן בעמודה R (מלבד qa_deleteE17Findings, יוצא דופן).
- *          תלויות: COLUMN_MAP.gs (SHEET_CONFIG), S11_QADialog.html, גליון ניהול_מיילים,
- *          גליון יומן_אירועים_רפואי (קריאה בלבד).
- *          COLUMN_MAP._medDate_normalizeDate (Task #178, v1.43.0).
- *          שורות 1-4 מוגנות — הלולאה מתחילה תמיד מ-SHEET_CONFIG.FIRST_DATA_ROW (5).
- * @callers ViewEngine.gs (runQAView), Menu_PROD.gs, Menu_LAB.gs
+ * @description בדיקת תקינות Pipeline — סריקת ניהול_מיילים לפי חוקי QA E0A-E28 ו-E30-E34 (בלי E23 / E24 / E29),
+ *              לפי ציר ההתקדמות S03→S09, בחלון S11_QADialog.html: בדיקה לפי קוד, שורה בודדת או כל הגליון,
+ *              באצוות; רשימת ממצאים ותיקון נבחרים. E0A — נעילה מלאה לשורה שיש לה אירועים ביומן_אירועים_רפואי;
+ *              E0B — נעילה חלקית לשורה מאושרת עם TXT ונתונים מלאים. E34 — פורמט תאריך (_medDate_normalizeDate).
+ *              כפולים: קבוצות כפילות (_qa_computeDuplicateGroups) ודה-דופליקציה של ממצאי E11 / E32.
+ * @impacts ניהול_מיילים — קריאה ובדיקת עקביות בעמודות L, M, N, Q, R, S, T, U, V ו-AA (27); כתיבה בתיקון בלבד:
+ *          M, N, Q, R, S+T, U, V (V — סמן נעילת E0A / E0B). S11 אינו מוחק שורות — רק מסמן בעמודה R (חריג
+ *          יחיד: qa_deleteE17Findings). שורות 1-4 מוגנות — הלולאה מתחילה מ-SHEET_CONFIG.FIRST_DATA_ROW (5).
+ *          יומן_אירועים_רפואי — קריאה בלבד (File_ID בעמודה 12, ל-E0A / E15). Drive — קריאת קובצי TXT (מספר
+ *          מילים, מורכבות, כותרת).
+ *          תלויות: COLUMN_MAP.gs (SHEET_CONFIG, _medDate_normalizeDate), S11_QADialog.html.
+ * @callers ViewEngine.gs (runQAView — אייקון "[ S11 QA ]" בעמודה Q בניהול_מיילים, ומיפוי הגליון) |
+ *          S11_QADialog.html (s11_runSingleCheck, s11_runSingleCheckBatch, qa_applySelectedFixes,
+ *          qa_deleteE17Findings)
  * @functions runQAViewMain, s11_runSingleCheck, s11_runSingleCheckBatch, s11_storeFindings,
- *            _qa_check_E0A, _qa_check_E0B, _qa_check_E34,
- *            qa_getFindings, qa_applySelectedFixes, qa_deleteE17Findings, _qa_scanRow,
- *            _qa_scanAll, _qa_checkRow, _qa_check_E01..._qa_check_E30, _qa_dedupeE11Findings,
- *            _qa_computeDuplicateGroups,
- *            _qa_dedupeE32Findings, _qa_fetchTxtWordCount_E25, _qa_fetchTxtComplexity_E30,
- *            _qa_fetchTxtHeader_E32, _qa_calculateDuplicates_E32, _qa_parseFileSizeToBytes,
- *            _qa_buildSummary, _qa_applyFixes, _qa_validateCol, _qa_loadEventsFileIds,
- *            findAnchorRowAndAuditVerified, _qa_clearStaleUFlag_Task163
- * @changes [v1.46.2] Task #207 — תמיכה בערך Pipeline_Status החדש "חולץ ליומן
- *          אירועים רפואי" (בנוסף לישן, תאימות-לאחור מלאה, ללא מיגרציה כפויה
- *          של נתונים קיימים): (1) QA_VALID_M ו-QA_E13_VALID_M_AFTER_APPROVAL —
- *          נוסף הערך החדש לשני המערכים (מונע false-positive ב-E03/E13).
- *          (2) _qa_check_E0A — needsM מכירה כעת גם בישן וגם בחדש כתקין (38
- *          שורות היסטוריות עם הערך הישן אינן מתוקנות בכפייה); כשתיקון M
- *          באמת נדרש — נכתב הערך החדש. (3) _qa_check_E15 — תנאי ההתאמה מול
- *          יומן_אירועים_רפואי כולל כעת גם את הערך החדש. אומת מול הקוד החי
- *          (diff מדויק, 3 בלוקים) וגם בהרצה חיה: E0A על 33 שורות עם הערך
- *          הישן — כולן זוהו "כבר תקין, נועל" (לא תוקנו בכפייה), כצפוי.
- * @changes [v1.46.1] Task #205 — _qa_loadEventsFileIds: eventsSheet.getRange
- *          (5, 12, lastRow - 4, 1) לקריאת File_ID (היה עמודה 7/G) — עודכן
- *          בעקבות הוספת S_Row (7) ל-COLUMN_MAP.gs (v2.10.0) והזזת File_ID
- *          לעמודה 12 ביומן_אירועים_רפואי. משמש E0A/E15 (זיהוי שורות שכבר
- *          חולצו). אומת מול הגליון החי (Step 5 של Task #205): 0 אי-התאמות
- *          File_ID מול מפת ניהול_מיילים.
- * @changes [v1.46.0] Task #203 — שלוש עבודות משולבות, כותרת אחת:
- *          (1) שינוי שם E00→E0A בכל הקוד (קבוע, QA_CHECK_STEPS,
- *          s11_runSingleCheck, _qa_applyFixes, _qa_check_E0A) — מניעת בלבול
- *          מול E01. (2) E13 שודרגה מ"דגל בלבד" לתיקון פעיל: אותר באג בקוד
- *          S07 (executeS07Classification — לא נערך בסשן זה) שכותב
- *          M="עבר סיווג" ללא תנאי בכל הרצה, כולל על שורות מאושרות — גרם
- *          לרגרסיה על 47 שורות. E13 כעת מזהה שלושה סמני U ("✅ אושר ידנית"
- *          | "נשלח ללמידה" | "⚠️ U=אושר אך M≠מאושר") ומתקנת M ל-"מאושר"
- *          בפועל. אומת: 47/47 שורות תוקנו, ריצה חוזרת = 0 ממצאים. תיקון
- *          שורש מקביל ב-S07 לא בוצע בסשן זה — יטופל בנפרד. (3) נוספה
- *          בדיקה חדשה E0B — נעילה חלקית: לכל שורה עם M∈{מאושר,אומת ידנית}
- *          + TXT_URL קיים + עמודות E,F,G,H,I,J,K,L,M מלאות — הרחבת
- *          _qa_extractRowVars (שדות e,f,g,h,i,j), קבועים
- *          QA_E0B_VALID_M/QA_E0B_LOCK_MARKER, ערך QA_CHECK_STEPS, guard
- *          דו-שכבתי ב-s11_runSingleCheck (E0A נועל הכל כולל את עצמו; E0B
- *          נועל הכל חוץ מ-E0A — כדי ש-E0A ימשיך לתפוס שדרוג עתידי לנעילה
- *          מלאה), פונקציה _qa_check_E0B, case חדש "e0b_lock" ב-
- *          _qa_applyFixes (כותב רק ל-V, col22). שני באגים נתפסו ותוקנו
- *          במהלך בדיקת שטח לפני מסירה: (א) הממצא כלל בטעות col:22 — הפעיל
- *          את _qa_validateCol מול כותרת שורה 4 שהיא בפועל ריקה (לא
- *          "QA_Dismiss_Note" כפי שרשום ב-QA_ALLOWED_COLS) — 61/61 תיקונים
- *          נכשלו בשקט; תוקן בהסרת col מהממצא (כמו e0a_lock, שלא מסתמך על
- *          col=22 לכתיבתו). (ב) _qa_check_E0B לא בדקה תוכן קיים בעמודה V
- *          לפני יצירת ממצא — דרסה 24 הערות QA ידניות קיימות ("נבדק ידנית —
- *          לא רלוונטי (כפול/לוגו-ריק/טקסט-פגום)", הנקראות ע"י E32/E25/E31 למניעת
- *          זיהוי כפילות חוזר); תוקן בהוספת פרמטר qaDismissNote ו-guard
- *          `if (qaDismissNote) return findings;`. 24 הערכים שוחזרו ידנית
- *          בגליון (טקסט מקורי, לפי גיבוי) בעזרת פונקציה חד-פעמית
- *          QA_ONETIME_restoreOverwrittenDismissNotes_Task203 שנוספה ל-
- *          QA_Tests.gs (אימות File_ID+ערך V לפני כתיבה). אומת מלא בגליון
- *          החי: 61 שורות ננעלו-E0B, שחזור 24/24 מדויק, ריצה חוזרת = 0
- *          ממצאים חדשים (גם על נעולות וגם אחרי שחזור). תועלת ביצועים
- *          נלווית: שורה נעולה (E0A/E0B) מדלגת לפני שליפת TXT מ-Drive
- *          בבדיקה הממוזגת E32-E25-E31-E30 — קריאת Drive אחת פחות לכל
- *          שורה נעולה, בכל ריצה עתידית.
- * @changes [v1.45.0] Task #203 — תיקון שורש למניעת כפילות חילוץ (S09) אחרי
- *          אישור חוזר של שורה: (1) בדיקה חדשה E00, ראשונה וחוסמת — לכל
- *          שורה עם ≥1 אירוע ביומן_אירועים_רפואי, מוודאת M="חולץ ליומן
- *          אירועים" + S/T ריקים + N∈{חולץ מלא,חולץ חלקי} (N לא תקין → flag
- *          בלבד, אין נעילה). (2) סמן נעילה חדש נכתב ל-V (QA_Dismiss_Note,
- *          קבוע QA_E00_LOCK_MARKER) — guard חדש בתחילת לולאת השורות
- *          ב-s11_runSingleCheck מדלג על שורה נעולה בכל קוד עתידי (E00
- *          ואילך) עד ביטול ידני (מחיקת האירועים מהיומן). (3) fix type חדש
- *          "e00_lock" ב-_qa_applyFixes. (4) עמודה 22 (QA_Dismiss_Note)
- *          נוספה ל-QA_ALLOWED_COLS. (5) תיקון שורש ל-E14: הוסרו 4 ערכי
- *          "מסמך X" כפולים מ-QA_VALID_L שיצרו סתירה (E14 מעולם לא תפס
- *          אותם, למרות שהתיקון עצמו קיים בקוד). (6) ניקוי QA_VALID_M/
- *          QA_E13_VALID_M_AFTER_APPROVAL: הוסרו 9 ערכים מתים שלא נכתבים
- *          ע"י אף שירות חי ("מחולץ"/"ממתין לאימות"/"אומת ידנית"/"חולץ
- *          לגליונות" + 5 ערכי דור-1). אומת בגליון החי: E00 תפס בדיוק
- *          שורות 6,7,8,9,11 (M שגוי) + 68 (כבר תקין) — 6/6 תואם צפי,
- *          תוקן ונעל בהצלחה, ריצה חוזרת דילגה על השורות הנעולות כמצופה.
- * @changes [v1.44.0] Task #194 — תיקון false-positive ב-E13: הבדיקה השוותה M
- *          רק מול "מאושר"/"אומת ידנית" ולא הכירה את "חולץ ליומן אירועים" —
- *          הסטטוס הסופי הנוכחי מאז שכתוב S09 ל-v2.0.0 (Task #185), שהחליף
- *          את "חולץ לגליונות" הישן. נוסף מערך whitelist חדש
- *          QA_E13_VALID_M_AFTER_APPROVAL (מאושר|אומת ידנית|חולץ ליומן
- *          אירועים); _qa_check_E13 עברה מהשוואת !== לבדיקת indexOf מול
- *          המערך. נבדק ואומת בשטח: הרצת S11 QA על ניהול_מיילים החזירה
- *          0 ממצאים, כולל שורות 6,7,8,9,11 שהיו מסומנות בטעות קודם.
- * @changes [v1.43.0] Task #178 — בדיקת QA חדשה E34: פורמט Doc_Date (K)
- *          לא תקין. נוספו: (1) עמודה 11 ל-QA_ALLOWED_COLS. (2) שדה k
- *          ל-_qa_extractRowVars. (3) _qa_check_E34(v, row) — משווה K מול
- *          COLUMN_MAP._medDate_normalizeDate(K); אם שונה, ממצא fix="write"
- *          שכותב את הערך המנורמל בפועל. (4) חיבור ב-s11_runSingleCheck
- *          (switch case) וב-_qa_checkRow (concat). (5) רישום ב-
- *          QA_CHECK_STEPS. נבדק ואומת בגליון החי — תפס ותיקן בהצלחה
- *          שורות עם פורמט תאריך שגוי (DD.MM.YYYY, שנה דו-ספרתית).
- * @changes [v1.42.0] Task 178 — _qa_check_E32 עברה לקרוא את עמודה V
- *          (QA_Dismiss_Note, rowData[21]) לפני סימון זוג ככפול —
- *          מונע זיהוי חוזר של חשד שבוטל ידנית דרך s08_cancelDuplicateFlag
- *          (R מתנקה במכוון, V מסומן "(כפול)"). תבנית זהה ל-vDismissNew
- *          הקיים ב-_qa_check_E25_E31. הפונקציה מקבלת כעת rowData כפרמטר
- *          נוסף; שני מקומות הקריאה (s11_runSingleCheck, _qa_checkRow)
- *          עודכנו להעביר אותו — שניהם כבר מחזיקים rowData בהיקף.
- *          לא אושש בנתונים חיים (R ריק בכל הגליון נכון לתאריך זה) —
- *          תיקון מונע, ממתין למקרה חי לאימות שטח.
- * @changes [v1.41.0] Task 165 — פתרון מעגל-תיקון-נצחי בקבוצות כפילות
- *          3+ חברים: פונקציית קיבוץ חדשה _qa_computeDuplicateGroups
- *          (Union-Find + עוגן=Capture_Date מוקדם, טיברייק File_ID),
- *          _qa_check_E11_E12 עברה למודל כוכב עם תיקון-עצמי (כל חבר
- *          מצביע ישירות על העוגן, במקום זוגות שדורסים זה את זה),
- *          _qa_dedupeE11Findings הפכה לרשת-ביטחון (לוג אזהרה בלבד —
- *          no-op תחת המודל החדש). write_symmetry לא שונתה — כבר
- *          אגנוסטית לעוגן. אומת בקוד ובשטח (4/4 שורות תוקנו נכון).
+ *            _qa_loadEventsFileIds, qa_getFindings, qa_applySelectedFixes, qa_deleteE17Findings,
+ *            _qa_scanRow, _qa_scanAll, _qa_dedupeE11Findings, _qa_dedupeE32Findings, _qa_extractRowVars,
+ *            _qa_check_E0A, _qa_check_E0B, _qa_check_E01..._qa_check_E09, _qa_check_E26, _qa_check_E10,
+ *            _qa_computeDuplicateGroups, _qa_check_E11_E12, _qa_check_E32, _qa_check_E13, _qa_check_E14,
+ *            _qa_check_E16, _qa_check_E17_E22, _qa_check_E25_E31, _qa_check_E27, _qa_check_E28,
+ *            _qa_check_E30, _qa_check_E34, _qa_checkRow, _qa_parseFileSizeToBytes, _qa_getTxtContent_S11,
+ *            _qa_fetchTxtWordCount_E25, _qa_fetchTxtComplexity_E30, _qa_fetchTxtHeader_E32,
+ *            _qa_calculateDuplicates_E32, _qa_buildSummary, _qa_validateCol, _qa_clearStaleUFlag_Task163,
+ *            _qa_applyFixes, findAnchorRowAndAuditVerified, qa_migrateNotesFromR_Task93,
+ *            qa_migrateNoteColToColumn27_Task130, qa_findOrphanDuplicateRef_Task93
+ * @changes [v1.46.3] Task #292 — ניקוי כותרת
  */
 // ══════════════════════════════════════════════════════════════════
 // קבועים
