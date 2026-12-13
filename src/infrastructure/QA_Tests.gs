@@ -4227,3 +4227,103 @@ function qa280_diagS13() {
     Logger.log(tag + "❌ שגיאה: " + e.message);
   }
 }
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #299 שלב א] תוכנית זמנית — 4 כותרות חדשות (R-U) וולידציה לעמודה G (Mobile)
+// בגליון פרופיל_מטופלים_מטפלים. למחיקה אחרי האימות.
+// qa299_previewPeopleSetup — בודק ומדווח ביומן מה ייכתב, בלי לכתוב.
+// qa299_applyPeopleSetup   — כותב, קורא שוב ומדווח "נכתב ואומת".
+// שמות הכותרות נלקחים מ-SHEETS_MAP (עמודות 18-21) ולא מוקלדים כאן; העיצוב מועתק מכותרת Q.
+// ══════════════════════════════════════════════════════════════════
+const QA299_SHEET          = "פרופיל_מטופלים_מטפלים";
+const QA299_NEW_COLS       = [18, 19, 20, 21];
+const QA299_MOBILE_FORMULA = '=OR(G5="",REGEXMATCH(TO_TEXT(G5),"^05\\d-?\\d{7}$"),REGEXMATCH(TO_TEXT(G5),"^\\+9725\\d{8}$"))';
+const QA299_MOBILE_HELP    = "נייד ישראלי: 05X1234567 או 05X-1234567, או בינלאומי: +9725XXXXXXXX. תא ריק — מותר.";
+
+function qa299_previewPeopleSetup() { _qa299_peopleSetup(true); }
+function qa299_applyPeopleSetup()   { _qa299_peopleSetup(false); }
+
+function _qa299_peopleSetup(previewOnly) {
+  const tag = "[QA299] " + (previewOnly ? "תצוגה מקדימה" : "ביצוע") + " — ";
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(QA299_SHEET);
+    if (!sheet) { Logger.log(tag + "❌ הגליון לא נמצא: " + QA299_SHEET); return; }
+    const cfg       = SHEET_CONFIG[QA299_SHEET];
+    const headerRow = cfg.HEADER_ROW;
+    const firstRow  = cfg.FIRST_DATA_ROW;
+    const lastRow   = sheet.getMaxRows();
+    const defs      = SHEETS_MAP[QA299_SHEET] || [];
+
+    // שמות הכותרות מ-SHEETS_MAP
+    const names = QA299_NEW_COLS.map(function(c) {
+      const d = defs.filter(function(x) { return x.col === c; })[0];
+      return d ? d.name : "";
+    });
+    if (names.indexOf("") !== -1) { Logger.log(tag + "❌ חסרה הגדרה ב-SHEETS_MAP לעמודות 18-21 — עצירה"); return; }
+    const mobileDef = defs.filter(function(x) { return x.col === 7; })[0];
+    if (!mobileDef || mobileDef.name !== "Mobile") { Logger.log(tag + "❌ עמודה 7 ב-SHEETS_MAP אינה Mobile — עצירה"); return; }
+    const gHead = sheet.getRange(headerRow, 7).getValue();
+    if (gHead !== "Mobile") { Logger.log(tag + "❌ בתא G" + headerRow + " כתוב '" + gHead + "' ולא Mobile — עצירה"); return; }
+
+    // 1. כותרות R-U — רק אם התאים ריקים או כבר זהים
+    const firstNew = QA299_NEW_COLS[0];
+    const cur = sheet.getRange(headerRow, firstNew, 1, names.length).getValues()[0];
+    let conflict = false;
+    cur.forEach(function(v, i) {
+      if (v !== "" && v !== names[i]) {
+        conflict = true;
+        Logger.log(tag + "❌ " + sheet.getRange(headerRow, firstNew + i).getA1Notation() + " כבר מכיל '" + v + "'");
+      }
+    });
+    if (conflict) { Logger.log(tag + "עצירה — לא נכתב דבר"); return; }
+    Logger.log(tag + "כותרות: " + names.map(function(n, i) {
+      return sheet.getRange(headerRow, firstNew + i).getA1Notation() + "=" + n; }).join(" | ") +
+      " · עיצוב מכותרת Q" + headerRow + " · שורות " + firstRow + "-" + lastRow + " בעיצוב טקסט");
+
+    // 2. ערכים קיימים בעמודה G — בדיקה מול אותם כללים
+    const re1 = /^05\d-?\d{7}$/, re2 = /^\+9725\d{8}$/;
+    const gVals = sheet.getRange(firstRow, 7, lastRow - firstRow + 1, 1).getDisplayValues();
+    const bad = [];
+    gVals.forEach(function(r, i) {
+      const v = String(r[0]).trim();
+      if (v && !re1.test(v) && !re2.test(v)) bad.push("G" + (firstRow + i) + "='" + v + "'");
+    });
+    Logger.log(tag + "עמודה G: " + (bad.length ? bad.length + " ערכים לא תקינים — " + bad.join(", ") : "אין ערכים לא תקינים"));
+    Logger.log(tag + "ולידציה: G" + firstRow + ":G" + lastRow + " — " + QA299_MOBILE_FORMULA);
+    if (previewOnly) { Logger.log(tag + "✅ סוף התצוגה המקדימה — לא נכתב דבר"); return; }
+    if (bad.length) { Logger.log(tag + "⛔ יש ערכים לא תקינים בעמודה G — לתקן ידנית לפני הביצוע. לא נכתב דבר"); return; }
+
+    // 3. כתיבה
+    const headRange = sheet.getRange(headerRow, firstNew, 1, names.length);
+    sheet.getRange(headerRow, 17).copyTo(headRange, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    headRange.setValues([names]);
+    sheet.getRange(firstRow, firstNew, lastRow - firstRow + 1, names.length).setNumberFormat("@");
+    sheet.setColumnWidths(firstNew, 3, 220);
+    sheet.setColumnWidth(firstNew + 3, 130);
+    const rule = SpreadsheetApp.newDataValidation()
+      .requireFormulaSatisfied(QA299_MOBILE_FORMULA)
+      .setAllowInvalid(false)
+      .setHelpText(QA299_MOBILE_HELP)
+      .build();
+    sheet.getRange(firstRow, 7, lastRow - firstRow + 1, 1).setDataValidation(rule);
+    SpreadsheetApp.flush();
+
+    // 4. קריאה חוזרת
+    const back   = sheet.getRange(headerRow, firstNew, 1, names.length).getValues()[0];
+    const headOk = back.every(function(v, i) { return v === names[i]; });
+    const fmtOk  = sheet.getRange(firstRow, firstNew, 1, names.length).getNumberFormats()[0]
+                     .every(function(f) { return f === "@"; });
+    const dv     = sheet.getRange(firstRow, 7).getDataValidation();
+    const dvLast = sheet.getRange(lastRow, 7).getDataValidation();
+    const dvFormula = dv ? String(dv.getCriteriaValues()[0]) : "";
+    const dvOk = !!dv && !!dvLast &&
+                 dv.getCriteriaType() === SpreadsheetApp.DataValidationCriteria.CUSTOM_FORMULA &&
+                 dvFormula.replace(/\s/g, "") === QA299_MOBILE_FORMULA.replace(/\s/g, "") && !dv.getAllowInvalid();
+    Logger.log(tag + "קריאה חוזרת — כותרות: " + (headOk ? "✅" : "❌ " + back.join(" | ")) +
+      " | עיצוב טקסט: " + (fmtOk ? "✅" : "❌") +
+      " | ולידציה: " + (dvOk ? "✅" : "❌ נקרא: " + dvFormula));
+    Logger.log(tag + (headOk && fmtOk && dvOk ? "✅ נכתב ואומת" : "❌ נמצא הבדל — לבדוק"));
+  } catch (e) {
+    Logger.log(tag + "❌ שגיאה: " + e.message);
+  }
+}
