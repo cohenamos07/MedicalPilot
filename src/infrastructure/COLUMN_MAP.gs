@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — COLUMN_MAP.gs
- * @version 2.27.0 | @updated 12/12/2026 20:26 | @service COLUMN_MAP
+ * @version 2.28.0 | @updated 13/12/2026 21:13 | @service COLUMN_MAP
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/COLUMN_MAP.gs
  * @description מאגר עמודות מרכזי — Single Source of Truth לכל גיליוני המערכת: SHEET_CONFIG (שורות כותרת,
  *          שורת נתונים ראשונה, קבוצה, עמודות מקובעות), SHEETS_MAP (שם, מספר, אזור, כותבים, קוראים, ערכים
@@ -8,7 +8,7 @@
  * @impacts גיליונות (מספר עמודות): ניהול_מיילים (27), ניהול_מיילים_ארכיון (27), יומן_אירועים_רפואי (13),
  *          יומן_מצב_רפואי (32), תרופות_קבועות (19), בדיקות_דם (19), בדיקות_גנטיות (17),
  *          הנחיות_רפואיות_ומשימות (13), דוגמאות_למידה (8), דוגמאות_למידה_S10 (11), מנהל_משאבים (11 — לא
- *          ב-SHEET_CONFIG עד #291), מסנכרן_קבצים (15), פרופיל_מטופלים_מטפלים (17), ניהול_משימות (SHEET_CONFIG
+ *          ב-SHEET_CONFIG עד #291), מסנכרן_קבצים (15), פרופיל_מטופלים_מטפלים (21), ניהול_משימות (SHEET_CONFIG
  *          בלבד), מיפוי_קודים (98: בלוקים צמודים A-CM, רזרבה AN-AZ ו-CN, טווחי_ייחוס CO-CT).
  *          תלויים ישירים: S03 (A-H), S05 (M,O,P,R,S,T), S06 (M,O,P,Q,S,T,X,Y,Z), S07 (I,J,K,L,M,N,Q,R,S,T),
  *          S08 (I,J,K,L,M,U), S09 (יומן_אירועים_רפואי, גליון S10), S13 (5 גליונות היעד), S15 / S16 / S17
@@ -22,12 +22,12 @@
  * @callers System_Doc_Builder (buildSheetFromMap, buildMedicalEventsSheet), ViewEngine (restoreHeaders,
  *          setupSheetStructure — GROUP / FROZEN_ROWS / FROZEN_COLS, אייקונים, מצב הוספה H/I), כל שירותי
  *          ה-Pipeline, S15_EnrichCatalog (SHEET_CONFIG — גליונות היעד ובלוקי הקטלוג), S17_InfographicApp
- *          (פרופיל_מטופלים_מטפלים, שיוך_איברים, טווחי_ייחוס), QA_Tests (תוכניות זמניות)
+ *          (פרופיל_מטופלים_מטפלים — כולל קישורי ההפצה R-U מ-Task #299, שיוך_איברים, טווחי_ייחוס), QA_Tests (תוכניות זמניות)
  * @functions SHEET_CONFIG, SHEETS_MAP, SHEETS_DEFAULT_DATA,
  *            insertEditorGitLinesColumns, printSheetMap, printColumnDetail,
  *            restoreHeaders, checkWritePermissions, buildSheetFromMap,
  *            buildDevSyncSheet, _promptSheetName, _colToLetter, _letterToCol, _medDate_normalizeDate
- * @changes     [v2.27.0] Task #294 (+ #292) — בלוק טווחי_ייחוס CO-CT במיפוי_קודים, ניקוי כותרת
+ * @changes     [v2.28.0] Task #299 — 4 עמודות קישורי הפצה (R-U) בפרופיל_מטופלים_מטפלים, ערכי Mobile (ישראלי / חו״ל)
  */
 // ══════════════════════════════════════════════════════════════════
 // תיעוד — מבנה עמודות גליון ניהול_מיילים
@@ -616,7 +616,7 @@ const SHEETS_MAP = {
     { col: 4,  name: "Sex",          zone: "תוכן", writers: ["עמוס"],        readers: ["S17"], values: "M|F",                           notes: "[Task #296] (היה Patient_Sex) מטופל בלבד — קובע את דמות הגוף בתצוגה. ריק = לא תועד" },
     { col: 5,  name: "Birth_Year",   zone: "תוכן", writers: ["עמוס"],        readers: ["S17"], values: "שנה בת 4 ספרות (YYYY)",         notes: "[Task #296] מטופל בלבד — הגיל מחושב בתצוגה. ריק = לא תועד" },
     { col: 6,  name: "Email",        zone: "תוכן", writers: ["עמוס"],        readers: ["S17"], values: "כתובת אימייל",                  notes: "[Task #296] מטפל / בן משפחה — נמען הטיוטה בג'ימייל. ריק = לא ניתן לשלוח" },
-    { col: 7,  name: "Mobile",       zone: "תוכן", writers: ["עמוס"],        readers: [],      values: "מספר בינלאומי (+972…)",         notes: "[Task #296] מטפל / בן משפחה — לשליחה בווטסאפ בעתיד (#297). עמודה בעיצוב טקסט" },
+    { col: 7,  name: "Mobile",       zone: "תוכן", writers: ["עמוס"],        readers: ["S17"], values: "05X1234567 | 05X-1234567 | נייד בחו\"ל: קידומת מדינה ומספר, ספרות בלבד, בלי + (למשל 12125551234)", notes: "[Task #296] מטפל / בן משפחה — לשליחה בווטסאפ. עמודה בעיצוב טקסט (שומר על ה-0 המוביל). [Task #299] ולידציה בגליון (G5:G998) דוחה פורמט אחר; \"+\" בתחילת הקלדה הופך לנוסחה — להקליד בלי +. S17 ממיר 05X ל-972, ומספר בחו\"ל נשלח כמו שהוא, לקישור wa.me" },
     { col: 8,  name: "Specialties",  zone: "תוכן", writers: ["עמוס"],        readers: ["S17"], values: "שמות התמחויות מבלוק התמחות (מיפוי_קודים K5:K24), מופרדים בפסיק", notes: "[Task #296] מטפל — בחירה מרובה. ההתמחות הראשונה קובעת את סינון הפתיחה בקובץ שנשלח; S17 ממיר שם לקוד SPEC" },
     { col: 9,  name: "Body_Systems", zone: "תוכן", writers: ["עמוס"],        readers: ["S17"], values: "שמות 15 מערכות הגוף (SYS00-SYS14 בבלוק איברים A-D), מופרדים בפסיק", notes: "[Task #296] מטפל — בחירה מרובה. לסינון וחיפוש בגליון; שימוש בתצוגה — בעתיד" },
     { col: 10, name: "Institution",  zone: "תוכן", writers: ["עמוס"],        readers: [],      values: "טקסט חופשי",                    notes: "[Task #296] מטפל — מרפאה / מוסד / קליניקה פרטית" },
@@ -626,7 +626,12 @@ const SHEETS_MAP = {
     { col: 14, name: "Last_Sent",    zone: "טכני", writers: ["עמוס", "S17"], readers: [],      values: "DD/MM/YYYY HH:mm · שם הקובץ",   notes: "[Task #296] נכתב ע\"י S17 אחרי יצירת טיוטה — מה הנמען קיבל ומתי" },
     { col: 15, name: "Data_Source",  zone: "טכני", writers: ["עמוס"],        readers: ["S17"], values: "ידני|חולץ|הדגמה",               notes: "[Task #296] מקור הנתון. הדגמה = ערך לא אמיתי לצורכי POC; מסומן בתצוגה (מטופל)" },
     { col: 16, name: "Updated_Date", zone: "טכני", writers: ["עמוס"],        readers: [],      values: "תאריך DD/MM/YYYY",              notes: "[Task #296] תאריך העדכון האחרון של השורה" },
-    { col: 17, name: "Notes",        zone: "טכני", writers: ["עמוס"],        readers: [],      values: "טקסט חופשי",                    notes: "[Task #296] הערות" }
+    { col: 17, name: "Notes",        zone: "טכני", writers: ["עמוס"],        readers: [],      values: "טקסט חופשי",                    notes: "[Task #296] הערות" },
+    // [Task #299] קישורי ההפצה — נכתבים ע"י S17 ב"עדכן אינפוגרפיקה" לכל נמען פעיל עם מזהה תקין; לא להזין ידנית
+    { col: 18, name: "Viewer_Link",   zone: "טכני", writers: ["S17"], readers: [],      values: "כתובת הפריסה של פרויקט הצפייה + ?p=Person_ID", notes: "[Task #299] הקישור החי של הנמען — קבוע כל עוד הפריסה והמזהה לא משתנים. כניסה בקוד או בכפתור מהמייל" },
+    { col: 19, name: "Owner_Link",    zone: "טכני", writers: ["S17"], readers: [],      values: "כתובת הפריסה + מפתח סודי של עמוס", notes: "[Task #299] שורת המטופל בלבד — פתיחה בלי קוד, לא לשליחה. המפתח נוצר פעם אחת ונשמר; ניתן להחלפה" },
+    { col: 20, name: "WhatsApp_Link", zone: "טכני", writers: ["S17"], readers: [],      values: "https://wa.me/972… + הודעה מוכנה", notes: "[Task #299] רק לנמען עם נייד תקין בעמודה G — לחיצה פותחת ווטסאפ במחשב עם הודעה וקישור; עמוס לוחץ שלח" },
+    { col: 21, name: "Link_Updated",  zone: "טכני", writers: ["S17"], readers: [],      values: "DD/MM/YYYY HH:mm", notes: "[Task #299] מועד העדכון האחרון של העותק לצפייה ושל הקישורים בשורה" }
   ]
 
 };
