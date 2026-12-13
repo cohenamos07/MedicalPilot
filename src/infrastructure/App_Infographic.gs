@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   MedicalPilot — App_Infographic.html
-  @version     1.11.0 | @updated 12/12/2026 20:23 | @service S17
+  @version     1.12.0 | @updated 13/12/2026 20:20 | @service S17
   @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/App_Infographic.html
   @description דף התצוגה של יישום האינפוגרפיקה לרופא (Task #260). מקבל את כל הנתונים מ-S17 כ-JSON ובונה
                את התצוגה מהקודים בלבד — לא מוצג טקסט חופשי מהגליון. שבע לשוניות:
@@ -20,6 +20,9 @@
                פס פרופיל מטופל (מין וגיל) בכל הלשוניות; ✓ = אומת מול המסמך. קובץ לנמען — פתיחה בהיסטוריה
                לפי ההתמחות, בלי קישורי מקור, פס "חדש כאן? ← מדריך". מסך צר מ-600 פיקסלים — התאמה לטלפון
                (CSS בלבד). טקסט שאינו מונח מקצועי — בעברית; מונחים וקיצורים מקצועיים — באנגלית.
+               פס עליון: "→ חזרה" (מחסנית צילומי מצב — צעד אחד אחורה) ו"📅 טווח" (חלון זמן להיסטוריה, מעבדה
+               ובדיקות: שנה / 3 / 5 / הכול, מעלית שנים עם צפיפות, ידיות, שדות חודש ושנה). רשומה בלי תאריך — בכל
+               טווח, בסימון סגול. קו מגמה לפי ציר זמן אמיתי; תג "ישן" לתוצאה אחרונה מעל 12 חודשים.
   @impacts     תצוגה בלבד — אינו כותב לשום גליון. מקבל dataJson מ-s17_renderPage (S17_InfographicApp.gs):
                records (כולל secondary, itemStatus, relation), docs, icons, hostMode (web/dialog), requested
                (found/lab/gen/missing), requestedKey, specialties, specialtyFilter, lab (tests עם organ,
@@ -37,8 +40,13 @@
                isHxRec | IPS_HX_DOMAINS | hxItemHtml | hxTileHtml | RESOLVED_STATUS | isResolved | statusChip |
                PROB_ZONES | probRowHtml | probHtml | vmark | insIconHtml | notDocText | btileHtml | isActiveHx |
                isPastHx | bindTileToggles | histSummaryHtml | vitalsTileHtml | procTileHtml | probGroups |
-               bodyMark | GUIDE | renderGuide | hideGuideBar
-  @changes     [v1.11.0] Task #294 (+ #292) — הוסרה הטבלה הזמנית VITAL_REF (עברה ל-S17), ניקוי כותרת
+               bodyMark | GUIDE | renderGuide | hideGuideBar |
+               navSnap | navKey | navTrack | navBack | hasVal | rangeActive | isUndated | inRange | undatedChip |
+               labTestsView | rangeYears | fmtMonth | rangeLabel | updateRangeBtn | rangeLastMonth | rangeDraftValid |
+               rangeSet | rangeQuick | rangeApply | rangeSetYear | rangeOpen | rangeClose | rangeIsOpen |
+               rangeYearsHtml | rangeOptsHtml | rangeSyncFields | rangeRedrawYears | rangeDrawPop | rangeExempt |
+               isOldPoint | oldChip
+  @changes     [v1.12.0] Task #295 — ניווט אחורה, חלון זמן, קו מגמה לפי זמן, "ישן" ו"ללא תאריך", מדריך
 -->
 <html dir="rtl" lang="he">
 <head>
@@ -58,7 +66,35 @@
   .nav select { flex: 1; min-width: 150px; padding: 7px 8px; border: 1px solid #c9d3d8;
                 border-radius: 8px; font-size: 14px; background: #fff; }
   .nav .count { color: #5b6b73; font-size: 13px; min-width: 52px; text-align: center; }
-  .nav .exit { background: #1f2a30; color: #fff; border-color: #1f2a30; }
+  .nav .exit { background: #1f2a30; color: #fff; border-color: #1f2a30; margin-inline-start: auto; }
+  .nav #btnBack { margin-inline-end: 24px; }   /* [Task #295] מרווח קבוע מכפתור היציאה — גם כשרשימת המסמכים תופסת את הרוחב */
+  /* [Task #295 שלב 2] חלון זמן — כפתור, חלון, מעלית שנים; "ללא תאריך" בסגול */
+  .nav #btnRange.on { background: #e3f0fb; border-color: #1565c0; color: #0d47a1; font-weight: 700; }
+  .rpop { position: absolute; z-index: 50; width: 350px; background: #fff; border: 1px solid #c9d3d8; border-radius: 10px;
+          box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 10px 12px; font-size: 14px; direction: rtl; }
+  .rpop .rhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .rpop .x { cursor: pointer; color: #5b6b73; padding: 0 4px; }
+  .rpop button { border: 1px solid #c9d3d8; background: #fff; border-radius: 8px; padding: 5px 10px; font-size: 14px; cursor: pointer; }
+  .rpop button:disabled { opacity: .4; cursor: default; }
+  .rpop .rquick { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+  .rpop .rhint, .rpop .rnote { color: #78909c; font-size: 12px; margin: 4px 0; }
+  .rpop .ryears { max-height: 45vh; overflow-y: auto; border: 1px solid #e3e9ec; border-radius: 8px; user-select: none; }
+  .rpop .ryr { display: grid; grid-template-columns: 46px 1fr 30px 92px; align-items: center; gap: 6px;
+               padding: 3px 6px; cursor: pointer; border-bottom: 1px solid #f1f4f5; }
+  .rpop .ryr.in { background: #e3f0fb; }
+  .rpop .ryr .yl { font-weight: 700; color: #36464e; }
+  .rpop .ryr .yb { height: 8px; background: #eef2f4; border-radius: 4px; overflow: hidden; direction: ltr; }
+  .rpop .ryr .yb i { display: block; height: 100%; background: #90a4ae; }
+  .rpop .ryr .yn { color: #78909c; font-size: 12px; text-align: center; }
+  .rpop .ryr .yh { display: flex; gap: 4px; justify-content: flex-end; }
+  .rpop .rh { background: #1565c0; color: #fff; border-radius: 6px; padding: 1px 6px; font-size: 12px; cursor: grab; touch-action: none; }
+  .rpop .rfields { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+  .rpop .rfields select { padding: 3px 4px; border: 1px solid #c9d3d8; border-radius: 6px; font-size: 14px; }
+  .rpop .rwarn { color: #d32f2f; font-size: 13px; margin-top: 4px; }
+  .rpop .ract { display: flex; gap: 8px; margin-top: 8px; }
+  .rpop #rApply { background: #1565c0; color: #fff; border-color: #1565c0; }
+  .chip.undated { background: #f3e5f5; border-color: #7b1fa2; color: #6a1b9a; font-size: 12px; }
+  .gmark.undated .ic { outline: 2px dashed #7b1fa2; outline-offset: 2px; }
   .notice { background: #fff9db; border: 1px solid #f2c400; border-radius: 8px; padding: 6px 12px;
             margin-bottom: 8px; font-size: 14px; color: #5b4a00; }
 
@@ -140,7 +176,9 @@
   .tabs { display: inline-flex; border: 1px solid #c9d3d8; border-radius: 8px; overflow: hidden; }
   .tabs button { border: none !important; border-radius: 0 !important; background: #fff; }
   .tabs button.active { background: #00828e; color: #fff; font-weight: 700; }
-  .docnav { display: contents; }
+  /* [Task #295 שלב 3] שורת המסמכים (לשונית אירוע) — שורה שנייה ברוחב מלא, כדי שכל הכפתורים יישארו בשורה הראשונה */
+  .docnav { display: flex; align-items: center; gap: 8px; order: 10; flex-basis: 100%; }
+  .chip.old { background: #eceff1; border-color: #90a4ae; color: #546e7a; font-size: 11px; padding: 0 5px; }
   .docnav.hidden { display: none; }
   .backlink { font-size: 13px; color: #00828e; cursor: pointer; text-decoration: underline; }
 
@@ -485,6 +523,8 @@
       <span class="count" id="docCount" dir="ltr"></span>
       <button id="btnNext" type="button">הבא ‹</button>
     </span>
+    <button id="btnRange" type="button" title="חלון זמן — היסטוריה, מעבדה ובדיקות">📅 טווח: הכול</button>   <!-- [Task #295 שלב 2] -->
+    <button id="btnBack" type="button" disabled title="חזרה למסך הקודם">→ חזרה</button>   <!-- [Task #295] -->
     <button id="btnExit" type="button" class="exit" style="display:none">✕ סגור וחזרה לגליון</button>
   </div>
   <div class="notice" id="notice" style="display:none"></div>
@@ -551,7 +591,8 @@ var state = { mode: "event", filterType: "system", filterValue: "ALL", selectedG
               labPanel: "", labAbnormalOnly: false, labOpen: null, labHighlight: "",
               labBody: true, labOrgan: "",
               nowExp: "", nowOpen: { VIT: true },
-              genPanel: "", genElevatedOnly: false, genHighlight: "" };
+              genPanel: "", genElevatedOnly: false, genHighlight: "",
+              rangeFrom: null, rangeTo: null };   // [Task #295 שלב 2] חלון זמן — null = בלי גבול
 var BACKGROUND_CERTAINTY = "CRT4";   // מחלת רקע — פס נפרד בציר הזמן
 var SEV_COLOR = { SEV5: "#2e9d4a", SEV0: "#f2c500", SEV1: "#ea6a00", SEV2: "#d32f2f",
                   SEV3: "#d32f2f", SEV4: "#9aa6ab" };
@@ -695,7 +736,8 @@ function render() {
   else if (state.mode === "gen") renderGen(card);
   else if (state.mode === "tests") renderTests(card);
   else renderEvent(card);
-} 
+  navTrack();   // [Task #295] רישום צעד לניווט אחורה — אחרי הציור, כדי לכלול ברירות מחדל של הלשונית
+}
 
 function renderEvent(card) {
   var doc  = DATA.docs[docIndex];
@@ -783,10 +825,17 @@ function matchesFilter(r) {
          (rule.dx || []).indexOf(r.diagnosis.code) !== -1;
 }
 
+// [Task #295 שלב 2] לא מסונן לפי חלון הזמן לעולם: אלרגיה/תגובה (A7*) ואיבר שהוסר או הוסר חלקית (OST1/OST2)
+function rangeExempt(r) {
+  return /^A7/.test(r.eventCode || "") || r.stateCode === "OST1" || r.stateCode === "OST2";
+}
+
 function filteredIndexes() {
   var out = [];
   // [Task #271 ב1] שורות היסטוריה ורקע (A9) — לא על הדמות, לא בציר הזמן ולא בפס הרקע
-  DATA.records.forEach(function(r, i) { if (!isHxRec(r) && matchesFilter(r)) out.push(i); });
+  DATA.records.forEach(function(r, i) {
+    if (!isHxRec(r) && matchesFilter(r) && (rangeExempt(r) || inRange(r.eventTs))) out.push(i);
+  });
   return out;
 }
 
@@ -843,7 +892,9 @@ function groupMarkHtml(g, style) {
     var rRes = isResolved(r), wRes = isResolved(worst);
     if (!worst || (wRes && !rRes) || (rRes === wRes && sevRank(r.severity.code) > sevRank(worst.severity.code))) worst = r;
   });
-  return '<div class="marker gmark' + (state.selectedGroup === g.key ? " sel" : "") +
+  // [Task #295 שלב 2] בקבוצה יש רשומה בלי תאריך — מסגרת סגולה מקווקוות
+  var undated = g.items.some(function(i) { return isUndated(DATA.records[i].eventTs); });
+  return '<div class="marker gmark' + (state.selectedGroup === g.key ? " sel" : "") + (undated ? " undated" : "") +
     '" data-key="' + esc(g.key) + '"' + (style ? ' style="' + style + '"' : '') + '>' +
     iconBox(worst, "onbody") +
     (g.items.length > 1 ? '<span class="cnt">' + g.items.length + '</span>' : '') + '</div>';
@@ -860,7 +911,7 @@ function recListHtml(title, indexes) {
     return '<div class="rec' + (isResolved(r) ? " resolved" : "") + '" data-i="' + i + '">' +
       '<span class="dot" style="background:' + sevColor(r.severity.code) + '"></span>' +
       '<span class="ri">' + (iconImg(r.organ.code) || iconImg(r.systemCode)) + '</span>' +
-      '<span class="d">' + esc(dotDate(r.eventDate)) + '</span>' +
+      '<span class="d">' + (isUndated(r.eventTs) ? undatedChip() : esc(dotDate(r.eventDate))) + '</span>' +
       '<span class="a">' + esc(eventAbbr(r.eventCode)) + '</span>' +
       '<span>' + esc(r.findingTerm || r.organ.code || r.systemCode || "") + '</span>' +
       sideChip(r.sideCode) + statusChip(r) + vmark(r.verified) + '</div>';
@@ -871,10 +922,19 @@ function recListHtml(title, indexes) {
 function timelineHtml(indexes) {
   var events = indexes.filter(function(i) {
     var r = DATA.records[i];
-    return r.eventTs && r.certainty.code !== BACKGROUND_CERTAINTY;
+    // [Task #295 שלב 2] על הציר — רק אירועים בחלון הזמן (גם אלרגיה ואיבר שהוסר, שמוצגים על הדמות בכל טווח)
+    return r.eventTs && r.certainty.code !== BACKGROUND_CERTAINTY && inRange(r.eventTs);
   });
   var background = indexes.filter(function(i) { return DATA.records[i].certainty.code === BACKGROUND_CERTAINTY; });
-  if (!events.length && !background.length) return '<div class="timeline"><div class="empty">אין אירועים מתוארכים</div></div>';
+  // [Task #295 שלב 2] רשומות בלי תאריך — אין להן מקום על הציר; מספרן מוצג בקצה הציר
+  var undatedN = indexes.filter(function(i) {
+    var r = DATA.records[i];
+    return isUndated(r.eventTs) && r.certainty.code !== BACKGROUND_CERTAINTY;
+  }).length;
+  var undatedTxt = undatedN ? '<text x="30" y="16" font-size="13" fill="#7b1fa2" direction="rtl" text-anchor="end">ללא תאריך (' + undatedN + ')</text>' : '';
+  if (!events.length && !background.length) {
+    return '<div class="timeline"><div class="empty">אין אירועים מתוארכים' + (undatedN ? ' · ללא תאריך (' + undatedN + ')' : '') + '</div></div>';
+  }
   var W = 1000, X0 = 30, X1 = 940;
   var ts = events.map(function(i) { return DATA.records[i].eventTs; });
   var minY = new Date(ts.length ? Math.min.apply(null, ts) : Date.now()).getFullYear();
@@ -885,7 +945,7 @@ function timelineHtml(indexes) {
   var svg = '<svg viewBox="0 0 ' + W + ' 96" xmlns="http://www.w3.org/2000/svg">' +
     '<line x1="' + X0 + '" y1="40" x2="' + (X1 + 30) + '" y2="40" stroke="#90a4ae" stroke-width="2"/>' +
     '<path d="M' + (X1 + 30) + ' 34 L' + (X1 + 42) + ' 40 L' + (X1 + 30) + ' 46 Z" fill="#90a4ae"/>' +
-    '<text x="' + (X1 + 50) + '" y="45" font-size="16" fill="#5b6b73" font-style="italic">t</text>';
+    '<text x="' + (X1 + 50) + '" y="45" font-size="16" fill="#5b6b73" font-style="italic">t</text>' + undatedTxt;
   for (var y = minY; y <= maxY; y += step) {
     var x = xOf(new Date(y, 0, 1).getTime());
     svg += '<line x1="' + x + '" y1="34" x2="' + x + '" y2="46" stroke="#90a4ae"/>' +
@@ -931,7 +991,7 @@ function labMatchesFilter(t) {
   return (rule.systems || []).indexOf(sys) !== -1;
 }
 function labLayerTests() {
-  return ((DATA.lab || {}).tests || []).filter(function(t) {
+  return labTestsView().filter(function(t) {   // [Task #295 שלב 2] בחלון הזמן
     return t.points.length && isAbnormal(lastPoint(t)) && labMatchesFilter(t);
   });
 }
@@ -1116,10 +1176,24 @@ function lastPoint(t) { return t.points[t.points.length - 1]; }
 function isAbnormal(p) { return p && (p.flag === "H" || p.flag === "L" || p.flag === "A"); }
 function fmtNum(v) { return (v === null || v === undefined) ? "" : String(Math.round(v * 100) / 100); }
 
-// קו מגמה: נקודות הזמן לפי סדר, רקע ירוק בגובה הטווח התקין האחרון
+// [Task #295 שלב 3] "ישן" — התוצאה האחרונה נמדדה לפני יותר מ-12 חודשים (לפי היום, לא לפי הטווח)
+function isOldPoint(p) {
+  if (!p || isUndated(p.ts)) return false;
+  var d = new Date();
+  return p.ts < new Date(d.getFullYear() - 1, d.getMonth(), d.getDate()).getTime();
+}
+function oldChip(p) {
+  return '<span class="chip old" title="התוצאה האחרונה: ' + esc(dotDate(p.date)) + ' — לפני יותר מ-12 חודשים">ישן</span>';
+}
+
+// קו מגמה: [Task #295 שלב 3] מיקום אופקי לפי התאריך (ציר זמן אמיתי). נקודה בלי תאריך — בקצה, עיגול סגול,
+// בלי חיבור לקו. רקע ירוק בגובה הטווח התקין האחרון. בגרף המפורט — תוויות תאריך וערך צפופות מדי מדלגות
+// (העדיפות לנקודות החדשות).
 function trendSvg(t, W, H, withAxis, hlFile) {
   var pts = t.points.filter(function(p) { return p.v !== null; });
   if (!pts.length) return '<svg viewBox="0 0 ' + W + ' ' + H + '"></svg>';
+  var dated = pts.filter(function(p) { return !isUndated(p.ts); });
+  var undated = pts.filter(function(p) { return isUndated(p.ts); });
   var last = lastPoint(t);
   var vals = pts.map(function(p) { return p.v; });
   if (last.low !== null) vals.push(last.low);
@@ -1128,26 +1202,54 @@ function trendSvg(t, W, H, withAxis, hlFile) {
   if (mx === mn) { mx += 1; mn -= 1; }
   var pad = withAxis ? 44 : 6, top = withAxis ? 26 : 4, bot = withAxis ? 22 : 4;
   function yOf(v) { return top + (mx - v) / (mx - mn) * (H - top - bot); }
-  function xOf(k) { return pts.length === 1 ? W / 2 : pad + k * (W - 2 * pad) / (pts.length - 1); }
+  var tss = dated.map(function(p) { return p.ts; });
+  var tMin = tss.length ? Math.min.apply(null, tss) : 0, tMax = tss.length ? Math.max.apply(null, tss) : 0;
+  var gap = withAxis ? 70 : 8;                              // מרווח לנקודות בלי תאריך בקצה הימני
+  var xEnd = undated.length ? W - pad - gap * undated.length : W - pad;
+  function xOfPt(p) {
+    var u = undated.indexOf(p);
+    if (u !== -1) return W - pad - gap * (undated.length - 1 - u);
+    return tMax === tMin ? (dated.length && !undated.length ? W / 2 : pad) : pad + (p.ts - tMin) / (tMax - tMin) * (xEnd - pad);
+  }
   var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
   if (last.low !== null || last.high !== null) {
     var y1 = yOf(last.high !== null ? last.high : mx), y2 = yOf(last.low !== null ? last.low : mn);
     svg += '<rect x="0" y="' + y1.toFixed(1) + '" width="' + W + '" height="' + Math.max(1, y2 - y1).toFixed(1) +
            '" fill="#e9f6ec"/>';
   }
-  svg += '<polyline fill="none" stroke="#90a4ae" stroke-width="1.5" points="' +
-         pts.map(function(p, k) { return xOf(k).toFixed(1) + "," + yOf(p.v).toFixed(1); }).join(" ") + '"/>';
+  if (dated.length > 1) {
+    svg += '<polyline fill="none" stroke="#90a4ae" stroke-width="1.5" points="' +
+           dated.map(function(p) { return xOfPt(p).toFixed(1) + "," + yOf(p.v).toFixed(1); }).join(" ") + '"/>';
+  }
+  // תוויות (בגרף המפורט): מהחדשה לישנה — תווית שצפופה מדי לתווית שכבר הוצבה מדלגת
+  var showDate = {}, showVal = {};
+  if (withAxis) {
+    var keptD = [], keptV = [];
+    var order = undated.map(function(p) { return pts.indexOf(p); });   // קודם נקודות בלי תאריך, אחר כך מהחדשה לישנה
+    for (var j = pts.length - 1; j >= 0; j--) if (order.indexOf(j) === -1) order.push(j);
+    order.forEach(function(k) {
+      var x = xOfPt(pts[k]), y = yOf(pts[k].v);
+      if (keptD.every(function(d) { return Math.abs(d - x) >= 64; })) { showDate[k] = true; keptD.push(x); }
+      if (keptV.every(function(v) { return Math.abs(v[0] - x) >= 30 || Math.abs(v[1] - y) >= 14; })) { showVal[k] = true; keptV.push([x, y]); }
+    });
+  }
   pts.forEach(function(p, k) {
     var hl = hlFile && p.file === hlFile;
-    svg += '<circle cx="' + xOf(k).toFixed(1) + '" cy="' + yOf(p.v).toFixed(1) + '" r="' + (withAxis ? 5 : 3.2) +
+    var nd = isUndated(p.ts);
+    var x = xOfPt(p).toFixed(1);
+    svg += '<circle cx="' + x + '" cy="' + yOf(p.v).toFixed(1) + '" r="' + (withAxis ? 5 : 3.2) +
       '" fill="' + (FLAG_COLOR[p.flag] || "#9aa6ab") + '"' +
-      (hl ? ' stroke="#1f2a30" stroke-width="2"' : '') + '><title>' +
-      esc(dotDate(p.date) + " · " + fmtNum(p.v) + " " + (t.unit || "")) + '</title></circle>';
+      (hl ? ' stroke="#1f2a30" stroke-width="2"' : nd ? ' stroke="#7b1fa2" stroke-width="2" stroke-dasharray="2 1.5"' : '') + '><title>' +
+      esc((nd ? "ללא תאריך" : dotDate(p.date)) + " · " + fmtNum(p.v) + " " + (t.unit || "")) + '</title></circle>';
     if (withAxis) {
-      svg += '<text x="' + xOf(k).toFixed(1) + '" y="' + (yOf(p.v) - 9).toFixed(1) + '" font-size="11" text-anchor="middle" fill="#36464e">' +
-             esc(fmtNum(p.v)) + '</text>' +
-             '<text x="' + xOf(k).toFixed(1) + '" y="' + (H - 6) + '" font-size="11" text-anchor="middle" fill="#78909c">' +
-             esc(dotDate(p.date)) + '</text>';
+      if (showVal[k]) {
+        svg += '<text x="' + x + '" y="' + (yOf(p.v) - 9).toFixed(1) + '" font-size="11" text-anchor="middle" fill="#36464e">' +
+               esc(fmtNum(p.v)) + '</text>';
+      }
+      if (showDate[k]) {
+        svg += '<text x="' + x + '" y="' + (H - 6) + '" font-size="11" text-anchor="middle" fill="' + (nd ? "#7b1fa2" : "#78909c") + '">' +
+               esc(nd ? "ללא תאריך" : dotDate(p.date)) + '</text>';
+      }
     }
   });
   return svg + '</svg>';
@@ -1166,7 +1268,8 @@ function hasFile(t, file) {
 // הרשימה מצטמצמת לבדיקות האיבר, קו מקווקו לאיברי הייחוס; בדיקה אחת — הגרף המפורט נפתח מיד.
 // סינון המערכות/התמחויות של לשונית היסטוריה לא חל כאן.
 function renderLab(card) {
-  var lab = DATA.lab || { tests: [] };
+  var lab = { tests: labTestsView() };   // [Task #295 שלב 2] הבדיקות בחלון הזמן (בלי טווח — הכול)
+  if (!lab.tests.length && rangeActive()) { card.innerHTML = '<div class="empty">אין בדיקות מעבדה בטווח הנבחר</div>'; return; }
   var present = {};
   lab.tests.forEach(function(t) { present[t.panel] = true; });
   var panels = PANEL_ORDER.filter(function(c) { return present[c]; });
@@ -1175,6 +1278,7 @@ function renderLab(card) {
   function panelTests(pc) { return lab.tests.filter(function(t) { return t.panel === pc; }); }
   function abnCount(pc) { return panelTests(pc).filter(function(t) { return isAbnormal(lastPoint(t)); }).length; }
 
+  if (state.labPanel && panels.indexOf(state.labPanel) === -1) state.labPanel = "";   // [Task #295] פאנל שלא נשאר בטווח
   // פאנל פתיחה: זה שמכיל את המסמך המודגש, אחרת זה עם הכי הרבה חריגים
   if (!state.labPanel) {
     var hlPanel = panels.filter(function(pc) {
@@ -1227,6 +1331,7 @@ function renderLab(card) {
           esc(t.name) + vmark(lp.verified) + '</span>' +
         trendSvg(t, 100, 26, false, state.labHighlight) +
         '<span class="tv">' + esc(valText) + ' <small>' + esc(t.unit || "") + '</small>' +
+          (isOldPoint(lp) ? ' ' + oldChip(lp) : '') +   // [Task #295 שלב 3] ישן
           (lp.low !== null || lp.high !== null ? ' <small>(' + esc(fmtNum(lp.low)) + '–' + esc(fmtNum(lp.high)) + ')</small>' : '') + '</span>' +
         '<span class="tf ' + esc(lp.flag) + '">' + (isAbnormal(lp) ? esc(lp.flag) : "") + '</span></div>';
       if (state.labOpen === t.key) {
@@ -1528,7 +1633,7 @@ function vitalsTileHtml(docs) {
     return '<div class="vit"><span class="vn" title="' + esc(t.fullName || t.name) + '">' + esc(t.name) + '</span>' +
       '<span class="vv' + (ab ? " ab" : "") + '">' + esc(val) + (ab ? " " + esc(p.flag) : "") +
         (t.unit ? ' <small>' + esc(t.unit) + '</small>' : '') + '</span>' +
-      '<span class="vd">' + esc(dotDate(p.date)) + vmark(p.verified) + '</span></div>';
+      '<span class="vd">' + (isOldPoint(p) ? oldChip(p) + ' ' : '') + esc(dotDate(p.date)) + vmark(p.verified) + '</span></div>';   // [Task #295 שלב 3] ישן
   }).join("");
   return btileHtml("VIT", "מדדים חיוניים", tests.length, body, "");
 }
@@ -1837,6 +1942,7 @@ function testDocs() {
     var code = DATA.records[d.headIdx].eventCode || "";
     var fam = code.substring(0, 2);
     if (!TEST_GROUPS.some(function(g) { return g.fam === fam; })) return;
+    if (!inRange(d.ts)) return;   // [Task #295 שלב 2] חלון זמן; מסמך בלי תאריך — תמיד
     var worst = null, organs = [], unv = false;
     d.recordIdx.forEach(function(i) {
       var r = DATA.records[i];
@@ -1852,7 +1958,15 @@ function testDocs() {
 
 function renderTests(card) {
   var all = testDocs();
-  if (!all.length) { card.innerHTML = '<div class="empty">אין בדיקות</div>'; return; }
+  if (!all.length) {
+    card.innerHTML = '<div class="empty">' + (rangeActive() ? 'אין בדיקות בטווח הנבחר' : 'אין בדיקות') + '</div>';
+    return;
+  }
+  // [Task #295 שלב 2] בחירה שלא נשארה בטווח — חוזרת לברירת המחדל
+  if (state.testsSel) {
+    var sp = state.testsSel.split(":");
+    if (!all.some(function(t) { return t.fam === sp[0] && (!sp[1] || eventAbbr(t.code) === sp[1]); })) state.testsSel = "";
+  }
   // בחירת פתיחה: הקבוצה של הבדיקה האחרונה (המסמכים מסודרים מהחדש לישן)
   if (!state.testsSel) state.testsSel = all[0].fam;
 
@@ -1879,7 +1993,7 @@ function renderTests(card) {
     var d = DATA.docs[t.di];
     return '<div class="strow" data-di="' + t.di + '">' +
       '<span class="dot" style="background:' + sevColor(t.worst) + '"></span>' +
-      '<span class="d">' + esc(dotDate(d.date)) + '</span>' +
+      '<span class="d">' + (isUndated(d.ts) ? undatedChip() : esc(dotDate(d.date))) + '</span>' +
       '<span class="a">' + esc(eventAbbr(t.code)) + '</span>' +
       '<span class="c">' + (d.recordIdx.length === 1 ? "ממצא אחד" : d.recordIdx.length + " ממצאים") + '</span>' +
       '<span class="ics">' + t.organs.map(function(k) { return iconImg(k); }).join("") + vmark(!t.unv) + '</span></div>';
@@ -1921,6 +2035,307 @@ function setMode(mode) {
   window.scrollTo(0, 0);
 }
 
+// [Task #295] ניווט אחורה — מחסנית צילומי מצב. הצילום נלקח בסוף render(), אחרי ברירות המחדל שהלשוניות קובעות.
+// צעד = שינוי באחד משדות NAV_STEP_KEYS או במסמך. שדות NAV_RESTORE_KEYS משוחזרים בחזרה, אבל לא יוצרים צעד.
+var NAV_STEP_KEYS = ["mode", "filterType", "filterValue", "selectedGroup", "testsSel",
+                     "labPanel", "labAbnormalOnly", "labOrgan", "genPanel", "genElevatedOnly",
+                     "rangeFrom", "rangeTo"];
+var NAV_RESTORE_KEYS = ["cameFrom", "labOpen"];
+var NAV_MAX = 50;
+var navStack = [];
+var navLast = null;
+var navRestoring = false;
+
+function navSnap() {
+  var s = { docIndex: docIndex };
+  NAV_STEP_KEYS.concat(NAV_RESTORE_KEYS).forEach(function(k) { s[k] = state[k]; });
+  return s;
+}
+
+function navKey(s) {
+  return [String(s.docIndex)].concat(NAV_STEP_KEYS.map(function(k) { return String(s[k]); })).join("|");
+}
+
+// נקרא בסוף render() — רושם צעד אם המסך השתנה, ומעדכן את מצב הכפתור
+function navTrack() {
+  var cur = navSnap();
+  if (navRestoring) navRestoring = false;
+  else if (navLast && navKey(navLast) !== navKey(cur)) {
+    navStack.push(navLast);
+    if (navStack.length > NAV_MAX) navStack.shift();
+  }
+  navLast = cur;
+  var b = document.getElementById("btnBack");
+  if (b) b.disabled = !navStack.length;
+  updateRangeBtn();   // [Task #295 שלב 2] תווית כפתור הטווח
+}
+
+function navBack() {
+  if (!navStack.length) return;
+  var s = navStack.pop();
+  docIndex = s.docIndex;
+  NAV_STEP_KEYS.concat(NAV_RESTORE_KEYS).forEach(function(k) { state[k] = s[k]; });
+  navRestoring = true;
+  render();
+  window.scrollTo(0, 0);
+}
+
+// ══ [Task #295 שלב 2] חלון זמן ══
+// הטווח נשמר ב-state.rangeFrom / state.rangeTo (חותמות זמן; null = בלי גבול; שניהם null = "הכול").
+// הסינון חל על היסטוריה, מעבדה ובדיקות בלבד. רשומה או נקודה בלי תאריך מוצגת תמיד, עם תג "ללא תאריך".
+// בחלון: הגרירה, הלחיצה על שנה והשדות משנים טיוטה בלבד — "החל" מפעיל (צעד אחד בחזרה);
+// הכפתורים המהירים מפעילים מיד וסוגרים את החלון.
+var RANGE_QUICK  = [{ m: 12, label: "שנה" }, { m: 36, label: "3 שנים" }, { m: 60, label: "5 שנים" }, { m: 0, label: "הכול" }];
+var RANGE_MONTHS = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"];
+var rangeDraft = null;      // טיוטה בזמן שהחלון פתוח: fy/fm — התחלה, ty/tm — סוף (חודש 0-11)
+var rangeClickPhase = 0;    // לחיצה על שנה: 0 — הלחיצה הבאה קובעת התחלה, 1 — הלחיצה הבאה קובעת סוף
+var rangeDrag = "";         // ידית בגרירה: "from" / "to"
+var rangeDragged = false;
+var labViewCache = { key: null, tests: null };
+
+function hasVal(v) { return v !== null && v !== undefined; }
+function rangeActive() { return hasVal(state.rangeFrom) || hasVal(state.rangeTo); }
+function isUndated(ts) { return typeof ts !== "number" || isNaN(ts); }
+
+// בטווח? בלי טווח פעיל, או בלי תאריך — תמיד כן
+function inRange(ts) {
+  if (!rangeActive() || isUndated(ts)) return true;
+  if (hasVal(state.rangeFrom) && ts < state.rangeFrom) return false;
+  if (hasVal(state.rangeTo) && ts > state.rangeTo) return false;
+  return true;
+}
+
+function undatedChip() {
+  return '<span class="chip undated" title="אין תאריך תקין במקור — מוצג בכל טווח">ללא תאריך</span>';
+}
+
+// בדיקות המעבדה בטווח: עותק של כל בדיקה עם הנקודות שבטווח בלבד; בדיקה בלי נקודות בטווח — לא מוצגת.
+// בלי טווח — הנתונים המקוריים. מצב נוכחי (אריח המדדים) ממשיך לקרוא את DATA.lab ישירות.
+function labTestsView() {
+  var all = (DATA.lab || {}).tests || [];
+  if (!rangeActive()) return all;
+  var key = state.rangeFrom + "|" + state.rangeTo;
+  if (labViewCache.key === key) return labViewCache.tests;
+  var out = [];
+  all.forEach(function(t) {
+    var pts = t.points.filter(function(p) { return inRange(p.ts); });
+    if (!pts.length) return;
+    var c = {};
+    for (var k in t) if (t.hasOwnProperty(k)) c[k] = t[k];
+    c.points = pts;
+    out.push(c);
+  });
+  labViewCache = { key: key, tests: out };
+  return out;
+}
+
+// שנים לבורר (מהחדשה לישנה) עם צפיפות: רשומות (בלי היסטוריה ורקע) + נקודות מעבדה
+function rangeYears() {
+  var cnt = {}, maxY = new Date().getFullYear(), minY = maxY;
+  function add(ts) {
+    if (isUndated(ts)) return;
+    var y = new Date(ts).getFullYear();
+    cnt[y] = (cnt[y] || 0) + 1;
+    if (y < minY) minY = y;
+  }
+  (DATA.records || []).forEach(function(r) { if (!isHxRec(r)) add(r.eventTs); });
+  ((DATA.lab || {}).tests || []).forEach(function(t) { t.points.forEach(function(p) { add(p.ts); }); });
+  var years = [];
+  for (var y = maxY; y >= minY; y--) years.push({ y: y, n: cnt[y] || 0 });
+  return years;
+}
+
+function fmtMonth(ts) { var d = new Date(ts); return RANGE_MONTHS[d.getMonth()] + "/" + d.getFullYear(); }
+function rangeLabel() {
+  if (!rangeActive()) return "הכול";
+  return (hasVal(state.rangeFrom) ? fmtMonth(state.rangeFrom) : "התחלה") + " – " +
+         (hasVal(state.rangeTo) ? fmtMonth(state.rangeTo) : "היום");
+}
+function updateRangeBtn() {
+  var b = document.getElementById("btnRange");
+  if (!b) return;
+  b.textContent = "📅 טווח: " + rangeLabel();
+  b.className = rangeActive() ? "on" : "";
+}
+
+function rangeLastMonth(y) { var now = new Date(); return y >= now.getFullYear() ? now.getMonth() : 11; }
+function rangeDraftValid() { var d = rangeDraft; return d.fy * 12 + d.fm <= d.ty * 12 + d.tm; }
+
+function rangeSet(fromTs, toTs) {
+  state.rangeFrom = fromTs;
+  state.rangeTo = toTs;
+  rangeClose();
+  render();
+}
+function rangeQuick(months) {
+  if (!months) { rangeSet(null, null); return; }
+  var now = new Date();
+  rangeSet(new Date(now.getFullYear(), now.getMonth() - months + 1, 1).getTime(), null);
+}
+// החל: התחלה בשנה הראשונה בנתונים בינואר — בלי גבול התחלה; סוף בחודש הנוכחי — "היום"
+function rangeApply() {
+  var d = rangeDraft, now = new Date();
+  if (!d || !rangeDraftValid()) return;
+  var fromIsMin = d.fy <= d.minY && d.fm === 0;
+  var toIsNow = d.ty > now.getFullYear() || (d.ty === now.getFullYear() && d.tm >= now.getMonth());
+  rangeSet(fromIsMin ? null : new Date(d.fy, d.fm, 1).getTime(),
+           toIsNow ? null : new Date(d.ty, d.tm + 1, 1).getTime() - 1);
+}
+
+function rangeSetYear(which, y) {
+  var d = rangeDraft;
+  if (which === "from") {
+    d.fy = y; d.fm = 0;
+    if (d.fy > d.ty) { d.ty = y; d.tm = rangeLastMonth(y); }
+  } else {
+    d.ty = y; d.tm = rangeLastMonth(y);
+    if (d.ty < d.fy) { d.fy = y; d.fm = 0; }
+  }
+}
+
+function rangeOpen() {
+  var years = rangeYears(), now = new Date();
+  var minY = years[years.length - 1].y;
+  var f = hasVal(state.rangeFrom) ? new Date(state.rangeFrom) : new Date(minY, 0, 1);
+  var t = hasVal(state.rangeTo) ? new Date(state.rangeTo) : now;
+  rangeDraft = { fy: f.getFullYear(), fm: f.getMonth(), ty: t.getFullYear(), tm: t.getMonth(), minY: minY, years: years };
+  rangeClickPhase = 0; rangeDrag = ""; rangeDragged = false;
+  var pop = document.getElementById("rangePop");
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.id = "rangePop";
+    pop.className = "rpop";
+    document.body.appendChild(pop);
+  }
+  var b = document.getElementById("btnRange").getBoundingClientRect();
+  pop.style.top = (b.bottom + window.scrollY + 6) + "px";
+  pop.style.left = Math.max(8, Math.min(b.left + window.scrollX, window.innerWidth - 370)) + "px";
+  pop.style.display = "";
+  rangeDrawPop();
+}
+function rangeClose() {
+  var pop = document.getElementById("rangePop");
+  if (pop) pop.style.display = "none";
+  rangeDraft = null; rangeDrag = "";
+}
+function rangeIsOpen() {
+  var pop = document.getElementById("rangePop");
+  return !!pop && pop.style.display !== "none";
+}
+
+// מעלית השנים: שורה לכל שנה (חדשה למעלה) — שנה, פס צפיפות, מספר, ידיות "סוף" / "התחלה"
+function rangeYearsHtml() {
+  var d = rangeDraft, max = 1;
+  d.years.forEach(function(x) { if (x.n > max) max = x.n; });
+  return d.years.map(function(x) {
+    var inSel = x.y >= d.fy && x.y <= d.ty;
+    var h = (x.y === d.ty ? '<span class="rh" data-h="to">סוף</span>' : '') +
+            (x.y === d.fy ? '<span class="rh" data-h="from">התחלה</span>' : '');
+    return '<div class="ryr' + (inSel ? ' in' : '') + '" data-y="' + x.y + '">' +
+      '<span class="yl" dir="ltr">' + x.y + '</span>' +
+      '<span class="yb"><i style="width:' + Math.round(x.n / max * 100) + '%"></i></span>' +
+      '<span class="yn">' + (x.n || "") + '</span><span class="yh">' + h + '</span></div>';
+  }).join("");
+}
+function rangeOptsHtml(list, sel) {
+  return list.map(function(o) {
+    return '<option value="' + o.v + '"' + (o.v === sel ? ' selected' : '') + '>' + o.t + '</option>';
+  }).join("");
+}
+function rangeSyncFields() {
+  var d = rangeDraft;
+  [["rFm", d.fm], ["rFy", d.fy], ["rTm", d.tm], ["rTy", d.ty]].forEach(function(p) {
+    var el = document.getElementById(p[0]);
+    if (el) el.value = String(p[1]);
+  });
+}
+function rangeRedrawYears() {
+  var list = document.getElementById("rYears");
+  if (!list) return;
+  var top = list.scrollTop;
+  list.innerHTML = rangeYearsHtml();
+  list.scrollTop = top;
+  rangeSyncFields();
+}
+
+function rangeDrawPop() {
+  var pop = document.getElementById("rangePop"), d = rangeDraft;
+  if (!pop || !d) return;
+  var months = RANGE_MONTHS.map(function(t, i) { return { v: i, t: t }; });
+  var yrs = d.years.map(function(x) { return { v: x.y, t: String(x.y) }; });
+  var ok = rangeDraftValid();
+  var keepTop = document.getElementById("rYears") ? document.getElementById("rYears").scrollTop : 0;
+  pop.innerHTML =
+    '<div class="rhead"><b>טווח תצוגה</b><span class="x" id="rClose" title="סגירה">✕</span></div>' +
+    '<div class="rquick">' + RANGE_QUICK.map(function(q) {
+      return '<button type="button" data-rq="' + q.m + '">' + q.label + '</button>'; }).join("") + '</div>' +
+    '<div class="rhint">גרירת הידיות, או לחיצה על שנה: לחיצה ראשונה — התחלה, לחיצה שנייה — סוף</div>' +
+    '<div class="ryears" id="rYears">' + rangeYearsHtml() + '</div>' +
+    '<div class="rfields"><span>מ-</span>' +
+      '<select id="rFm" dir="ltr">' + rangeOptsHtml(months, d.fm) + '</select>' +
+      '<select id="rFy" dir="ltr">' + rangeOptsHtml(yrs, d.fy) + '</select>' +
+      '<span>עד</span>' +
+      '<select id="rTm" dir="ltr">' + rangeOptsHtml(months, d.tm) + '</select>' +
+      '<select id="rTy" dir="ltr">' + rangeOptsHtml(yrs, d.ty) + '</select></div>' +
+    (ok ? '' : '<div class="rwarn">ההתחלה מאוחרת מהסוף</div>') +
+    '<div class="rnote">חל על היסטוריה, מעבדה ובדיקות. אלרגיות, איבר שהוסר, "מה היה", גנטיקה ומצב נוכחי — ' +
+      'ללא סינון. רשומה בלי תאריך מוצגת תמיד.</div>' +
+    '<div class="ract"><button type="button" id="rApply"' + (ok ? '' : ' disabled') + '>החל</button>' +
+      '<button type="button" id="rCancel">ביטול</button></div>';
+  var list = document.getElementById("rYears");
+  list.scrollTop = keepTop;
+
+  document.getElementById("rClose").onclick = rangeClose;
+  document.getElementById("rCancel").onclick = rangeClose;
+  document.getElementById("rApply").onclick = rangeApply;
+  Array.prototype.forEach.call(pop.querySelectorAll("[data-rq]"), function(el) {
+    el.onclick = function() { rangeQuick(Number(el.getAttribute("data-rq"))); };
+  });
+  [["rFm", "fm"], ["rFy", "fy"], ["rTm", "tm"], ["rTy", "ty"]].forEach(function(p) {
+    document.getElementById(p[0]).onchange = function() {
+      rangeDraft[p[1]] = Number(this.value);
+      rangeClickPhase = 0;
+      rangeDrawPop();
+    };
+  });
+
+  // גרירת ידית: הלכידה על המעלית עצמה (השורות נבנות מחדש בזמן הגרירה)
+  list.onpointerdown = function(e) {
+    var h = e.target.closest ? e.target.closest(".rh") : null;
+    if (!h) return;
+    rangeDrag = h.getAttribute("data-h");
+    rangeDragged = false;
+    try { list.setPointerCapture(e.pointerId); } catch (x) {}
+    e.preventDefault();
+  };
+  list.onpointermove = function(e) {
+    if (!rangeDrag) return;
+    var el = document.elementFromPoint(e.clientX, e.clientY);
+    var row = el && el.closest ? el.closest(".ryr") : null;
+    if (!row) return;
+    rangeDragged = true;
+    rangeSetYear(rangeDrag, Number(row.getAttribute("data-y")));
+    rangeRedrawYears();
+  };
+  list.onpointerup = list.onpointercancel = function() { rangeDrag = ""; };
+  // לחיצה על שנה: ראשונה — התחלה (וסוף באותה שנה), שנייה — סוף (או התחלה, אם השנה מוקדמת)
+  list.onclick = function(e) {
+    if (rangeDragged) { rangeDragged = false; return; }
+    if (!e.target.closest || e.target.closest(".rh")) return;
+    var row = e.target.closest(".ryr");
+    if (!row) return;
+    var y = Number(row.getAttribute("data-y")), dd = rangeDraft;
+    if (rangeClickPhase === 0) {
+      dd.fy = y; dd.fm = 0; dd.ty = y; dd.tm = rangeLastMonth(y);
+      rangeClickPhase = 1;
+    } else {
+      if (y < dd.fy) { dd.fy = y; dd.fm = 0; } else { dd.ty = y; dd.tm = rangeLastMonth(y); }
+      rangeClickPhase = 0;
+    }
+    rangeDrawPop();
+  };
+}
+
 function buildSelect() {
   var sel = document.getElementById("docSelect");
   sel.innerHTML = (DATA.docs || []).map(function(d, i) {
@@ -1947,6 +2362,17 @@ document.getElementById("tabNow").addEventListener("click", function() { setMode
 document.getElementById("tabGen").addEventListener("click", function() { setMode("gen"); });
 document.getElementById("tabTests").addEventListener("click", function() { setMode("tests"); });
 document.getElementById("tabGuide").addEventListener("click", function() { hideGuideBar(); setMode("guide"); });   // [Task #260]
+var btnBack = document.getElementById("btnBack");   // [Task #295]
+if (btnBack) btnBack.addEventListener("click", navBack);
+var btnRange = document.getElementById("btnRange");   // [Task #295 שלב 2]
+if (btnRange) btnRange.addEventListener("click", function() { if (rangeIsOpen()) rangeClose(); else rangeOpen(); });
+document.addEventListener("pointerdown", function(e) {
+  if (!rangeIsOpen()) return;
+  var pop = document.getElementById("rangePop");
+  if (pop.contains(e.target) || (btnRange && btnRange.contains(e.target))) return;
+  rangeClose();
+});
+document.addEventListener("keydown", function(e) { if (e.key === "Escape" && rangeIsOpen()) rangeClose(); });
 document.addEventListener("keydown", function(e) {
   if (e.target && e.target.tagName === "SELECT") return;
   if (state.mode !== "event") return;
@@ -2018,7 +2444,14 @@ var GUIDE = {
         "<li>במעבדה: בחירת פאנל ← רשימת הבדיקות. \"חריגים בלבד\" מציג רק תוצאות חריגות מכל הפאנלים. " +
         "\"הסתר/הצג דמות\" מפנה מקום לגרפים. לחיצה על סמן בדמות מצמצמת את הרשימה לבדיקות של אותו איבר.</li>" +
         "<li>במצב נוכחי: לחיצה על כותרת של חלון — הגדלה. כל חלון גולל בנפרד.</li>" +
-        "<li>מעבר הסמן מעל אייקון מציג את שמו המלא.</li></ul>" },
+        "<li>מעבר הסמן מעל אייקון מציג את שמו המלא.</li>" +
+        "<li><b>→ חזרה</b> — צעד אחד אחורה: לשונית, סינון, סמן או איבר שנבחר, פאנל, מסמך או טווח. " +
+        "פתיחת גרף, הרחבת אריח והצגה או הסתרה של הדמות — אינן נחשבות צעד.</li>" +
+        "<li><b>📅 טווח</b> — חלון זמן להיסטוריה, למעבדה ולבדיקות. כפתורים מהירים: שנה / 3 שנים / 5 שנים / הכול. " +
+        "טווח חופשי: ברשימת השנים (ליד כל שנה — כמות הרשומות) גוררים את הידיות \"התחלה\" ו\"סוף\", או לוחצים על " +
+        "שנה — לחיצה ראשונה קובעת התחלה, שנייה קובעת סוף; לדיוק — שדות חודש ושנה; \"החל\" מפעיל. " +
+        "כשהתצוגה מסוננת, הכפתור כחול ומציג את הטווח. אלרגיות, איבר שהוסר, \"מה היה\", גנטיקה ומצב נוכחי — " +
+        "לא מסוננים לעולם.</li></ul>" },
       { t: "מקרא", legend: true, b:
         "<ul><li>צבע המסגרת = חומרה: ירוק תקין, צהוב קל, כתום בינוני, אדום חמור, אפור לא ידוע.</li>" +
         "<li>צורה: עיגול — תקין; ריבוע — ממצא; מעוין (s/p) — מצב אחרי ניתוח או טיפול.</li>" +
@@ -2026,7 +2459,11 @@ var GUIDE = {
         "<li><b>H</b> גבוה מהטווח התקין, <b>L</b> נמוך. הפס הירוק בגרף — הטווח התקין. קו כחול מקווקו — קישור בין " +
         "בדיקה לאיבר הייחוס שלה.</li>" +
         "<li>תאריך יעד של הנחיה: אדום — באיחור, כתום — בתוך 30 יום, ∞ — הנחיה מתמשכת.</li>" +
-        "<li>בראש המסך: מין (♂/♀) וגיל. \"הדגמה\" — ערך לצורכי הדגמה, לא נתון אמיתי.</li></ul>" },
+        "<li>בראש המסך: מין (♂/♀) וגיל. \"הדגמה\" — ערך לצורכי הדגמה, לא נתון אמיתי.</li>" +
+        "<li><span class=\"chip old\">ישן</span> — התוצאה האחרונה נמדדה לפני יותר מ-12 חודשים. בגרף המעבדה " +
+        "המרחק בין הנקודות הוא לפי הזמן שעבר ביניהן.</li>" +
+        "<li><span class=\"chip undated\">ללא תאריך</span> — אין תאריך תקין במסמך המקור. מוצג בכל טווח; " +
+        "על הדמות — מסגרת סגולה מקווקוות, בגרף — עיגול סגול בקצה.</li></ul>" },
       { t: "קיצורים", b:
         "<ul><li><b>MRI · CT · US · X-RAY · PET-CT · MMG · DEXA</b> — בדיקות הדמיה.</li>" +
         "<li><b>ECG · ECHO · HOLTER · PFT · PSG · AUDIO</b> — בדיקות תפקוד.</li>" +
@@ -2081,7 +2518,15 @@ var GUIDE = {
         "\"הסתר/הצג דמות\" (hide/show figure) makes room for the graphs. Clicking a marker on the figure narrows the " +
         "list to that organ's tests.</li>" +
         "<li>Current: click a window title to enlarge it. Each window scrolls on its own.</li>" +
-        "<li>Hovering over an icon shows its full name.</li></ul>" },
+        "<li>Hovering over an icon shows its full name.</li>" +
+        "<li><b>→ חזרה (Back)</b> — one step back: tab, filter, selected marker or organ, panel, document or time " +
+        "range. Opening a graph, expanding a tile and showing or hiding the figure are not steps.</li>" +
+        "<li><b>📅 טווח (Range)</b> — a time window for History, Lab and Tests. Quick buttons: שנה (1 year) / " +
+        "3 שנים (3 years) / 5 שנים (5 years) / הכול (all). Custom range: in the year list (with the number of " +
+        "records per year) drag the \"התחלה\" (start) and \"סוף\" (end) handles, or click a year — first click " +
+        "sets the start, second click sets the end; month and year fields for precision; \"החל\" (apply) " +
+        "applies it. When filtered, the button is blue and shows the range. Allergies, removed organs, " +
+        "\"מה היה\" (past), genetics and the current status are never filtered.</li></ul>" },
       { t: "Legend", legend: true, b:
         "<ul><li>Frame color = severity: green normal, yellow mild, orange moderate, red severe, gray unknown.</li>" +
         "<li>Shape: circle — normal; square — finding; diamond (s/p) — status after surgery or treatment.</li>" +
@@ -2089,7 +2534,11 @@ var GUIDE = {
         "<li><b>H</b> above the normal range, <b>L</b> below. The green band in a graph — normal range. Dashed blue line — " +
         "link between a test and its reference organ.</li>" +
         "<li>Instruction due date: red — overdue, orange — within 30 days, ∞ — ongoing instruction.</li>" +
-        "<li>Top of the screen: sex (♂/♀) and age. \"הדגמה\" (demo) — a value for demonstration, not real data.</li></ul>" },
+        "<li>Top of the screen: sex (♂/♀) and age. \"הדגמה\" (demo) — a value for demonstration, not real data.</li>" +
+        "<li><span class=\"chip old\">ישן</span> (old) — the latest result is more than 12 months old. In a lab " +
+        "graph, the spacing between points follows the time between them.</li>" +
+        "<li><span class=\"chip undated\">ללא תאריך</span> (no date) — no valid date in the source document. " +
+        "Shown in every range; on the figure — a dashed purple frame, in a graph — a purple circle at the end.</li></ul>" },
       { t: "Abbreviations", b:
         "<ul><li><b>MRI · CT · US · X-RAY · PET-CT · MMG · DEXA</b> — imaging.</li>" +
         "<li><b>ECG · ECHO · HOLTER · PFT · PSG · AUDIO</b> — functional tests.</li>" +
