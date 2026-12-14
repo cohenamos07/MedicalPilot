@@ -1,6 +1,6 @@
 /**
  * @file        S17_InfographicApp.gs
- * @version 1.11.0 | @updated 12/12/2026 20:25 | @service S17
+ * @version 1.12.0 | @updated 14/12/2026 20:44 | @service S17
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S17_InfographicApp.gs
  * @description יישום האינפוגרפיקה לרופא (Task #260) — צד השרת. בונה את נתוני התצוגה מהקודים בלבד (לא
  *              מקריאת המסמך) ומגיש את App_Infographic.html בשתי דרכים: יישום ווב (doGet, גישה "רק אני")
@@ -19,10 +19,17 @@
  *              גנטיקה (s17_buildGen) — שורה לכל תכונה (מאוחדת לפי Trait_Code), נטייה 0-3, ACMG.
  *              פרופיל (s17_buildProfile) — הרשומה הראשונה מסוג מטופל בפרופיל_מטופלים_מטפלים: מין, שנת
  *                לידה, גיל, הדגמה.
- *              "שלח לרופא" (s17_sendInfographicToSelected) — שורות שסומנו בגליון האנשים ← סינון (מטפל / בן
- *                משפחה, פעיל, אימייל, מזהה תקין ולא כפול — s17_pidRowMap) ← סנכרון עותק הצפייה
- *                (s17_syncViewCopy: נמענים + קובץ לכל תחום פתיחה, מפוצל לתאים ב-s17_splitChunks ונבדק
- *                בקריאה חוזרת) ← טיוטה בג'ימייל לכל נמען עם קישור אישי (?p=Person_ID), בלי צרופה.
+ *              "רענן אינפוגרפיקה" (s17_refreshInfographic) — הרענון המשותף (s17_refreshCore): בניית הנתונים
+ *                בלי קישורי מקור ← סנכרון עותק הצפייה (s17_syncViewCopy: נמענים + קובץ לכל תחום פתיחה ותמיד
+ *                גם ALL, מפוצל לתאים ב-s17_splitChunks ונבדק בקריאה חוזרת) ← מפתח הקישור האישי (s17_ownerKey,
+ *                נשמר רק במאפייני הסקריפט) ו-SHA-256 שלו ללשונית "הגדרות" בעותק (s17_writeOwnerHash) ←
+ *                עמודות R-U בגליון האנשים: Viewer_Link (?p=Person_ID), Owner_Link (?o=מפתח, שורת המטופל),
+ *                WhatsApp_Link (wa.me — s17_waNumber: 05X ← 972, חו"ל כמו שהוא) ו-Link_Updated. בלי הודעות.
+ *              "שלח לנמען" (s17_sendInfographicToSelected, לשעבר "שלח לרופא") — שורות שסומנו ← בדיקה
+ *                (s17_checkRecipients: מטפל / בן משפחה, פעיל, אימייל, מזהה תקין ולא כפול) ← הרענון המשותף ←
+ *                חלון תצוגה מקדימה (s17_buildPreviewHtml: האינפוגרפיקה המלאה + פס שליחה, ☑ מייל / ☐ ווטסאפ) ←
+ *                s17_sendFromPreview: בודקת שוב מול הגליון, מייל ישיר (טיוטה שנשלחת מיד, s17_mailBody),
+ *                טקסט ווטסאפ להעתקה ידנית (s17_waText) ו-Last_Sent "תאריך שעה · מייל + ווטסאפ".
  *                ייצוא ידני של קובץ HTML עצמאי: s17_exportSnapshotForDoctor.
  * @impacts     קריאה: יומן_מצב_רפואי, בדיקות_דם, תרופות_קבועות, הנחיות_רפואיות_ומשימות, בדיקות_גנטיות,
  *              פרופיל_מטופלים_מטפלים (עמודות לפי כותרות שורה 4, נתונים משורה 5); יומן_אירועים_רפואי —
@@ -32,9 +39,11 @@
  *              CacheService, 6 שעות, לפי מזהה קובץ).
  *              כתיבה: יומן_אירועים_רפואי — אייקון בתא E2 ותווית בתא E3 בלבד (setupInfographicAppIconEvents;
  *              setupMedicalEventsIcons ב-ViewEngine.gs מוחקת את כל האייקונים — אחריה יש להריץ שוב);
- *              פרופיל_מטופלים_מטפלים — Last_Sent; טיוטות בג'ימייל (שירות Gmail המתקדם, gmail.modify);
- *              עותק הצפייה MedicalPilot_Infographic_View — לשוניות נמענים ותוכן נכתבות מחדש בכל שליחה
- *              (יומן_כניסות לא נוגעים); קובץ HTML בתיקיית הגליון (ייצוא ידני).
+ *              פרופיל_מטופלים_מטפלים — Last_Sent ועמודות R-U (Viewer_Link, Owner_Link, WhatsApp_Link,
+ *              Link_Updated — נדרסות בכל רענון); מייל ישיר לנמען (שירות Gmail המתקדם — טיוטה + שליחה,
+ *              gmail.modify); עותק הצפייה MedicalPilot_Infographic_View — לשוניות נמענים ותוכן נכתבות מחדש
+ *              בכל רענון / שליחה, לשונית הגדרות — שורת Owner_Key_Hash בלבד (נוצרת אם חסרה; יומן_כניסות לא
+ *              נוגעים); מאפייני הסקריפט — S17_OWNER_KEY; קובץ HTML בתיקיית הגליון (ייצוא ידני).
  *              הרשאות: openById, script.container.ui (auth_07/auth_08 ב-Auth_Check.gs).
  *              תלויות: ViewEngine.gs (_labInfographic_buildRecord, _labInfographic_loadIconMap,
  *              _labInfographic_blobToDataUri, LAB_INFOGRAPHIC_TRIGGER_ICON_FILE_ID,
@@ -42,7 +51,8 @@
  *              (בלוק webapp), פרויקט הצפייה MedicalPilot_Viewer (S18_LinkViewer.gs — מבנה הלשוניות ותבנית
  *              המזהה).
  * @callers     יישום ווב (doGet) | אייקון ביומן_אירועים_רפואי, תא E2 (runInfographicAppIconEvents) |
- *              אייקון "שלח לרופא" בפרופיל_מטופלים_מטפלים (s17_sendInfographicToSelected) |
+ *              אייקונים בפרופיל_מטופלים_מטפלים: "שלח לנמען" A2 (s17_sendInfographicToSelected), "רענן
+ *              אינפוגרפיקה" B2 (s17_refreshInfographic) | פס השליחה בתצוגה המקדימה (s17_sendFromPreview) |
  *              App_Infographic.html (s17_include, בתבנית) | הרצה ידנית מהעורך (setupInfographicAppIconEvents
  *              — מפנה ל-setupSheetStructure ב-ViewEngine.gs; s17_exportSnapshotForDoctor)
  * @functions   doGet | s17_renderPage | runInfographicAppIconEvents | setupInfographicAppIconEvents |
@@ -50,11 +60,15 @@
  *              s17_readOrganLinks | s17_readRefRanges | s17_buildLab | s17_readSheetObjects |
  *              s17_countSourceDocs | s17_buildNow | s17_buildGen | s17_buildProfile | s17_buildPayload |
  *              s17_exportSnapshotForDoctor | s17_buildSnapshotHtml | s17_stripSourceLinks | s17_syncViewCopy |
- *              s17_splitChunks | s17_pidRowMap | s17_sendInfographicToSelected | s17_createDraftWithHtml
+ *              s17_splitChunks | s17_pidRowMap | s17_readPeople | s17_specMaps | s17_checkRecipients |
+ *              s17_ownerKey | s17_sha256Hex | s17_writeOwnerHash | s17_waNumber | s17_waText | s17_waLink |
+ *              s17_refreshCore | s17_refreshInfographic | s17_sendInfographicToSelected | s17_escHtml |
+ *              s17_buildPreviewHtml | s17_mailBody | s17_sendFromPreview | s17_createDraftWithHtml
  *              (+ S17_PROFILE_SHEET_NAME, S17_SEND_TYPES, S17_GMAIL_DRAFTS_URL, S17_VIEW_SHEET_ID,
  *              S17_VIEW_URL, S17_VIEW_PID_PATTERN, S17_VIEW_DEFAULT_KEY, S17_VIEW_CHUNK_CHARS,
+ *              S17_OWNER_KEY_PROP, S17_VIEW_SETTINGS, S17_OWNER_HASH_KEY, S17_WA_BASE, S17_LINK_COLS,
  *              S17_MAP_COL_LINK, S17_REF_BLOCK_LABEL)
- * @changes     [v1.11.0] Task #294 (+ #292) — שם קצר וטווח ייחוס מבלוק טווחי_ייחוס, ניקוי כותרת
+ * @changes     [v1.12.0] Task #299 — רענן אינפוגרפיקה, שלח לנמען עם תצוגה מקדימה, מייל ישיר, ווטסאפ וקישור אישי
  */
 
 // ══════════════════════════════════════════════════════════════════
@@ -817,15 +831,9 @@ function s17_stripSourceLinks(obj) {
 
 // ══════════════════════════════════════════════════════════════════
 // [Task #296] אייקון "שלח לרופא" בגליון פרופיל_מטופלים_מטפלים — שיתוף "תיק לפני תור".
-// מסמנים שורה אחת או יותר של נמענים ולוחצים על האייקון:
-//   (1) רק מטפל / בן משפחה, פעיל = כן, עם אימייל ומזהה (Person_ID) — השאר מדולגים עם סיבה.
-//   (2) חלון אישור עם רשימת הנמענים ותחום הפתיחה של כל אחד (ההתמחות הראשונה בעמודה Specialties).
-//   (3) הנתונים נבנים פעם אחת, בלי קישורי מקור; קובץ אחד לכל תחום פתיחה שונה.
-//   (4) [Task #297] סנכרון לעותק הצפייה (MedicalPilot_Infographic_View): לשונית נמענים — כל המטפלים
-//       ובני המשפחה בגליון; לשונית תוכן — קובץ לכל תחום פתיחה של הנמענים הפעילים, מפוצל לתאים.
-//   (5) טיוטה בג'ימייל לכל נמען עם קישור אישי לפרויקט הצפייה (?p=Person_ID), בלי קובץ מצורף.
-//       לא נשלח — עמוס בודק ולוחץ "שלח" בעצמו.
-//   (6) Last_Sent לכל נמען שנוצרה לו טיוטה; הודעת סיכום.
+// [Task #299] התווית: "שלח לנמען"; נוסף "רענן אינפוגרפיקה". הזרימה המעודכנת — בהערה שלפני
+// s17_sendInfographicToSelected. הקבועים כאן משותפים לשליחה, לרענון ולסנכרון עותק הצפייה.
+// (S17_GMAIL_DRAFTS_URL — מהזרימה הקודמת של טיוטות; נשאר עד סוף הפיתוח.)
 // ══════════════════════════════════════════════════════════════════
 const S17_SEND_TYPES = ["מטפל", "בן משפחה"];
 const S17_GMAIL_DRAFTS_URL = "https://mail.google.com/mail/#drafts";
@@ -837,6 +845,12 @@ const S17_VIEW_URL          = "https://script.google.com/macros/s/AKfycbzsaAt2Sa
 const S17_VIEW_PID_PATTERN  = /^P\d{3,5}$/;   // זהה ל-S18_PID_PATTERN
 const S17_VIEW_DEFAULT_KEY  = "ALL";          // נמען בלי תחום פתיחה — זהה ל-S18_CONTENT_DEFAULT
 const S17_VIEW_CHUNK_CHARS  = 45000;          // מגבלת תא בגליון — 50,000 תווים
+// [Task #299] הקישור האישי, לשונית ההגדרות בעותק, ווטסאפ ועמודות הקישורים בגליון האנשים
+const S17_OWNER_KEY_PROP    = "S17_OWNER_KEY";   // מאפייני הסקריפט בפרויקט הראשי — המפתח עצמו נשמר רק כאן
+const S17_VIEW_SETTINGS     = "הגדרות";          // Key | Value — זהה ל-S18_SHEET_SETTINGS
+const S17_OWNER_HASH_KEY    = "Owner_Key_Hash";  // זהה ל-S18_OWNER_HASH_KEY
+const S17_WA_BASE           = "https://wa.me/";
+const S17_LINK_COLS         = ["Viewer_Link", "Owner_Link", "WhatsApp_Link", "Link_Updated"];  // R-U
 
 // [Task #297] סנכרון עותק הצפייה. all — כל שורות גליון האנשים (משורה 5); col — אינדקס עמודה לפי שם;
 // specByName — שם התמחות ← קוד SPEC; payload — נתונים בלי קישורי מקור; sentText — תאריך הבנייה.
@@ -873,6 +887,9 @@ function s17_syncViewCopy(all, col, specByName, payload, stamp, sentText) {
     const key = spec || S17_VIEW_DEFAULT_KEY;
     if (active === "כן" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) && keys.indexOf(key) === -1) keys.push(key);
   });
+  // [Task #299] התצוגה המלאה (ALL) נכתבת תמיד — הקישור האישי (?o=) נפתח רק בה, וגם נמען שתחומו
+  // לא נמצא בתוכן. בלי זה, כשלכל הנמענים יש תחום — הקישור האישי מקבל "התוכן אינו זמין".
+  if (keys.indexOf(S17_VIEW_DEFAULT_KEY) === -1) keys.push(S17_VIEW_DEFAULT_KEY);
 
   // (2) תוכן — קובץ לכל תחום פתיחה
   const contRows = [["Content_Key", "Part_No", "Built_At", "Chunk"]];
@@ -939,13 +956,235 @@ function s17_pidRowMap(all, col) {
   return map;
 }
 
+// ══════════════════════════════════════════════════════════════════
+// [Task #299] פונקציות עזר משותפות ל"רענן אינפוגרפיקה" ול"שלח לנמען"
+// ══════════════════════════════════════════════════════════════════
+
+// קריאת גליון האנשים: כל השורות משורה S17_FIRST_DATA_ROW, אינדקס עמודה לפי שם (כותרות שורה 4)
+// ורשימת העמודות הנדרשות שחסרות בגליון.
+function s17_readPeople(sheet) {
+  const lastRow = sheet.getLastRow();
+  const lastCol = sheet.getLastColumn();
+  const headers = sheet.getRange(S17_HEADER_ROW, 1, 1, lastCol).getValues()[0]
+    .map(function(h) { return String(h).trim(); });
+  const col = function(name) { return headers.indexOf(name); };
+  const need = ["Person_Type", "Person_ID", "Full_Name", "Email", "Mobile", "Specialties", "Active", "Last_Sent"]
+    .concat(S17_LINK_COLS);
+  const missing = need.filter(function(n) { return col(n) === -1; });
+  const all = lastRow >= S17_FIRST_DATA_ROW
+    ? sheet.getRange(S17_FIRST_DATA_ROW, 1, lastRow - S17_FIRST_DATA_ROW + 1, lastCol).getValues()
+    : [];
+  return { all: all, col: col, missing: missing };
+}
+
+// שם התמחות ← קוד SPEC, וקוד SPEC ← שם — לפי הקטלוג במיפוי_קודים
+function s17_specMaps(ss) {
+  const specByName = {}, specName = {};
+  s17_readCatalogBlock(ss.getSheetByName(S17_CODE_MAP_SHEET_NAME), S17_MAP_COL_SPECIALTY).forEach(function(o) {
+    if (o.name) specByName[o.name] = o.code;
+    specName[o.code] = o.name || o.code;
+  });
+  return { specByName: specByName, specName: specName };
+}
+
+// בדיקת השורות שסומנו: רק מטפל / בן משפחה, פעיל = כן, אימייל תקין, מזהה תקין ולא כפול.
+// מחזירה { recipients, skipped }. לכל נמען: row, pid, name, email, spec (קוד), specText (שם), wa (מספר
+// לווטסאפ, או ריק אם אין נייד תקין).
+function s17_checkRecipients(rows, all, col, specMaps) {
+  const pidRows = s17_pidRowMap(all, col);
+  const recipients = [], skipped = [];
+  rows.forEach(function(r) {
+    const v = all[r - S17_FIRST_DATA_ROW];
+    if (!v) { skipped.push("שורה " + r + " — שורה ריקה"); return; }
+    const type   = String(v[col("Person_Type")] || "").trim();
+    const pid    = String(v[col("Person_ID")] || "").trim().toUpperCase();
+    const name   = String(v[col("Full_Name")] || "").trim();
+    const email  = String(v[col("Email")] || "").trim();
+    const active = String(v[col("Active")] || "").trim();
+    const label  = "שורה " + r + (name ? " (" + name + ")" : "");
+    if (S17_SEND_TYPES.indexOf(type) === -1) { skipped.push(label + " — סוג רשומה: " + (type || "ריק")); return; }
+    if (active !== "כן") { skipped.push(label + " — לא פעיל"); return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { skipped.push(label + " — אין אימייל תקין"); return; }
+    if (!S17_VIEW_PID_PATTERN.test(pid)) { skipped.push(label + " — אין מזהה תקין (Person_ID)"); return; }
+    if (pidRows[pid].length > 1) {
+      skipped.push(label + " — מזהה כפול " + pid + " (שורות " + pidRows[pid].join(", ") + ") — יש לתקן בגליון");
+      return;
+    }
+    const first = String(v[col("Specialties")] || "").split(",")[0].trim();
+    recipients.push({
+      row: r, pid: pid, name: name, email: email,
+      spec: specMaps.specByName[first] || "", specText: first,
+      wa: s17_waNumber(v[col("Mobile")])
+    });
+  });
+  return { recipients: recipients, skipped: skipped };
+}
+
+// המפתח של הקישור האישי — נוצר פעם אחת ונשמר במאפייני הסקריפט של הפרויקט הראשי בלבד
+// (64 תווים הקסדצימליים ממקור אקראי של גוגל — תואם ל-S18_KEY_PATTERN).
+function s17_ownerKey() {
+  const props = PropertiesService.getScriptProperties();
+  let key = props.getProperty(S17_OWNER_KEY_PROP) || "";
+  if (!/^[A-Za-z0-9]{32,64}$/.test(key)) {
+    key = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, "").toLowerCase();
+    props.setProperty(S17_OWNER_KEY_PROP, key);
+    Logger.log("[S17-REFRESH] נוצר מפתח חדש לקישור האישי");
+  }
+  return key;
+}
+
+// SHA-256 של מחרוזת, כ-64 תווים הקסדצימליים — זהה ל-s18_sha256Hex_ בפרויקט הצפייה
+function s17_sha256Hex(text) {
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8);
+  return bytes.map(function(b) { const v = (b + 256) % 256; return (v < 16 ? "0" : "") + v.toString(16); }).join("");
+}
+
+// כתיבת ה-SHA-256 של המפתח ללשונית ההגדרות בעותק הצפייה (Key | Value, כותרות בשורה 1).
+// הלשונית נוצרת אם חסרה; שורת Owner_Key_Hash מתעדכנת או נוספת. קריאה חוזרת — אחרת שגיאה.
+function s17_writeOwnerHash(view, hash) {
+  let sh = view.getSheetByName(S17_VIEW_SETTINGS);
+  if (!sh) sh = view.insertSheet(S17_VIEW_SETTINGS);
+  if (String(sh.getRange(1, 1).getValue()).trim() !== "Key") {
+    sh.getRange(1, 1, 1, 2).setValues([["Key", "Value"]]);
+  }
+  const lastRow = Math.max(sh.getLastRow(), 1);
+  let row = -1;
+  if (lastRow >= 2) {
+    const keys = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (let i = 0; i < keys.length; i++) {
+      if (String(keys[i][0]).trim() === S17_OWNER_HASH_KEY) { row = i + 2; break; }
+    }
+  }
+  if (row === -1) row = lastRow + 1;
+  sh.getRange(row, 1, 1, 2).setNumberFormat("@").setValues([[S17_OWNER_HASH_KEY, hash]]);
+  SpreadsheetApp.flush();
+  if (String(sh.getRange(row, 2).getValue()).trim() !== hash) {
+    throw new Error("Owner_Key_Hash לא נכתב כראוי ללשונית " + S17_VIEW_SETTINGS + " בעותק הצפייה");
+  }
+}
+
+// נייד לווטסאפ: 05X (10 ספרות) ← 972 בלי ה-0; 5X בלי 0 מוביל (9 ספרות) ← 972; מספר בחו"ל —
+// ספרות בלבד, 8-15 ספרות, כמו שהוא. אחרת — ריק (אין קישור ווטסאפ).
+function s17_waNumber(mobile) {
+  const d = String(mobile === null || mobile === undefined ? "" : mobile).replace(/\D/g, "");
+  if (/^05\d{8}$/.test(d)) return "972" + d.substring(1);
+  if (/^5\d{8}$/.test(d)) return "972" + d;
+  if (/^[1-9]\d{7,14}$/.test(d)) return d;
+  return "";
+}
+
+// [Task #299] נוסח הודעת הווטסאפ (אושר 14/12/2026) — משותף לכפתור ההעתקה ולקישור wa.me שבעמודה T
+function s17_waText(name, viewerLink) {
+  return "שלום" + (name ? " " + name : "") + ",\n" +
+    "זה קישור אישי לצפייה בסיכום המידע הרפואי שלי באינפוגרפיקה:\n" +
+    viewerLink + "\n" +
+    "בכניסה יישלח אליך קוד חד-פעמי למייל. מומלץ לפתוח במחשב או בטאבלט.\n" +
+    "הקישור אישי — נא לא להעביר אותו לאחרים.\n" +
+    "תודה";
+}
+
+// קישור wa.me עם ההודעה המוכנה — נשמר בעמודה T (WhatsApp_Link) כגיבוי
+function s17_waLink(number, name, viewerLink) {
+  return S17_WA_BASE + number + "?text=" + encodeURIComponent(s17_waText(name, viewerLink));
+}
+
+// רענון משותף: בניית הנתונים (בלי קישורי מקור) ← סנכרון עותק הצפייה ← מפתח אישי + Owner_Key_Hash
+// בלשונית ההגדרות ← עמודות R-U בגליון האנשים (Viewer_Link לנמען תקין, Owner_Link לשורת המטופל,
+// WhatsApp_Link לנמען עם נייד תקין, Link_Updated). שום הודעה לא נשלחת.
+// מחזירה { sync, links, payload, stamp, sentText, viewerCount, waCount, ownerCount }.
+function s17_refreshCore(sheet, people, specMaps, now) {
+  const tag = "[S17-REFRESH] ";
+  const col = people.col;
+  const stamp    = Utilities.formatDate(now, "Asia/Jerusalem", "dd-MM-yyyy_HHmm");
+  const sentText = Utilities.formatDate(now, "Asia/Jerusalem", "dd/MM/yyyy HH:mm");
+
+  const payload = s17_buildPayload("");
+  const links = s17_stripSourceLinks(payload);
+  const sync = s17_syncViewCopy(people.all, col, specMaps.specByName, payload, stamp, sentText);
+
+  const key = s17_ownerKey();
+  s17_writeOwnerHash(SpreadsheetApp.openById(S17_VIEW_SHEET_ID), s17_sha256Hex(key));
+
+  // עמודות R-U — עמודה אחר עמודה (לפי שם הכותרת), בעיצוב טקסט
+  const pidRows = s17_pidRowMap(people.all, col);
+  let viewerCount = 0, waCount = 0, ownerCount = 0;
+  const out = people.all.map(function(v) {
+    const type = String(v[col("Person_Type")] || "").trim();
+    const pid  = String(v[col("Person_ID")] || "").trim().toUpperCase();
+    const name = String(v[col("Full_Name")] || "").trim();
+    let viewer = "", owner = "", wa = "";
+    if (type === "מטופל") {
+      owner = S17_VIEW_URL + "?o=" + key;
+      ownerCount++;
+    } else if (S17_SEND_TYPES.indexOf(type) !== -1 && S17_VIEW_PID_PATTERN.test(pid) && pidRows[pid].length === 1) {
+      viewer = S17_VIEW_URL + "?p=" + pid;
+      viewerCount++;
+      const num = s17_waNumber(v[col("Mobile")]);
+      if (num) { wa = s17_waLink(num, name, viewer); waCount++; }
+    }
+    return [viewer, owner, wa, (viewer || owner) ? sentText : ""];
+  });
+  if (out.length) {
+    S17_LINK_COLS.forEach(function(name, i) {
+      sheet.getRange(S17_FIRST_DATA_ROW, col(name) + 1, out.length, 1).setNumberFormat("@")
+        .setValues(out.map(function(r) { return [r[i]]; }));
+    });
+  }
+  SpreadsheetApp.flush();
+  Logger.log(tag + "✅ עמודות R-U: " + viewerCount + " קישורי נמען, " + waCount + " ווטסאפ, " +
+    ownerCount + " קישור אישי | Owner_Key_Hash נכתב ואומת");
+  return { sync: sync, links: links, payload: payload, stamp: stamp, sentText: sentText,
+           viewerCount: viewerCount, waCount: waCount, ownerCount: ownerCount };
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #299] אייקון "רענן אינפוגרפיקה" בגליון פרופיל_מטופלים_מטפלים — עדכון עותק הצפייה
+// וקישורי הנמענים (R-U) לפי הנתונים של היום. שום הודעה לא נשלחת — מי שכבר קיבל קישור רואה
+// את הגרסה החדשה בכניסה הבאה (הקישור לנמען קבוע).
+// ══════════════════════════════════════════════════════════════════
+function s17_refreshInfographic() {
+  const ui = SpreadsheetApp.getUi();
+  const title = "רענן אינפוגרפיקה";
+  try {
+    const ss    = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(S17_PROFILE_SHEET_NAME);
+    if (!sheet) { ui.alert(title, "הגליון " + S17_PROFILE_SHEET_NAME + " לא נמצא.", ui.ButtonSet.OK); return; }
+    const people = s17_readPeople(sheet);
+    if (people.missing.length) {
+      ui.alert(title, "חסרות עמודות בגליון: " + people.missing.join(", "), ui.ButtonSet.OK);
+      return;
+    }
+    ss.toast("בונה את האינפוגרפיקה ומעדכן את עותק הצפייה…", title, 60);
+    const r = s17_refreshCore(sheet, people, s17_specMaps(ss), new Date());
+    Logger.log("[S17-REFRESH] קישורי מקור שהוסרו: " + r.links + " | עותק הצפייה: " + r.sync.recipients +
+      " נמענים, תוכן: " + r.sync.keys.join(", ") + " (" + r.sync.kb + " KB)");
+    ui.alert(title + " — סיכום",
+      "עותק הצפייה עודכן (" + r.sentText + "): " + r.sync.recipients + " נמענים, " +
+      r.sync.keys.length + " קבצי אינפוגרפיקה (" + r.sync.kb + " KB).\n\n" +
+      "קישורים בעמודות R-U: " + r.viewerCount + " נמענים, מתוכם " + r.waCount + " עם ווטסאפ" +
+      (r.ownerCount ? ", והקישור האישי בשורת המטופל." : ".") + "\n\n" +
+      "לא נשלחה שום הודעה. מי שכבר קיבל קישור יראה את הגרסה החדשה בכניסה הבאה.", ui.ButtonSet.OK);
+  } catch (e) {
+    Logger.log("[S17-REFRESH] שגיאה: " + e.toString());
+    ui.alert("שגיאה ברענון האינפוגרפיקה: " + e.message);
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #299] אייקון "שלח לנמען" (לשעבר "שלח לרופא") — מסמנים שורה אחת או יותר של נמענים:
+//   (1) בדיקת השורות (s17_checkRecipients) — השאר מדולגים עם סיבה.
+//   (2) רענון משותף (s17_refreshCore) — עותק הצפייה וקישורי R-U, כך שהתצוגה המקדימה זהה למה שהנמען יקבל.
+//   (3) חלון תצוגה מקדימה: האינפוגרפיקה המלאה + פס שליחה (s17_buildPreviewHtml) — לכל נמען ☑ מייל / ☐ ווטסאפ.
+//   (4) "שלח" ← s17_sendFromPreview: מייל ישיר, Last_Sent, וכפתור "פתח ווטסאפ" לכל נמען שסומן.
+// ══════════════════════════════════════════════════════════════════
 function s17_sendInfographicToSelected() {
   const ui = SpreadsheetApp.getUi();
+  const title = "שלח לנמען";
   try {
     const ss    = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ss.getActiveSheet();
     if (sheet.getName() !== S17_PROFILE_SHEET_NAME) {
-      ui.alert("שליחה לרופא", "הפעולה זמינה רק בגליון " + S17_PROFILE_SHEET_NAME + ".", ui.ButtonSet.OK);
+      ui.alert(title, "הפעולה זמינה רק בגליון " + S17_PROFILE_SHEET_NAME + ".", ui.ButtonSet.OK);
       return;
     }
 
@@ -961,135 +1200,222 @@ function s17_sendInfographicToSelected() {
     });
     const rows = Object.keys(marked).map(Number).sort(function(a, b) { return a - b; });
     if (!rows.length) {
-      ui.alert("שליחה לרופא", "יש לסמן שורה אחת או יותר של נמענים (משורה " + S17_FIRST_DATA_ROW +
+      ui.alert(title, "יש לסמן שורה אחת או יותר של נמענים (משורה " + S17_FIRST_DATA_ROW +
         " והלאה) ואז ללחוץ על האייקון.", ui.ButtonSet.OK);
       return;
     }
 
-    const lastCol = sheet.getLastColumn();
-    const headers = sheet.getRange(S17_HEADER_ROW, 1, 1, lastCol).getValues()[0];
-    const col = function(name) { return headers.indexOf(name); };
-    // [Task #297] Person_ID — המזהה בקישור האישי
-    const need = ["Person_Type", "Person_ID", "Full_Name", "Email", "Specialties", "Active", "Last_Sent"];
-    const missing = need.filter(function(n) { return col(n) === -1; });
-    if (missing.length) {
-      ui.alert("שליחה לרופא", "חסרות עמודות בגליון: " + missing.join(", "), ui.ButtonSet.OK);
+    const people = s17_readPeople(sheet);
+    if (people.missing.length) {
+      ui.alert(title, "חסרות עמודות בגליון: " + people.missing.join(", "), ui.ButtonSet.OK);
       return;
     }
-    // [Task #297] כל שורות הגליון — לסנכרון רשימת הנמענים לעותק; השורות שסומנו נלקחות מתוכן
-    const all = sheet.getRange(S17_FIRST_DATA_ROW, 1, lastRow - S17_FIRST_DATA_ROW + 1, lastCol).getValues();
-    // [Task #297] מזהה שמופיע ביותר משורה אחת — הנמען מדולג (הקוד החד-פעמי היה נשלח לאדם אחר)
-    const pidRows = s17_pidRowMap(all, col);
-
-    // שם התמחות → קוד SPEC לפי הקטלוג
-    const specByName = {}, specName = {};
-    s17_readCatalogBlock(ss.getSheetByName(S17_CODE_MAP_SHEET_NAME), S17_MAP_COL_SPECIALTY).forEach(function(o) {
-      if (o.name) specByName[o.name] = o.code;
-      specName[o.code] = o.name || o.code;
-    });
-
-    const recipients = [], skipped = [];
-    rows.forEach(function(r) {
-      const v = all[r - S17_FIRST_DATA_ROW];
-      const type  = String(v[col("Person_Type")] || "").trim();
-      const pid   = String(v[col("Person_ID")] || "").trim().toUpperCase();
-      const name  = String(v[col("Full_Name")] || "").trim();
-      const email = String(v[col("Email")] || "").trim();
-      const active = String(v[col("Active")] || "").trim();
-      const label = "שורה " + r + (name ? " (" + name + ")" : "");
-      if (S17_SEND_TYPES.indexOf(type) === -1) { skipped.push(label + " — סוג רשומה: " + (type || "ריק")); return; }
-      if (active !== "כן") { skipped.push(label + " — לא פעיל"); return; }
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { skipped.push(label + " — אין אימייל תקין"); return; }
-      if (!S17_VIEW_PID_PATTERN.test(pid)) { skipped.push(label + " — אין מזהה תקין (Person_ID)"); return; }
-      if (pidRows[pid].length > 1) {
-        skipped.push(label + " — מזהה כפול " + pid + " (שורות " + pidRows[pid].join(", ") + ") — יש לתקן בגליון");
-        return;
-      }
-      const first = String(v[col("Specialties")] || "").split(",")[0].trim();
-      recipients.push({ row: r, pid: pid, name: name, email: email, spec: specByName[first] || "", specText: first });
-    });
-
-    if (!recipients.length) {
-      ui.alert("שליחה לרופא", "אין נמענים מתאימים בשורות שסומנו.\n\n" + skipped.join("\n"), ui.ButtonSet.OK);
+    const specMaps = s17_specMaps(ss);
+    const check = s17_checkRecipients(rows, people.all, people.col, specMaps);
+    if (!check.recipients.length) {
+      ui.alert(title, "אין נמענים מתאימים בשורות שסומנו.\n\n" + check.skipped.join("\n"), ui.ButtonSet.OK);
       return;
     }
 
-    const confirmText = "תיווצר טיוטה בג'ימייל לכל נמען, עם קישור אישי לצפייה באינפוגרפיקה " +
-      "(בלי קובץ מצורף ובלי קישורים למסמכי המקור). לפני כן יעודכן עותק הצפייה: רשימת הנמענים " +
-      "והאינפוגרפיקה לפי הנתונים של היום. " +
-      "שום דבר לא נשלח — הבדיקה והשליחה מהטיוטות.\n\n" +
-      recipients.map(function(x) {
-        return "• " + (x.name || x.email) + " <" + x.email + "> — נפתח בתחום: " + (x.spec ? x.specText : "ללא סינון");
-      }).join("\n") +
-      (skipped.length ? "\n\nידולגו:\n" + skipped.join("\n") : "") + "\n\nלהמשיך?";
-    if (ui.alert("שליחה לרופא — אישור", confirmText, ui.ButtonSet.YES_NO) !== ui.Button.YES) {
-      ss.toast("בוטל — לא נוצרו טיוטות", "שליחה לרופא", 4);
-      return;
-    }
-
-    ss.toast("בונה את האינפוגרפיקה ומעדכן את עותק הצפייה…", "שליחה לרופא", 60);
-    const now      = new Date();
-    const stamp    = Utilities.formatDate(now, "Asia/Jerusalem", "dd-MM-yyyy_HHmm");
-    const dateText = Utilities.formatDate(now, "Asia/Jerusalem", "dd/MM/yyyy");
-    const sentText = Utilities.formatDate(now, "Asia/Jerusalem", "dd/MM/yyyy HH:mm");
-
-    const payload = s17_buildPayload("");
-    const links = s17_stripSourceLinks(payload);
-    // [Task #297] סנכרון לעותק הצפייה — אם נכשל, לא נוצרות טיוטות (קישור בלי תוכן עדכני)
-    const sync = s17_syncViewCopy(all, col, specByName, payload, stamp, sentText);
-
-    const done = [], failed = [];
-    recipients.forEach(function(x) {
-      try {
-        const link = S17_VIEW_URL + "?p=" + x.pid;
-        // [Task #260] נוסח המייל — הוראות פתיחה, הפניה למדריך ושאלות משוב (בלי מספור ובלי אנגלית —
-        // מונע היפוך כיוון בתצוגה). מוצג מיושר לימין דרך גרסת ה-HTML (s17_createDraftWithHtml).
-        // [Task #297] קישור אישי במקום קובץ מצורף — נפתח בדפדפן בכל מכשיר, כניסה בקוד חד-פעמי במייל.
-        const body = "שלום" + (x.name ? " " + x.name : "") + ",\n\n" +
-          "זה קישור אישי לצפייה בסיכום המידע הרפואי שלי באינפוגרפיקה:\n" +
-          link + "\n\n" +
-          "איך נכנסים:\n" +
-          "א. ללחוץ על הקישור — הוא נפתח בדפדפן, בכל מכשיר.\n" +
-          "ב. ללחוץ על \"שלח לי קוד כניסה\" — קוד בן 6 ספרות יישלח לכתובת המייל הזו.\n" +
-          "ג. להקליד את הקוד. הקוד תקף 10 דקות, ובכל כניסה מבקשים קוד חדש.\n\n" +
-          "אם הקישור לא נפתח (למשל מתוך ווטסאפ) — להעתיק אותו ולהדביק בשורת הכתובת של הדפדפן.\n" +
-          "בראש הדף עשויה להופיע הודעה של גוגל על יישום שנוצר על ידי משתמש — זה תקין.\n" +
-          "בשלב זה התצוגה מותאמת בעיקר למחשב ולטאבלט.\n\n" +
-          (x.spec ? "האינפוגרפיקה נפתחת בלשונית היסטוריה, מסוננת לתחום: " + specName[x.spec] + " — אפשר לשנות את הסינון.\n" : "") +
-          "בתוך האינפוגרפיקה יש לשונית \"מדריך\" — הסבר על המסך, הסימנים ואמינות הנתונים.\n" +
-          "מסמכי המקור זמינים לפי בקשה.\n" +
-          "הנתונים נכונים לתאריך " + dateText + ".\n" +
-          "הקישור אישי — נא לא להעביר אותו לאחרים.\n\n" +
-          "אשמח למשוב קצר:\n" +
-          "א. כמה זמן לקח לך להבין את התמונה הכללית — ובאיזו לשונית?\n" +
-          "ב. איזה מידע חסר לך כדי להתכונן לביקור שלי?\n" +
-          "ג. איזה סימן, צבע או אייקון לא היה ברור?\n" +
-          "ד. האם היית מעדיף/ה לקבל תיק כזה במקום מסמכים לפני תור — ולמה?\n\n" +
-          "אם הקישור לא נפתח או שהקוד לא הגיע — אשמח לדעת.\n\n" +
-          "בברכה";
-        s17_createDraftWithHtml(x.email, "MedicalPilot — סיכום מידע רפואי באינפוגרפיקה (" + dateText + ")",
-          body, "", "");
-        sheet.getRange(x.row, col("Last_Sent") + 1).setValue(sentText + " · קישור");
-        done.push(x);
-      } catch (err) {
-        Logger.log("[S17-SEND] ❌ " + x.email + ": " + err.toString());
-        failed.push((x.name || x.email) + " — " + err.message);
-      }
-    });
-
-    Logger.log("[S17-SEND] טיוטות: " + done.length + " | כשלים: " + failed.length + " | קישורי מקור שהוסרו: " + links +
-      " | עותק הצפייה: " + sync.recipients + " נמענים, תוכן: " + sync.keys.join(", ") + " (" + sync.kb + " KB)");
-    ui.alert("שליחה לרופא — סיכום",
-      "עותק הצפייה עודכן: " + sync.recipients + " נמענים, " + sync.keys.length + " קבצי אינפוגרפיקה.\n\n" +
-      "נוצרו " + done.length + " טיוטות בג'ימייל (תיקיית \"טיוטות\"), עם קישור אישי:\n" +
-      done.map(function(x) { return "• " + (x.name || x.email); }).join("\n") +
-      (failed.length ? "\n\nנכשלו:\n" + failed.join("\n") : "") +
-      (skipped.length ? "\n\nדולגו:\n" + skipped.join("\n") : "") +
-      "\n\nהטיוטות: " + S17_GMAIL_DRAFTS_URL + "\nיש לבדוק כל טיוטה ולשלוח ממנה.", ui.ButtonSet.OK);
+    ss.toast("בונה את האינפוגרפיקה ומעדכן את עותק הצפייה…", title, 60);
+    const r = s17_refreshCore(sheet, people, specMaps, new Date());
+    const html = s17_buildPreviewHtml(r.payload, r.stamp, check.recipients, check.skipped);
+    ui.showModalDialog(
+      HtmlService.createHtmlOutput(html).setWidth(S17_DIALOG_WIDTH).setHeight(S17_DIALOG_HEIGHT),
+      title + " — תצוגה מקדימה (כפי שהנמען יראה)");
   } catch (e) {
     Logger.log("[S17-SEND] שגיאה: " + e.toString());
-    ui.alert("שגיאה בשליחה לרופא: " + e.message);
+    ui.alert("שגיאה בשליחה לנמען: " + e.message);
   }
+}
+
+// טקסט בטוח להצגה בתוך HTML
+function s17_escHtml(s) {
+  return String(s === null || s === undefined ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// דף התצוגה המקדימה: קובץ האינפוגרפיקה לנמען (תצוגה מלאה, בלי סינון) + פס שליחה קבוע בתחתית.
+// הפס מוזרק לפני </body> — הקובץ עצמו לא משתנה. כל השמות בפס מתחילים ב-s17 (בלי התנגשות עם הקובץ).
+// [Task #299] ווטסאפ: כפתור "העתק הודעה לווטסאפ" לכל נמען — ההודעה מועתקת ללוח ומדביקים ידנית בשיחה
+// בווטסאפ הפתוח (במקום קישור wa.me שעובר בדף ביניים). אם ההעתקה נחסמת — ההודעה מוצגת בתיבה לסימון והעתקה.
+function s17_buildPreviewHtml(payload, stamp, recipients, skipped) {
+  let html = s17_buildSnapshotHtml(payload, "", true, stamp);
+  if (!html) throw new Error("קובץ האינפוגרפיקה נבנה ריק");
+  const items = recipients.map(function(x) { return { row: x.row, pid: x.pid }; });
+  const rowsHtml = recipients.map(function(x) {
+    return '<tr><td>' + s17_escHtml(x.name || x.email) + '</td>' +
+      '<td dir="ltr" style="text-align:right">' + s17_escHtml(x.email) + '</td>' +
+      '<td>' + s17_escHtml(x.spec ? x.specText : "ללא סינון") + '</td>' +
+      '<td><label><input type="checkbox" id="s17m_' + x.row + '" checked> מייל</label></td>' +
+      '<td><label' + (x.wa ? '' : ' title="אין נייד תקין בעמודה Mobile"') + '><input type="checkbox" id="s17w_' +
+      x.row + '"' + (x.wa ? '' : ' disabled') + '> ווטסאפ' + (x.wa ? '' : ' (אין נייד)') + '</label></td></tr>';
+  }).join("");
+  const bar =
+    '<div id="s17SendBar" dir="rtl" style="position:fixed;left:0;right:0;bottom:0;z-index:2147483000;' +
+    'background:#ffffff;border-top:3px solid #00ACC1;box-shadow:0 -2px 10px rgba(0,0,0,.2);' +
+    'font:14px Arial,sans-serif;color:#1f2d3d;direction:rtl;text-align:right;max-height:45vh;overflow:auto">' +
+    '<div style="display:flex;align-items:center;gap:10px;padding:8px 12px;background:#e0f7fa">' +
+    '<b style="flex:1">שליחה לנמענים — הנתונים עודכנו בעותק הצפייה. סמן ערוצים ולחץ "שלח".</b>' +
+    '<button type="button" id="s17Toggle" onclick="s17ToggleBar()" style="padding:4px 10px">הסתר ▼</button></div>' +
+    '<div id="s17BarBody" style="padding:8px 12px">' +
+    '<table style="border-collapse:collapse;width:100%"><tr style="background:#f1f5f9">' +
+    '<th style="text-align:right">נמען</th><th style="text-align:right">אימייל</th>' +
+    '<th style="text-align:right">נפתח בתחום</th><th></th><th></th></tr>' + rowsHtml + '</table>' +
+    (skipped.length ? '<div style="margin-top:6px;color:#8a5a00">ידולגו: ' +
+      skipped.map(s17_escHtml).join(" · ") + '</div>' : '') +
+    '<div style="margin-top:8px"><button type="button" id="s17SendBtn" onclick="s17SendNow()" ' +
+    'style="padding:8px 22px;background:#00ACC1;color:#fff;border:0;border-radius:6px;font-size:15px">שלח</button> ' +
+    '<button type="button" onclick="google.script.host.close()" style="padding:8px 16px">סגור בלי לשלוח</button>' +
+    '<span id="s17Status" style="margin-right:12px"></span></div>' +
+    '<div id="s17Results" style="margin-top:8px"></div></div></div>' +
+    '<script>' +
+    'var S17_ITEMS = ' + JSON.stringify(items) + ';' +
+    'var S17_WA = [];' +
+    'function s17Copy(btn, i) { var t = S17_WA[i]; var ok = false;' +
+    ' var ta = document.createElement("textarea"); ta.value = t.text; ta.setAttribute("readonly", "");' +
+    ' ta.style.position = "fixed"; ta.style.top = "-1000px"; document.body.appendChild(ta); ta.select();' +
+    ' try { ok = document.execCommand("copy"); } catch (e) { ok = false; }' +
+    ' document.body.removeChild(ta);' +
+    ' if (!ok && navigator.clipboard) { navigator.clipboard.writeText(t.text).then(function() { s17Copied(btn, t, true); },' +
+    '  function() { s17Copied(btn, t, false); }); return; }' +
+    ' s17Copied(btn, t, ok); }' +
+    'function s17Copied(btn, t, ok) { var note = btn.nextSibling;' +
+    ' if (ok) { note.textContent = " הועתק ✓ — הדבק בשיחה עם " + t.name + " (" + t.phone + ") ולחץ שלח בווטסאפ"; return; }' +
+    ' note.textContent = " ההעתקה האוטומטית נחסמה — סמן את ההודעה בתיבה (Ctrl+A) והעתק (Ctrl+C):";' +
+    ' var box = document.createElement("textarea"); box.value = t.text; box.rows = 6;' +
+    ' box.setAttribute("style", "display:block;width:100%;margin-top:4px;direction:rtl");' +
+    ' note.parentNode.appendChild(box); box.focus(); box.select(); }' +
+    'function s17ToggleBar() { var b = document.getElementById("s17BarBody"); var t = document.getElementById("s17Toggle");' +
+    ' if (b.style.display === "none") { b.style.display = ""; t.textContent = "הסתר ▼"; }' +
+    ' else { b.style.display = "none"; t.textContent = "הצג ▲"; } }' +
+    'function s17SendNow() {' +
+    ' var list = S17_ITEMS.map(function(x) { var w = document.getElementById("s17w_" + x.row);' +
+    '  return { row: x.row, pid: x.pid, mail: document.getElementById("s17m_" + x.row).checked, wa: !!(w && w.checked) }; })' +
+    '  .filter(function(x) { return x.mail || x.wa; });' +
+    ' var st = document.getElementById("s17Status");' +
+    ' if (!list.length) { st.textContent = "לא סומן אף ערוץ."; return; }' +
+    ' document.getElementById("s17SendBtn").disabled = true; st.textContent = "שולח…";' +
+    ' google.script.run.withSuccessHandler(function(res) {' +
+    '  st.textContent = "הסתיים.";' +
+    '  var box = document.getElementById("s17Results"); box.innerHTML = "";' +
+    '  (res.results || []).forEach(function(x) {' +
+    '   var line = document.createElement("div"); line.style.margin = "4px 0";' +
+    '   line.textContent = (x.ok ? "✅ " : "❌ ") + x.name + (x.mail ? " — מייל: " + x.mail : "") + (x.msg ? " — " + x.msg : "") + " ";' +
+    '   if (x.waText) { var idx = S17_WA.push({ name: x.name, phone: x.waPhone, text: x.waText }) - 1;' +
+    '    var b = document.createElement("button"); b.type = "button"; b.textContent = "העתק הודעה לווטסאפ";' +
+    '    b.setAttribute("style", "padding:4px 12px;background:#25D366;color:#fff;border:0;border-radius:6px;cursor:pointer");' +
+    '    b.onclick = function() { s17Copy(b, idx); }; line.appendChild(b);' +
+    '    line.appendChild(document.createElement("span")); }' +
+    '   box.appendChild(line); });' +
+    '  var note = document.createElement("div"); note.style.marginTop = "6px";' +
+    '  note.textContent = "ווטסאפ: כל כפתור מעתיק את ההודעה ללוח — פותחים בווטסאפ את השיחה עם הנמען, מדביקים (Ctrl+V) ושולחים. אפשר לסגור את החלון בסיום.";' +
+    '  box.appendChild(note);' +
+    ' }).withFailureHandler(function(e) {' +
+    '  st.textContent = "שגיאה: " + (e && e.message ? e.message : e); document.getElementById("s17SendBtn").disabled = false;' +
+    ' }).s17_sendFromPreview(list); }' +
+    '</script>';
+  const pos = html.lastIndexOf("</body>");
+  return pos !== -1 ? html.substring(0, pos) + bar + html.substring(pos) : html + bar;
+}
+
+// נוסח המייל לנמען — קישור אישי, הוראות כניסה, הפניה למדריך ושאלות משוב (בלי מספור ובלי אנגלית).
+function s17_mailBody(x, specName, dateText) {
+  const link = S17_VIEW_URL + "?p=" + x.pid;
+  return "שלום" + (x.name ? " " + x.name : "") + ",\n\n" +
+    "זה קישור אישי לצפייה בסיכום המידע הרפואי שלי באינפוגרפיקה:\n" +
+    link + "\n\n" +
+    "איך נכנסים:\n" +
+    "א. ללחוץ על הקישור — הוא נפתח בדפדפן, בכל מכשיר.\n" +
+    "ב. ללחוץ על \"שלח לי קוד כניסה\" — קוד בן 6 ספרות יישלח לכתובת המייל הזו.\n" +
+    "ג. להקליד את הקוד. הקוד תקף 10 דקות, ובכל כניסה מבקשים קוד חדש.\n\n" +
+    "אם הקישור לא נפתח (למשל מתוך ווטסאפ) — להעתיק אותו ולהדביק בשורת הכתובת של הדפדפן.\n" +
+    "בראש הדף עשויה להופיע הודעה של גוגל על יישום שנוצר על ידי משתמש — זה תקין.\n" +
+    "בשלב זה התצוגה מותאמת בעיקר למחשב ולטאבלט.\n\n" +
+    (x.spec ? "האינפוגרפיקה נפתחת בלשונית היסטוריה, מסוננת לתחום: " + specName[x.spec] + " — אפשר לשנות את הסינון.\n" : "") +
+    "בתוך האינפוגרפיקה יש לשונית \"מדריך\" — הסבר על המסך, הסימנים ואמינות הנתונים.\n" +
+    "מסמכי המקור זמינים לפי בקשה.\n" +
+    "הנתונים נכונים לתאריך " + dateText + ".\n" +
+    "הקישור אישי — נא לא להעביר אותו לאחרים.\n\n" +
+    "אשמח למשוב קצר:\n" +
+    "א. כמה זמן לקח לך להבין את התמונה הכללית — ובאיזו לשונית?\n" +
+    "ב. איזה מידע חסר לך כדי להתכונן לביקור שלי?\n" +
+    "ג. איזה סימן, צבע או אייקון לא היה ברור?\n" +
+    "ד. האם היית מעדיף/ה לקבל תיק כזה במקום מסמכים לפני תור — ולמה?\n\n" +
+    "אם הקישור לא נפתח או שהקוד לא הגיע — אשמח לדעת.\n\n" +
+    "בברכה";
+}
+
+// [Task #299] נקראת מפס השליחה בתצוגה המקדימה (google.script.run). לא מסתמכת על החלון: קוראת מחדש
+// את גליון האנשים ובודקת כל נמען (s17_checkRecipients) — שורה שהשתנתה (מזהה שונה / לא פעיל) לא נשלחת.
+// items — [{ row, pid, mail, wa }]. מייל — ישיר (טיוטה שנשלחת מיד, Gmail המתקדם); ווטסאפ — מוחזרים טקסט
+// ההודעה והנייד, להעתקה ידנית לשיחה. Last_Sent: "תאריך שעה · מייל + ווטסאפ" לפי הערוצים שבוצעו.
+function s17_sendFromPreview(items) {
+  const tag = "[S17-SEND] ";
+  const ss    = SpreadsheetApp.openById(S17_SPREADSHEET_ID);
+  const sheet = ss.getSheetByName(S17_PROFILE_SHEET_NAME);
+  if (!sheet) throw new Error("הגליון " + S17_PROFILE_SHEET_NAME + " לא נמצא");
+  const people = s17_readPeople(sheet);
+  if (people.missing.length) throw new Error("חסרות עמודות בגליון: " + people.missing.join(", "));
+  const col = people.col;
+  const specMaps = s17_specMaps(ss);
+  const list = Array.isArray(items) ? items : [];
+  const rows = list.map(function(it) { return Number(it.row); })
+    .filter(function(r) { return r >= S17_FIRST_DATA_ROW; });
+  const check = s17_checkRecipients(rows, people.all, col, specMaps);
+  const byRow = {};
+  check.recipients.forEach(function(x) { byRow[x.row] = x; });
+
+  const now      = new Date();
+  const dateText = Utilities.formatDate(now, "Asia/Jerusalem", "dd/MM/yyyy");
+  const sentText = Utilities.formatDate(now, "Asia/Jerusalem", "dd/MM/yyyy HH:mm");
+  const subject  = "MedicalPilot — סיכום מידע רפואי באינפוגרפיקה (" + dateText + ")";
+  const results  = [];
+  let mailOk = 0, mailFail = 0, waCount = 0;
+
+  list.forEach(function(it) {
+    const row = Number(it.row);
+    const x = byRow[row];
+    if (!x || x.pid !== String(it.pid || "").trim().toUpperCase()) {
+      results.push({ ok: false, name: "שורה " + row, mail: "", waText: "", waPhone: "",
+                     msg: "הנמען השתנה בגליון או אינו מתאים יותר — לא נשלח" });
+      return;
+    }
+    const res = { ok: true, name: x.name || x.email, mail: "", waText: "", waPhone: "", msg: "" };
+    const channels = [];
+    if (it.mail) {
+      try {
+        const draft = s17_createDraftWithHtml(x.email, subject, s17_mailBody(x, specMaps.specName, dateText), "", "");
+        Gmail.Users.Drafts.send({ id: draft.id }, "me");
+        res.mail = "נשלח";
+        channels.push("מייל");
+        mailOk++;
+      } catch (err) {
+        Logger.log(tag + "❌ " + x.email + ": " + err.toString());
+        res.ok = false;
+        res.mail = "נכשל (" + err.message + ")";
+        mailFail++;
+      }
+    }
+    if (it.wa) {
+      if (x.wa) {
+        res.waText  = s17_waText(x.name, S17_VIEW_URL + "?p=" + x.pid);
+        res.waPhone = x.wa;
+        channels.push("ווטסאפ");
+        waCount++;
+      } else {
+        res.ok = false;
+        res.msg = "אין נייד תקין לווטסאפ";
+      }
+    }
+    if (channels.length) {
+      sheet.getRange(row, col("Last_Sent") + 1).setValue(sentText + " · " + channels.join(" + "));
+    }
+    results.push(res);
+  });
+  SpreadsheetApp.flush();
+  Logger.log(tag + "מיילים שנשלחו: " + mailOk + " | נכשלו: " + mailFail + " | קישורי ווטסאפ: " + waCount);
+  return { results: results };
 }
 
 // [Task #296] טיוטה בג'ימייל עם קובץ HTML מצורף — שירות Gmail המתקדם (הרשאת gmail.modify הקיימת).
