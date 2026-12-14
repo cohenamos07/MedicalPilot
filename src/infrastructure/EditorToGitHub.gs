@@ -1,30 +1,34 @@
 /**
  * MedicalPilot — EditorToGitHub.gs
- * @version 100.4 | @updated 30/11/2026 20:40 | @service S10
+ * @version 100.5 | @updated 14/12/2026 17:42 | @service S10
  * @git https://raw.githubusercontent.com/cohenamos07/MedicalPilot/main/src/infrastructure/EditorToGitHub.gs
+ * @description מנוע סנכרון קוד מהעורך לגיטהאב — קריאת קובץ מעורך GAS ודחיפתו לריפוזיטורי.
  * @impacts מנוע סנכרון קוד מהעורך לגיטהאב — דוחף קבצי GAS לריפוזיטורי.
  *          מסנכרן 22 קבצי תשתית + יוצר VERSIONS.md ו-INDEX.md אוטומטית.
  *          תלויות: GITHUB_PAT ב-Script Properties.
  *          נקרא מהתפריט ומ-DevSyncInspector — אינו חלק מזרימת עיבוד אוטומטי.
  *          [v100.4] Menu_PROD הוסר מרשימת הסנכרון (Task #201 — הקובץ מנוטרל כ-Menu_PROD_DL).
- * שינוי: [v100.4] Task #201 — הוסרו הרשומה של Menu_PROD ב-_getFilesList ו-testSyncMenuProd.
- *                   אומת: diff מדויק מול העורך, node --check.
- *         [v100.3] הוספת @impacts לכותרת
- *         [v100.2] הוספת S08_Validate, S08_Sidebar, COLUMN_MAP, S06, S07, QA_Tests,
- *                  DevSyncInspector, S_Scheduler לרשימת הסנכרון
- *         [v100.2] pushVersionsFile — יצירת VERSIONS.md אוטומטית אחרי כל סנכרון
- *         [v100.2] updateIndexFile — עדכון INDEX.md אוטומטי אחרי כל סנכרון
- *         [v100.1] עדכונים קודמים
+ *          getFileContentFromEditor / syncEditorFileToGitHub מקבלות מזהה פרויקט (פרמטר רשות; ריק = הפרויקט
+ *          הראשי) — לסנכרון קבצי פרויקט הצפייה מ-DevSyncInspector. הסנכרון ההמוני (syncAllFilesToGitHub,
+ *          _getFilesList, testSync*) — לפרויקט הראשי בלבד.
+ * @callers DevSyncInspector.gs (devSync_SyncToGit), syncAllFilesToGitHub ו-testSync* (הרצה ידנית)
+ * @functions getFileContentFromEditor, pushFileToGitHub, syncEditorFileToGitHub, _getFilesList,
+ *            syncAllFilesToGitHub, pushVersionsFile, updateIndexFile, _extractVersionLine,
+ *            testSyncIngestion, testSyncMenuLab, testSyncMain, testSyncGitHubSync, testSyncEditorToGitHub,
+ *            testSyncServiceFolders, testSyncAuthCheck, testSyncS08Validate, testSyncColumnMap,
+ *            testSyncS06, testSyncS07, testSyncS08Sidebar
+ * @changes [v100.5] Task #302 — מזהה פרויקט כפרמטר רשות בקריאה מהעורך ובסנכרון קובץ בודד
  */
 
 // ══════════════════════════════════════════════════════════════════
 // קריאת קובץ מהעורך
 // ══════════════════════════════════════════════════════════════════
 
-function getFileContentFromEditor(fileName) {
+function getFileContentFromEditor(fileName, scriptId) {
   try {
-    const scriptId = "1mTd19xr7KOg71KyL33YoGZawMS1Cfh_xtvMJnbcZjyJQJIyvyuYKDqgf";
-    const url = "https://script.googleapis.com/v1/projects/" + scriptId + "/content";
+    // [Task #302] scriptId — פרמטר רשות; ריק = הפרויקט הראשי (התנהגות קודמת ללא שינוי)
+    const targetScriptId = scriptId || "1mTd19xr7KOg71KyL33YoGZawMS1Cfh_xtvMJnbcZjyJQJIyvyuYKDqgf";
+    const url = "https://script.googleapis.com/v1/projects/" + targetScriptId + "/content";
     const response = UrlFetchApp.fetch(url, {
       method: "get",
       headers: { "Authorization": "Bearer " + ScriptApp.getOAuthToken() },
@@ -98,9 +102,10 @@ function pushFileToGitHub(fileName, filePath, content) {
 // סנכרון קובץ בודד
 // ══════════════════════════════════════════════════════════════════
 
-function syncEditorFileToGitHub(fileName, githubPath) {
+function syncEditorFileToGitHub(fileName, githubPath, scriptId) {
   try {
-    const content = getFileContentFromEditor(fileName);
+    // [Task #302] scriptId — פרמטר רשות; ריק = הפרויקט הראשי (ברירת המחדל ב-getFileContentFromEditor)
+    const content = getFileContentFromEditor(fileName, scriptId);
     if (content === null) {
       SpreadsheetApp.getUi().alert("שגיאה: לא ניתן לקרוא את הקובץ [" + fileName + "] מהעורך.");
       return;
