@@ -1,297 +1,67 @@
 /**
  * @file        ViewEngine.gs
- * @version 2.13.1 | @updated 11/11/2026 20:55 | @service VIEWENGINE
+ * @version 2.18.0 | @updated 14/12/2026 20:44 | @service VIEWENGINE
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/ViewEngine.gs
- * @description מנוע מבטים — פילטר שורות וגלילה לפי הקשר עבודה בגליון ניהול_מיילים.
- *              13 איקונים בניהול_מיילים (S10 הוסר — עבר ליומן_אירועים_רפואי):
- *              expand, systemCheck, accessCheck, gmail, whatsapp, drive,
- *              metadata, convert, classify, s08, s09, qa, archive.
- *              כל איקון קבוע בעמודה קבועה לפי ICON_MAP — לעולם לא נמחק או מוזז.
- *              עמודות תמיד גלויות — אין הסתרת עמודות (חוץ מ-A בברירת מחדל).
- *              כל מבט = פילטר שורות + גלילה לעמודה רלוונטית.
- *              הרחב/צמצם = ביטול פילטר שורות + flush() + גלילה לתחילת גיליון.
- *              נקרא מאייקוני הגליון בלבד — אינו חלק מזרימת עיבוד אוטומטי.
- *              S11 QA — לא מפעיל פילטר שורות, עובד על כל הגליון.
- *              [v2.5.0] תמיכה בגליון יומן_אירועים_רפואי — 2 איקונים.
- *              [v2.8.0] Task 128 — "הרחב" הפך לדיספצ'ר רב-תכליתי: מיקום הסמן
- *              (עמודה) בזמן הלחיצה קובע אם מופעל מבט/פילטר ספציפי (8 עמודות
- *              ממופות ב-COLUMN_TO_VIEWKEY) או ביטול מלא (_doExpand — כל עמודה
- *              אחרת, כולל A). כל 12 אייקוני-הפעולה (כל ICON_MAP חוץ מ"הרחב")
- *              מבטלים כל פילטר פעיל בתחילת ריצתם באופן בלתי-תלוי, ללא קשר
- *              למיקום הסמן — כדי להבטיח שתהליכי S01-S09/QA/S12 תמיד רצים על
- *              הגליון ללא פילטר פעיל (חשד לשורש Task 123). שינוי זה חל אך
- *              ורק על ICON_MAP/VIEW_SHEET_NAME (ניהול_מיילים) — אין נגיעה
- *              ב-MEDICAL_EVENTS_ICON_MAP/runExpandViewEvents/runS10ViewIconEvents
- *              (יומן_אירועים_רפואי, ארכיטקטורה נפרדת).
- *              [v2.10.7] כרטיס אינפוגרפי לאירוע בודד (runInfographicIcon-
- *              MedicalStatus_LAB + LAB_Infographic.html) — תצוגה גרפית לפי
- *              קודים מאומתים: איבר/מערכת על דמות הגוף, חומרה, ודאות+דירוג,
- *              סוג אירוע, המלצה. אייקונים לפי שם קובץ = קוד בתיקיית אייקונים.
- *              [v2.10.9] הכרטיס האינפוגרפי מקבל את כל רשומות הגליון — מצב
- *              "אירוע" (השורה הפעילה) ומצב "היסטוריה" (כל האירועים על הדמות,
- *              סינון לפי מערכת גוף או התמחות רופא, ציר זמן).
- *              [v2.11.0] תמיכה בגליון תרופות_קבועות — 2 איקונים: העשרת
- *              קטלוג (S15, כללי לכל תחום) ואימות (S16, ימומש בשלב 4).
- * @impacts     ניהול_מיילים: קורא פילטרים — לא כותב ערכים לתאים.
- *              runStatusCheck כותב צבע רקע לשורות שגויות בלבד.
- *              יומן_אירועים_רפואי: setupMedicalEventsIcons — מכניס 4 איקונים אוטומטית.
- *              [v2.9.0] runS14ViewIconEvents כותב לעמודות J/K (Duplicate_Flag/
- *              Duplicate_Target_Ref) — בעקיפין, דרך קריאה ל-runS14() (S14_QArun.gs).
- *              [v2.10.6] מיפוי_קודים: refreshCodeMapLearning (אייקון "[ רענן ]")
- *              כותב לבלוק אירועים E-I בלבד — Raw_Value (H) + ריקים, בשורה הריקה
- *              הבאה בתוך הבלוק. אינו נוגע בבלוקים אחרים.
- *              [v2.10.7] runInfographicIconMedicalStatus_LAB — קריאה בלבד:
- *              יומן_מצב_רפואי (שורה פעילה, עמודות לפי שם כותרת כולל
- *              Organ_Code), מיפוי_קודים (בלוקים A-D/E-I/Y-AC דרך
- *              _s16_readCatalogBlock), תיקיית האייקונים בדרייב
- *              (1LMQWPaoXisYz8OoeeUee5lW1qNJqrP-K). לא כותב לשום גליון.
- *              [v2.10.9] runInfographicIconMedicalStatus_LAB — קריאה בלבד:
- *              כל שורות הנתונים ביומן_מצב_רפואי (משורה 5), ובנוסף בלוק
- *              ההתמחויות J-N במיפוי_קודים (עמודה 10). לא כותב לשום גליון.
- *              [v2.11.0] תרופות_קבועות: setupMedicationsIcons — מכניס 2 איקונים
- *              (שורה 2), תוויות ורקע תכלת בשורה 3, ומגביה את שורה 2 ל-45
- *              אם היא נמוכה מ-40. runS15EnrichIcon כותב לעמודות M-R בעקיפין,
- *              דרך runS15Enrich() (S15_EnrichCatalog.gs).
- *              [v2.12.0] מסנכרן_קבצים: setupDevSyncIcons — מוחק את האייקונים הקיימים,
- *              מכניס 4 איקונים בשורה 2 (A דוח מערכת, B קפוץ לתא, D סנכרון מהגיט,
- *              K סנכרון לגיט) ותוויות בתכלת בשורה 3. הפונקציות המשויכות
- *              (DevSyncInspector.gs) לא משתנות. לא כותב לנתונים (שורה 5 ומטה).
- *              [v2.13.0] runArchiveView (S12) חסום כברירת מחדל (S12_ARCHIVE_ENABLED=false):
- *              מציג הודעה בלבד — לא מוחק שורה ולא מעביר קבצים עד הסרת החסימה (Task #200).
- *              תלויות: S01 (checkSystemMorning) | S02 (checkUserAccess)
- *                      S03 (runEmailIngestion) | S04 (syncDriveFiles)
- *                      S05 (extractMetaData) | S06 (run_MedicalPilot_V2_6_2, nightlyConvertBatch)
- *                      S07 (run_S07_ActiveRow, executeS07Classification)
- *                      S08 (showMainSidebar) | S09 (runS09) | S10 (showS10Sidebar)
- *                      S11 (runQAViewMain) | S14 (runS14) | S15 (runS15Enrich)
- * @callers     אייקוני גליון ניהול_מיילים בלבד — שורה 2
- *              אייקוני גליון יומן_אירועים_רפואי — שורה 2
- *              אייקוני גליון תרופות_קבועות — שורה 2
- *              אייקוני גליון מסנכרן_קבצים — שורה 2 (הצבה בלבד; הפונקציות ב-DevSyncInspector.gs)
- * @functions   switchView | viewEngine_buildCriteria | _doExpand | _removeActiveFilter
- *              runExpandView | runSystemCheckIcon | runAccessCheckIcon
- *              runGmailIcon | runWhatsAppIcon | runDriveIcon
- *              runS05Icon | runS06Icon | runS07Icon
- *              runS08ViewIcon | runS09ViewIcon | runS10ViewIcon
- *              runQAView | runArchiveView | runStatusCheck
- *              _s12_archiveRow | _s12_moveFileByUrl (helpers, runArchiveView)
- *              setupIcons | cleanAndResetIcons | debugIcons
- *              runExpandViewEvents | runS10ViewIconEvents | runS13ViewIconEvents
- *              runS14ViewIconEvents | setupMedicalEventsIcons
- *              refreshMedicalEventsRows | runRefreshRowsIconEvents
- *              refreshMedicalStatusRows | _codeMap_buildLookup
- *              refreshCodeMapLearning | runRefreshIconCodeMap
- *              _labInfographic_blobToDataUri | _labInfographic_findEventIcons
- *              _labInfographic_loadIconMap | runInfographicIconMedicalStatus_LAB
- *              _labInfographic_buildCatalogs | _labInfographic_buildRecord
- *              runS15EnrichIcon | runS15ValidateIcon | setupMedicationsIcons
- *              setupDevSyncIcons | S12_ARCHIVE_ENABLED (קבוע)
- * @changes     [v2.13.1] Task #232 — LAB_INFOGRAPHIC_ICON_FOLDER_ID הוחלף מתיקיית אייקוני_מערכת
- *              לתיקיית אייקונים_רפואיים (1GBO9kR3R8te8-apNMBT4uDcV1dEDtkU_) — הסט המאושר: 27 SVG
- *              חדשים בסגנון קווי אפור+תכלת (תג אותיות לאיברים) + 19 PNG ישנים + RECO.png. ללא
- *              שינוי לוגיקה — הטעינה לפי שם קובץ = קוד פועלת גם ל-SVG (data URI לפי סוג התוכן).
- *              אומת מול הקוד החי (diff מדויק, node --check) ובבדיקה בפועל: אייקוני איברים חדשים
- *              עם תג, אייקוני מערכות ישנים, אייקון ההמלצה מוצג.
- * @changes     [v2.13.0] Task #200 — חסימה זמנית לארכוב (S12): runArchiveView מוחקת שורה
- *              מניהול_מיילים ומעבירה קבצים בדרייב (moveTo), וטרם נבדקה מקצה לקצה. נוסף
- *              מתג S12_ARCHIVE_ENABLED = false מעל הפונקציה; כשהוא כבוי — הודעת "הארכוב
- *              חסום זמנית (Task #200)" ו-return, לפני כל קריאה או כתיבה. חל גם על האייקון
- *              בעמודה V וגם על הפריט "ארכוב מסמכים (S12)" בתפריט PROD. להפעלה — לשנות
- *              ל-true. _s12_archiveRow ללא שינוי. אומת מול הקוד החי (diff מדויק, node
- *              --check לכל הקבצים יחד) ובבדיקה בפועל: לחיצה על האייקון — הודעת החסימה בלבד.
- * @changes     [v2.12.0] Task #277 — גליון מסנכרן_קבצים: האייקונים הוצבו עד כה ידנית,
- *              בלי פונקציית הקמה. נוספו DEV_SYNC_ICON_MAP (4 איקונים, קבצים בתיקיית
- *              האייקונים בדרייב) + DEV_SYNC_ICON_LABEL_BG/FG/LAST_COL ו-setupDevSyncIcons,
- *              באותו דפוס כמו setupMedicationsIcons. אייקון הסנכרון לגיט
- *              (devSync_SyncToGit) הועבר מעמודה C לעמודה K (מעל Sync_Status) — הפונקציה
- *              פועלת לפי השורה המסומנת, לא לפי עמודת האייקון. הרצה חד-פעמית מהעורך
- *              דורשת שהגליון יהיה פתוח בלשונית (getUi). אומת מול הקוד החי (diff מדויק,
- *              node --check לכל הקבצים יחד — אין התנגשות שמות), בייצוא הגליון (4
- *              איקונים בעמודות A/B/D/K, תוויות שורה 3, C3 ריק) ובבדיקה בפועל (אייקון K
- *              מחזיר "כבר תואם").
- * @changes     [v2.11.0] Task #256 שלב 2 — גליון תרופות_קבועות: אייקוני העשרה
- *              ואימות (תוספת בלבד, ללא שינוי בפונקציות קיימות). (1) חדש:
- *              MEDICATIONS_SHEET_NAME ו-MEDICATIONS_ICON_MAP (אחרי CODE_MAP_ICON_MAP)
- *              — עמודה A: runS15EnrichIcon, catalog_enrich.png
- *              (1GitZgGy_JmlNyQIqBq5KyBS6ZEuZjsnj), תווית "[ S15 העשרה ]";
- *              עמודה B: runS15ValidateIcon, verifyMedicalData.png (זהה ל-S16),
- *              תווית "[ S16 אימות ]". (2) חדש: runS15EnrichIcon — דיאלוג אישור
- *              YES/NO, ואז runS15Enrich() עם typeof-guard. (3) חדש:
- *              runS15ValidateIcon — קורא ל-s15_showValidation אם קיימת, אחרת
- *              הודעת "טרם מומש" (שלב 4). (4) חדש: setupMedicationsIcons — אותו
- *              דפוס כמו setupMedicalStatusIcons. אומת מול הקוד החי (diff מדויק
- *              לשני הבלוקים, node --check) ובבדיקה פונקציונלית בגליון: 2
- *              אייקונים ותוויות, העשרה של 12 שורות, הודעת "טרם מומש".
- * @changes     [v2.10.9] Task #211 — כרטיס אינפוגרפי עם מצב היסטוריה
- *              (runInfographicIconMedicalStatus_LAB שוכתבה). (1) חדש:
- *              _labInfographic_buildCatalogs — קורא פעם אחת את קטלוגי האיברים,
- *              משפחות האירועים, הוודאות וההתמחויות (בלוק J-N, עמודה 10 —
- *              LAB_INFOGRAPHIC_SPECIALTY_MAP_FIRST_COL). (2) חדש:
- *              _labInfographic_buildRecord — בונה רשומת תצוגה לשורה אחת (אותה
- *              לוגיקה של הכרטיס הבודד: מערכת, איבר, מיקום, אייקון אירוע,
- *              חומרה, אבחנה, ודאות, המלצה) + תאריך כמספר למיון, סטטוס אימות
- *              ומפתח מיקום לקיבוץ. (3) הפונקציה הראשית בונה רשומות לכל שורות
- *              הגליון משורה 5 ושולחת לעמוד JSON אחד: רשומות, מפת אייקונים
- *              (ללא כפילויות), אינדקס השורה הפעילה, מצב פתיחה, שמות מערכות
- *              (S13_BODY_SYSTEMS), רשימת התמחויות ומיפוי התמחות→מערכות/
- *              אבחנות. שורה פעילה ללא נתונים → הודעה; אין שורת נתונים פעילה
- *              (שורות 1-4) → פתיחה ישירה במצב היסטוריה. (4) חדש: הקבוע
- *              LAB_INFOGRAPHIC_SPECIALTY_FILTER — מיפוי 19 התמחויות (SPEC00-
- *              SPEC18) למערכות גוף ו/או קודי אבחנה; כלליות (משפחה, פנימית,
- *              תעסוקה ועוד) = הכל. כותרת החלון: "אינפוגרפיקה רפואית". אומת
- *              מול הקוד החי (diff מדויק, node --check) ובבדיקה פונקציונלית
- *              בגליון: מצב אירוע זהה לקודם (שורה 7 — MRI, PIRADS 4), היסטוריה
- *              עם 8 סמנים מקובצים + אזור מערכתי, סינון מערכות והתמחויות,
- *              רשימה→כרטיס→חזרה, ציר זמן ופס מחלות רקע (11).
- * @changes     [v2.10.8] Task #228 — refreshMedicalStatusRows: רוחב המיון
- *              ביומן_מצב_רפואי היה קבוע (NUM_COLS=21) ולא כלל את Organ_Code
- *              (עמודה 22, Task #219) — בכל רענון השורות זזו וקוד האיבר נשאר
- *              במקום (שורות 7-8 שובשו). תוקן לרוחב דינמי (getLastColumn), כולל
- *              עמודות עתידיות (Task #224). שינוי של שורה אחת. אומת מול הקוד החי
- *              (diff מדויק, node --check) ובבדיקת שטח: רענון הזיז את שורות 5-11
- *              וכל 22 העמודות נשארו צמודות לשורה (השוואת שורות מלאה לפני/אחרי).
- * @changes     [v2.10.7] Task #214 + Task #219 — כרטיס אינפוגרפי גרפי לאירוע
- *              בודד (runInfographicIconMedicalStatus_LAB). (1) קריאת השורה
- *              כולה פעם אחת ושדות לפי שם כותרת (readField) — עמודה חסרה מחזירה
- *              ריק. (2) שם מערכת לתצוגה מהקוד המאומת Medical_System
- *              (S13_BODY_SYSTEMS), לא מ-Medical_System_Name הגולמי. (3) חדש:
- *              LAB_INFOGRAPHIC_ICON_FOLDER_ID + _labInfographic_loadIconMap —
- *              אייקון לפי שם קובץ = קוד (כפילות → העדכני ביותר); אייקון אירוע:
- *              קוד עלה ← מילת מפתח MODALITY (MRI) ← משפחת קוד (A0). (4) חדש:
- *              LAB_INFOGRAPHIC_SYSTEM_POSITIONS (מיקום מערכת על הגוף; מערכות
- *              בלי מיקום = "מערכתי") ו-LAB_INFOGRAPHIC_ORGAN_POSITIONS (SYS12A).
- *              (5) Task #219: איבר מ-Organ_Code (עמודה 22) — שם מבלוק A-D,
- *              אייקון SYS12A.png, סמן הגוף = אייקון+מיקום האיבר (אחרת המערכת).
- *              הוסרה מילת המפתח ORGAN "ערמונית" — האיבר נקבע רק מקוד מאומת.
- *              (6) ודאות: שם מבלוק Y-AC + certainty.detail — מילת מפתח עם
- *              ספרה מ-Raw_Value של קוד הוודאות (למשל PIRADS 4 מ-AB5) שמופיעה
- *              ב-Severity_Status או ב-Primary_Diagnosis. (7) המלצה מעמודת
- *              Recommendations + אייקון RECO.png. (8) קטגוריית אירוע מבלוק
- *              E-I (A0 → "בדיקות דימות"). record הורחב בהתאם (organ,
- *              recommendation, recoIcon, certainty.detail ועוד). אומת מול
- *              הקוד החי (diff מדויק, node --check), בסימולציה עם נתוני שורה 6,
- *              ובבדיקת שטח על שורות 5-6 ביומן_מצב_רפואי (תואם לסימולציות).
- * @changes     [v2.10.6] Task #215 — refreshCodeMapLearning ו-runRefreshIconCodeMap
- *              תוקנו למבנה 6 הבלוקים של מיפוי_קודים (task215a). לפני התיקון:
- *              חיפוש "קוד_אירוע" בעמודה A (0 התאמות — אין עמודת Type) וכתיבה
- *              ל-A-D מתחת ל-getLastRow() הכללי (שורה 108+) — שורות זבל בבלוק
- *              איברים (הטקסט נכנס ל-Icon_Link), ובלוק אירועים E-I לא עודכן
- *              כלל. לא נדרסו שורות קיימות. אחרי התיקון: קריאה מבלוק אירועים
- *              E-I בלבד, Event_Type קיימים = Raw_Value (H); השורה האחרונה
- *              מחושבת בתוך הבלוק בלבד (אותה שיטה כמו _s10_saveEventCodeToMap);
- *              שורה חדשה = ["", "", "", <Event_Type>, ""] לעמודות E-I בלבד.
- *              runRefreshIconCodeMap: הודעה נפרדת כשלא נוספו ערכים; נוסף
- *              SpreadsheetApp.flush() לפני ההודעה (ui.alert חוסם — בלי flush
- *              הערכים הופיעו רק אחרי "אישור"). עודכנו גם הערות הסעיף (Task
- *              #206, מבנה ישן) וההערה ⚠️ מעל _codeMap_buildLookup. אומת מול
- *              הקוד החי (diff מדויק, node --check) אחרי כל בלוק; בדיקה
- *              פונקציונלית בגליון החי: ללא ערכים חדשים — 0 שינויים; ערך בדיקה
- *              — נכתב ל-H46 בלבד. הערה: בבדיקה נמצא שהרשאת spreadsheets לא
- *              הייתה מאושרת בחשבון — חודשה ידנית (auth_02_Sheets), לא שינוי קוד.
- * @changes     [v2.10.5] Task #214 — _codeMap_buildLookup עודכנה: גליון
- *              מיפוי_קודים עבר ל-6 בלוקי-עמודות קבועים (task215a, ראה
- *              COLUMN_MAP.gs), והפונקציה עדיין הניחה את המבנה השטוח הישן
- *              (Type|Key|Normalized_Value|Raw_Value). תוקן מקור הקריאה בגליון
- *              בלבד — חתימת הפונקציה וצורת ה-Map המוחזרת נשארו זהות למה שהיה:
- *              CODE_MAP_TYPE_BODY_SYSTEM קוראת כעת מבלוק איברים A-D (Organ_Code/
- *              Normalized_Value), עם סינון חדש /^SYS\d{2}$/ שמסנן שורות תת-איבר
- *              (SYS00A וכו', task215a) כדי לשמור על 15 האפשרויות המקוריות
- *              ב-medicalSystemOptions (S10) ולהתאים ל-SHEETS_MAP (Medical_System:
- *              SYS00-SYS14). CODE_MAP_TYPE_EVENT קוראת כעת מבלוק אירועים E-I
- *              (Event_Code/Normalized_Value/Raw_Value/Icon_Link). הקוראים
- *              (S10_Validate.gs, S16_ValidateMedicalStatus.gs, S10_Sidebar.html —
- *              קוראים רק .code/.name) לא נדרשו לשינוי. ⚠️ בעקבות התיקון נמצא:
- *              refreshCodeMapLearning ו-runRefreshIconCodeMap (מתחת לפונקציה זו,
- *              לא נערכו) עדיין מניחות מבנה שטוח וכותבות ל-A-D — עכשיו בלוק
- *              איברים, לא אירועים; לחיצה על אייקון "[ רענן ]" בייצור תדרוס נתונים
- *              בטעות. מחוץ לתחום תיקון זה — תועד כמשימה נפרדת #215. אומת מול
- *              הקוד החי (diff מדויק, node --check) פעמיים אחרי הדבקה.
- * @changes     [v2.10.4] Task #214 — refreshMedicalStatusRows (יומן_מצב_רפואי)
- *              שוכתבה במלואה, בעקבות מיגרציית המבנה ל-21 עמודות (task214a,
- *              10/09/2026): (1) מיון תלת-רמתי עודכן ל-Specialty_Code (S=19)
- *              → Medical_System (R=18) → Event_Date (A=1), על פני כל 21
- *              העמודות (היה מיון דו-רמתי ישן שהתייחס למבנה הקודם). (2) חישוב
- *              S_Row עודכן לעמודה ח (8), מול File_ID בעמודה ק (17) — היו
- *              עמודות אחרות במבנה הישן. (3) הוסרה לוגיקת פענוח Body_System_
- *              Normalized/ET_CODE/Event_Type_Normalized — שלושת השדות הוסרו
- *              מהגליון במיגרציה; אין להם עוד תפקיד (ראו S13_ExtractMedical.gs).
- *              מוחלפים בעתיד במנגנון תיוג הקודים (S16_ValidateMedicalStatus.gs,
- *              מחוץ לתחום התיקון הזה). אומת מול הקוד החי (diff מדויק) ונבדק
- *              בשטח בגליון הייצור (לחיצה על "[ רענן שורות ]") — עבר תקין.
- * @changes     [v2.10.3] Task #214c — יומן_מצב_רפואי (ייצור): MEDICAL_STATUS_
- *              ICON_MAP רוכזה לעמודות רצופות 1-4 (A-D), תואם לגליון הניסוי.
- *              עמודה 4 (אינפוגרפיקה) — script הוחלף מ-runInfographicIconMedical-
- *              Status (V1, שבורה מאז הרחבת המבנה ל-21 עמודות ב-task214a — קראה
- *              נתונים לפי מיקום עמודה קבוע של המבנה הישן) ל-runInfographicIcon-
- *              MedicalStatus_LAB. הפונקציה הזו עודכנה: ss.getActiveSheet() במקום
- *              גליון קבוע (LAB_INFOGRAPHIC_SHEET_NAME) — משרתת נכון גם ייצור וגם
- *              ניסוי ללא שכפול קוד; כותרת הסיידבר עודכנה (גם ב-ViewEngine.gs
- *              html.setTitle וגם בכותרת הפנימית ב-LAB_Infographic.html) מ-"פיילוט
- *              אינפוגרפיקה — גליון ניסוי" ל-"אינפוגרפיקה רפואית — לפי אירוע".
- *              setupMedicalStatusIcons — נוסף clearContent() לפני setBackground
- *              על שורת התוויות (3), כדי לנקות שאריות טקסט מתוויות ישנות
- *              בעמודות שכבר לא ממופות (למשל F, לפני ריכוז ל-A-D) — לפני
- *              התיקון הרקע התחלף אך הטקסט הישן נשאר; אומת בשטח (צולם, הראה
- *              תווית "[ אינפוגרפיקה ]" כפולה לפני התיקון). טקסט הודעת ההצלחה
- *              עודכן לעמודות A-D ולשמות הסקריפטים הנכונים בפועל (כולל תיקון
- *              אי-התאמה ישנה: "runVerifyIconMedicalStatus"→"showS16Sidebar").
- *              קיבוע העמודות (5, A-E) תוקן ידנית ע"י עמוס בגליון (לא בקוד) —
- *              תואם להחלטת task213c. runInfographicIconMedicalStatus (V1),
- *              setupInfographicIconLab ו-LAB_INFOGRAPHIC_SHEET_NAME לא נערכו —
- *              הפיילוט בגליון ניסוי ממשיך לפעול ללא שינוי. אומת מול הקוד החי
- *              (diff מדויק, 2 בלוקים נפרדים) + בדיקה חיה בגליון (אייקונים
- *              רצופים A-D, תוויות נקיות, סיידבר פותח כותרת נכונה ונתוני ייצור).
- * @changes     [v2.10.2] Task #210 — MEDICAL_STATUS_ICON_MAP עמודה 3 (C):
- *              script הוחלף מ-runVerifyIconMedicalStatus ל-showS16Sidebar,
- *              label עודכן מ-"[ אימות ]" ל-"[ S16 אימות ]". runVerifyIcon-
- *              MedicalStatus (ספוט-צ'ק ישן) נמחקה במלואה — הוחלפה בשירות
- *              S16 החדש (S16_ValidateMedicalStatus.gs). setupMedicalStatus-
- *              Icons הורץ מחדש בהצלחה בגליון החי (אחרי תיקון הרשאות Drive/
- *              Sheets/getUi — לא קשור לקוד) — 4/4 אייקונים נכנסו מחדש,
- *              עמודה C מחוברת כעת ל-S16 בפועל. אומת מול הקוד החי (diff
- *              מדויק) + בדיקה חיה: לחיצה על האייקון פותחת את דיאלוג S16
- *              עם נתוני השורה, התווית מוצגת נכון בגליון.
- * @changes     [v2.10.1] Task #207 — runArchiveView: תנאי הזכאות לארכוב (S12)
- *              מקבל כעת גם את Pipeline_Status הישן ("חולץ ליומן אירועים")
- *              וגם את החדש ("חולץ ליומן אירועים רפואי") — תאימות-לאחור,
- *              מונע חסימת ארכוב לשורות היסטוריות. הודעת השגיאה עודכנה
- *              להציג את הערך החדש כנדרש. אין ביצוע ארכוב אמיתי בפועל
- *              בבדיקה זו — נדחה, ראה Task #200. אומת מול הקוד החי (diff
- *              מדויק).
- * @changes     [v2.10.0] Task #205 — MEDICAL_EVENTS_ICON_MAP עמודה 1 (A): script
- *              הוחלף מ-runExpandViewEvents ל-runRefreshRowsIconEvents, label
- *              "[ ↔ הרחב ]"→"[ רענן שורות ]" (אותו fileId — refresh_tasks.png,
- *              זהה לאייקון "רענן משימות" בניהול_משימות). runExpandViewEvents
- *              לא נמחקה — נשארה בקובץ, פשוט אינה מקושרת יותר מה-ICON_MAP.
- *              נוספה refreshMedicalEventsRows(): (1) ממיינת את הגליון —
- *              Routing_Category(F)→Medical_System(C)→Event_Date(A). (2) בונה
- *              Map חד-פעמי וטרי של ניהול_מיילים: File_ID(A)→מספר שורה. (3)
- *              כותבת את מספר השורה ל-S_Row (G, COLUMN_MAP.gs v2.10.0). נוספה
- *              runRefreshRowsIconEvents(): עטיפת UI (דיאלוג אישור YES/NO) עם
- *              typeof-guard, קוראת ל-refreshMedicalEventsRows. setupMedical-
- *              EventsIcons() הורץ מחדש בהצלחה בגליון החי — אייקון עמודה A
- *              עודכן. ⚠️ לא תוקן במסגרת זו: הודעת הסיום של setupMedicalEvents-
- *              Icons עדיין מציגה "3 איקונים" ו-"עמודה A — רענון (runExpandView-
- *              Events)" הישנים, במקום 4 איקונים ו-runRefreshRowsIconEvents —
- *              באג קיים, מומלץ לתקן במשימה נפרדת. אומת מול הגליון החי: מיון
- *              55/55 שורות תקין (F→C→A), 0 אי-התאמות S_Row מול מפת
- *              File_ID→שורה מ-ניהול_מיילים.
- * @changes     [v2.9.1] Task #198 — runArchiveView שוכתבה: ארכוב אמיתי במקום
- *              פילטר תצוגה בלבד. זרימה: ui.alert אישור → _s12_archiveRow
- *              (הסרת פילטר פעיל, קריאת 27 העמודות, מציאה/יצירת תיקיית Drive
- *              "ארכיון", moveTo ל-Source_URL+TXT_URL דרך _s12_moveFileByUrl,
- *              הוספת השורה ל-ניהול_מיילים_ארכיון, flush+ואימות, ורק אז
- *              deleteRow + קריאה ל-s08_fixReferencesAfterDelete()). תלוי
- *              ב-SHEET_CONFIG["ניהול_מיילים_ארכיון"] (COLUMN_MAP.gs v2.9.9).
- *              אומת מול הקוד החי (diff מלא, node --check). בדיקת קצה-לקצה
- *              בפועל טרם בוצעה — נדחתה ביוזמת עמוס, תועד כמשימה #200.
- * @changes     [v2.9.0] Task #187 — מימוש runS14ViewIconEvents (היה placeholder ריק):
- *              דיאלוג אישור YES/NO ואז קריאה ל-runS14() (S14_QArun.gs חדש),
- *              עם הודעת סיכום תוצאה (נסרקו/קבוצות/סומנו/נוקו). תוקן גם תיעוד
- *              @impacts שגוי ("3 איקונים" → "4 איקונים" — האייקון הרביעי
- *              [S14] כבר נוסף בפועל ב-v2.8.6/19-08 אך התיעוד לא עודכן אז).
- *              אומת בנתונים חיים (QA מלא, ראו S14_QArun.gs @changes).
- * @changes     [v2.8.6] Task #188-הכנה — הוספת אייקון שלישי ("S13 חילוץ", עמודה F) ל-MEDICAL_EVENTS_ICON_MAP + פונקציית עטיפה runS13ViewIconEvents חדשה, בדומה ל-runS10ViewIconEvents. S13 עצמו טרם נכתב (Task #188) — הפונקציה מציגה הודעת "טרם מומש" עד אז. עודכנה גם הודעת setupMedicalEventsIcons ל-3 איקונים. אומת בשטח (QA_Tests.gs, qa_testS13IconPlacement_Task188prep) — האייקון הוצמד בהצלחה לעמודה F.
+ * @description מנוע מבטים ואייקונים לכל הגליונות — נקרא מאייקוני הגליון בלבד, לא חלק מזרימת עיבוד אוטומטי.
+ *              ניהול_מיילים — 13 אייקונים בעמודות קבועות (ICON_MAP, לעולם לא נמחקים או מוזזים): expand,
+ *                systemCheck, accessCheck, gmail, whatsapp, drive, metadata, convert, classify, s08, s09, qa,
+ *                archive. כל מבט = פילטר שורות + גלילה לעמודה; עמודות תמיד גלויות (חוץ מ-A בברירת מחדל).
+ *                "הרחב" — דיספצ'ר לפי עמודת הסמן (COLUMN_TO_VIEWKEY) או ביטול מלא (_doExpand); כל אייקון
+ *                פעולה מבטל קודם כל פילטר פעיל, כדי ש-S01-S09 / QA / S12 ירוצו על כל הגליון. S11 QA — בלי פילטר.
+ *                S12 ארכיון (runArchiveView) — חסום כברירת מחדל (S12_ARCHIVE_ENABLED=false), הודעה בלבד.
+ *              יומן_אירועים_רפואי — הרחב, S10 אימות, S13 חילוץ, S14 QA, רענון שורות, אינפוגרפיקה (S17).
+ *              יומן_מצב_רפואי — רענון שורות, QA כפולים, אימות S16, כרטיס אינפוגרפי ישן (_LAB; פונקציות
+ *                _labInfographic_* משמשות גם את S17).
+ *              מיפוי_קודים — רענון למידת קודי האירוע. תרופות_קבועות ושאר גליונות היעד — העשרה (S15) ואימות.
+ *              מסנכרן_קבצים — הצבת אייקונים בלבד (הפונקציות ב-DevSyncInspector.gs).
+ *              פרופיל_מטופלים_מטפלים — "שלח לנמען" (A, לשעבר "שלח לרופא") ו"רענן אינפוגרפיקה" (B, REFRESH_INFO,
+ *                תמונת האינפוגרפיקה) — S17; סינון (C), S01/S02 (D-E, 5 עמודות מקובעות); "מצב הוספה" (onEdit):
+ *                בחירה מרובה ברשימה נפתחת בעמודות Specialties / Body_Systems.
+ *              כל הגליונות שב-SHEET_CONFIG (COLUMN_MAP.gs) — אייקונים בשורה 2, תוויות בשורה 3, קיבוע שורות
+ *                ועמודות, רק דרך setupSheetStructure; אייקונים משותפים: רענון, אימות, QA, סינון, S02 הרשאות.
+ * @impacts     ניהול_מיילים: פילטרים בלבד — לא כותב ערכים לתאים; runStatusCheck כותב צבע רקע לשורות שגויות.
+ *              יומן_אירועים_רפואי: runS14ViewIconEvents כותב J/K בעקיפין (runS14, S14_QArun.gs).
+ *              מיפוי_קודים: refreshCodeMapLearning כותב לבלוק אירועים E-I בלבד (Raw_Value בשורה הריקה הבאה).
+ *              runInfographicIconMedicalStatus_LAB — קריאה בלבד (יומן_מצב_רפואי, בלוקים A-D / E-I / J-N / Y-AC
+ *              דרך _s16_readCatalogBlock, LAB_INFOGRAPHIC_SPECIALTY_MAP_FIRST_COL=10, תיקיית האייקונים
+ *              1LMQWPaoXisYz8OoeeUee5lW1qNJqrP-K).
+ *              תרופות_קבועות וגליונות היעד: runS15EnrichIcon כותב בעקיפין (runS15Enrich, S15_EnrichCatalog.gs).
+ *              setupSheetStructure / setupIcons ודומותיה — מוחקות ומציבות אייקונים, תוויות וקיבוע (שורות 2-3 בלבד,
+ *              לא נתונים); אחרי setupMedicalEventsIcons יש להריץ שוב את setupInfographicAppIconEvents (S17) ואת
+ *              setupGoogleAccessIcons. לא נוגעת בגיבויים, בקבוצה ב2 ובמנהל_משאבים.
+ *              runToggleSheetFilterIcon — מסנן מובנה, לא כותב נתונים. onEdit (מצב הוספה) — כותב לתא שנערך בעמודות
+ *              Specialties / Body_Systems בפרופיל_מטופלים_מטפלים ושומר את הערך הקודם במאפייני המסמך (MS|גליון|תא).
+ *              תלויות: S01 (checkSystemMorning) | S02 (checkUserAccess, showGoogleAccessDialog — Auth_Check.gs) |
+ *              S03 (runEmailIngestion) | S04 (syncDriveFiles) | S05 (extractMetaData) | S06 (run_MedicalPilot_V2_6_2,
+ *              nightlyConvertBatch) | S07 (run_S07_ActiveRow, _processS07Batch) | S08 (showMainSidebar) |
+ *              S09 (runS09) | S10 (showS10Sidebar) | S11 (runQAViewMain) | S13 (runS13) | S14 (runS14) |
+ *              S15 (runS15Enrich, s15_showValidation) | S16 (showS16Sidebar, _s16_readCatalogBlock) | S17 |
+ *              COLUMN_MAP.gs (SHEET_CONFIG).
+ * @callers     אייקונים בשורה 2 של הגליונות (ניהול_מיילים, יומן_אירועים_רפואי, יומן_מצב_רפואי, מיפוי_קודים,
+ *              תרופות_קבועות, בדיקות_דם, בדיקות_גנטיות, הנחיות_רפואיות_ומשימות, מסנכרן_קבצים,
+ *              פרופיל_מטופלים_מטפלים) | טריגר פשוט onEdit (כל עריכה בקובץ) | הרצה ידנית מהעורך (setupIcons,
+ *              setupMedicalEventsIcons, setupGoogleAccessIcons, setupSheetStructureTrial / setupSheetStructureAll)
+ *              | S17_InfographicApp.gs (setupInfographicAppIconEvents → setupSheetStructure; _labInfographic_*)
+ * @functions   switchView | viewEngine_buildCriteria | _removeActiveFilter | _doExpand | runExpandView |
+ *              runSystemCheckIcon | runAccessCheckIcon | setupGoogleAccessIcons | runGmailIcon | runWhatsAppIcon |
+ *              runDriveIcon | _restoreActiveRowAfterSwitch | runS05Icon | runS06Icon | runS07Icon | runS08ViewIcon |
+ *              runS09ViewIcon | runS10ViewIcon | runQAView | runArchiveView | _s12_archiveRow | _s12_moveFileByUrl |
+ *              runStatusCheck | setupIcons | cleanAndResetIcons | debugIcons | runExpandViewEvents |
+ *              runS10ViewIconEvents | runS13ViewIconEvents | runS14ViewIconEvents | refreshMedicalEventsRows |
+ *              runRefreshRowsIconEvents | setupMedicalEventsIcons | runSortLearningExamplesIcon |
+ *              refreshMedicalStatusRows | _codeMap_buildLookup | refreshCodeMapLearning | runRefreshIconCodeMap |
+ *              runRefreshRowsIconMedicalStatus | _qaMedicalStatus_isDuplicatePair |
+ *              _qaMedicalStatus_computeDuplicateGroups | runQAIconMedicalStatus | runInfographicIconMedicalStatus |
+ *              setupMedicalStatusIcons | _labInfographic_blobToDataUri | _labInfographic_findEventIcons |
+ *              _labInfographic_loadIconMap | _labInfographic_buildCatalogs | _labInfographic_buildRecord |
+ *              runInfographicIconMedicalStatus_LAB | setupInfographicIconLab | runS15EnrichIcon | runS15ValidateIcon |
+ *              setupMedicationsIcons | setupDevSyncIcons | runToggleSheetFilterIcon | onEdit |
+ *              setupSheetStructureTrial | setupSheetStructureAll | setupSheetStructure |
+ *              _sheetStructure_ownedScripts | runRefreshIcon | runVerifyIcon | runQAIcon | _sheetAction_notAvailable
+ *              (+ S12_ARCHIVE_ENABLED, S02_ICON_SCRIPT/LABEL/ROW/TARGETS, SHEET_ICON_ROW/LABEL_ROW/MIN_ROW_HEIGHT/
+ *              GROUPS/FILES/CATALOG/LEGACY_SCRIPTS/PLACEMENT, SHEET_STRUCTURE_TRIAL_SHEET,
+ *              SHEET_STRUCTURE_TIME_LIMIT_MS, SHEET_STRUCTURE_RESUME_KEY, MULTI_SELECT_COLUMNS)
+ * @changes     [v2.18.0] Task #299 — אייקון "רענן אינפוגרפיקה" ו"שלח לנמען" בגליון האנשים
  */
 const VIEW_SHEET_NAME = "ניהול_מיילים";
 const VIEW_TOTAL_COLS = 27;
@@ -322,7 +92,7 @@ const COLUMN_TO_VIEWKEY = {
 const ICON_MAP = [
   { col: 1,  script: "runExpandView",      fileId: "1UAfAw8B3zGxTM8YoiSNpMTK8qP9FXHS2", label: "[ ↔ הרחב ]"          },
   { col: 2,  script: "runSystemCheckIcon", fileId: "1MXtKBh20PUFc3oJiWPSl-3fKHDsctpnU", label: "[ S01 בדיקת מערכת ]" },
-  { col: 3,  script: "runAccessCheckIcon", fileId: "15eArM62_0wmbMFoZth9w-U37XFlsVZY6", label: "[ S02 הרשאות ]"       },
+  { col: 3,  script: "runAccessCheckIcon", fileId: "15eArM62_0wmbMFoZth9w-U37XFlsVZY6", label: "[ S02 הרשאות גוגל ]"  },
   { col: 4,  script: "runGmailIcon",       fileId: "18nmNMbOSqJRr3eDHOvrhFJ_owXYcwKlV", label: "[ S03 Gmail ]"        },
   { col: 5,  script: "runWhatsAppIcon",    fileId: "1F9_oDyMLHNbgB92NlSx_WTObxuUfYpsD", label: "[ S03 WhatsApp ]"    },
   { col: 6,  script: "runDriveIcon",       fileId: "1Dka9DOf2ssie28L0oJzkB2YIa95gZRR-", label: "[ S04 Drive ]"        },
@@ -417,7 +187,7 @@ const MEDICAL_STATUS_ICON_MAP = [
   },
   {
     col:    4,
-    script: "runInfographicIconMedicalStatus_LAB",
+    script: "runInfographicAppIconEvents",   // [Task #260] היישום החדש (S17) — במקום החלון הישן
     fileId: "1rKJ2A25ZqKM0e_YeZ8K97kOpyNCV82sC",  // anatomy.png — הוחלף בהרחבת Task #206
     label:  "[ אינפוגרפיקה ]",
     bg:     "#00ACC1",
@@ -760,25 +530,56 @@ function runExpandView() {
 // ══════════════════════════════════════════════════════════════════
 
 function runSystemCheckIcon() {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIEW_SHEET_NAME);
-  _removeActiveFilter(sheet);
+  // [Task #241] ניקוי סינון רק כשמופעל מ-ניהול_מיילים — כמו S02 (runAccessCheckIcon)
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (ss.getActiveSheet().getName() === VIEW_SHEET_NAME) {
+    _removeActiveFilter(ss.getSheetByName(VIEW_SHEET_NAME));
+  }
   checkSystemMorning();
 }
 
 // ══════════════════════════════════════════════════════════════════
 // [v2.8.0] Task 128 — runAccessCheckIcon — עמודה C — S02
 // switchView הוסרה — _removeActiveFilter תמיד, ללא תלות בסמן
+// [Task #255] S02 — "בדיקת הרשאות גוגל". האייקון כללי — מוצב בכמה גליונות
+// (setupGoogleAccessIcons); ניקוי סינון רק כשמופעל מ-ניהול_מיילים.
+// requireAllScopes ראשונה, לפני כל גישה לגליון: חסרה הרשאה — ההרצה נעצרת
+// ו-Google מציגה מסך הסכמה אחד; הכול מאושר — חלון הבדיקה (Auth_Check.gs).
+// אסור לעטוף ב-try/catch — הלכידה מונעת את מסך ההסכמה.
 // ══════════════════════════════════════════════════════════════════
 
 function runAccessCheckIcon() {
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIEW_SHEET_NAME);
-  _removeActiveFilter(sheet);
+  ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
 
-  const html = HtmlService.createHtmlOutputFromFile('S02_AccessDialog')
-    .setWidth(480)
-    .setHeight(420);
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (ss.getActiveSheet().getName() === VIEW_SHEET_NAME) {
+    _removeActiveFilter(ss.getSheetByName(VIEW_SHEET_NAME));
+  }
 
-  SpreadsheetApp.getUi().showModalDialog(html, 'S02 — בדיקת הרשאות');
+  showGoogleAccessDialog();
+}
+
+// [Task #255] הצבת אייקון S02 ותווית בגליונות המרכזיים. בטוחה להרצה חוזרת:
+// גליון שכבר יש בו אייקון S02 — רק התווית מתעדכנת. הרצה מהעורך; דוח ביומן.
+// שים לב: setupIcons / setupMedicalEventsIcons / setupMedicalStatusIcons ודומותיהן
+// מוחקות את כל האייקונים בגליון שלהן — אחריהן יש להריץ שוב את הפונקציה הזו.
+const S02_ICON_SCRIPT = "runAccessCheckIcon";
+const S02_ICON_LABEL  = "[ S02 הרשאות גוגל ]";
+const S02_ICON_ROW    = 2;
+const S02_ICON_TARGETS = [
+  { sheet: "ניהול_מיילים",            col: 3 },   // C
+  { sheet: "יומן_אירועים_רפואי",       col: 7 },   // G
+  { sheet: "יומן_מצב_רפואי",           col: 5 },   // E
+  { sheet: "בדיקות_דם",                col: 3 },   // C
+  { sheet: "תרופות_קבועות",            col: 3 },   // C
+  { sheet: "בדיקות_גנטיות",            col: 3 },   // C
+  { sheet: "הנחיות_רפואיות_ומשימות",   col: 3 }    // C
+];
+
+function setupGoogleAccessIcons() {
+  // [Task #290] הופנתה לתוכנית האחת — S02 מוצב בכל הגליונות המנוהלים (אחרון, החלטה 9).
+  // ההרצה ממשיכה מהגליון שנעצר בו אם עברו 4 דקות — יש להריץ שוב עד "הסתיים".
+  setupSheetStructureAll();
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -995,7 +796,7 @@ function runS08ViewIcon() {
     try {
       SpreadsheetApp.getUi().alert(
         "⚠️ שגיאה באייקון S08",
-        "אירעה שגיאה: " + e.message + "\n\nאם זו שגיאת הרשאה — הרץ ריענון הרשאות (AAA_FORCE_OAUTH_PROMPT_ONCE) ונסה שוב.",
+        "אירעה שגיאה: " + e.message + "\n\nאם זו שגיאת הרשאה — לחץ על אייקון S02 (בדיקת הרשאות גוגל) ובחר \"בחירת הכול\" במסך של Google, ונסה שוב.",
         SpreadsheetApp.getUi().ButtonSet.OK
       );
     } catch (e2) {
@@ -1036,7 +837,7 @@ function runS09ViewIcon() {
     try {
       SpreadsheetApp.getUi().alert(
         "⚠️ שגיאה באייקון S09",
-        "אירעה שגיאה: " + e.message + "\n\nאם זו שגיאת הרשאה — הרץ ריענון הרשאות (AAA_FORCE_OAUTH_PROMPT_ONCE) ונסה שוב.",
+        "אירעה שגיאה: " + e.message + "\n\nאם זו שגיאת הרשאה — לחץ על אייקון S02 (בדיקת הרשאות גוגל) ובחר \"בחירת הכול\" במסך של Google, ונסה שוב.",
         SpreadsheetApp.getUi().ButtonSet.OK
       );
     } catch (e2) {
@@ -1311,85 +1112,8 @@ function runStatusCheck() {
 // ══════════════════════════════════════════════════════════════════
 
 function setupIcons() {
-  try {
-    const ss    = SpreadsheetApp.getActiveSpreadsheet();
-    const sheet = ss.getSheetByName(VIEW_SHEET_NAME);
-
-    if (!sheet) {
-      SpreadsheetApp.getUi().alert("גיליון '" + VIEW_SHEET_NAME + "' לא נמצא.");
-      return;
-    }
-
-    sheet.showColumns(1, VIEW_TOTAL_COLS);
-    const existingFilter0 = sheet.getFilter();
-    if (existingFilter0) {
-      existingFilter0.remove();
-      SpreadsheetApp.flush();
-    }
-
-    const existingImages = sheet.getImages();
-    existingImages.forEach(function(img) { img.remove(); });
-    Logger.log("[ViewEngine] setupIcons — נמחקו: " + existingImages.length + " איקונים");
-
-    SpreadsheetApp.flush();
-
-    const row3Full = sheet.getRange(3, 1, 1, VIEW_TOTAL_COLS);
-    row3Full.clearContent();
-    row3Full.setBackground("#37474F");
-    row3Full.setFontColor("#ffffff");
-    row3Full.setFontSize(9);
-    row3Full.setFontWeight("bold");
-    row3Full.setHorizontalAlignment("center");
-    row3Full.setVerticalAlignment("middle");
-
-    const headerCell = sheet.getRange(4, 1);
-    if (!headerCell.getValue()) {
-      headerCell.setValue("File_ID");
-      headerCell.setFontWeight("bold");
-    }
-
-    sheet.setFrozenRows(4);
-
-    const rowHeight = sheet.getRowHeight(2);
-    const iconSize  = rowHeight - 4;
-
-    ICON_MAP.forEach(function(mapping) {
-      try {
-        const file     = DriveApp.getFileById(mapping.fileId);
-        const blob     = file.getBlob();
-        const colWidth = sheet.getColumnWidth(mapping.col);
-        const offsetX  = Math.max(0, Math.floor((colWidth - iconSize) / 2));
-
-        const img = sheet.insertImage(blob, mapping.col, 2);
-        img.setAltTextTitle(mapping.script);
-        img.assignScript(mapping.script);
-        img.setWidth(iconSize);
-        img.setHeight(iconSize);
-        img.setAnchorCell(sheet.getRange(2, mapping.col));
-        img.setAnchorCellXOffset(offsetX);
-        img.setAnchorCellYOffset(2);
-
-        const labelCell = sheet.getRange(3, mapping.col);
-        labelCell.setValue(mapping.label);
-        const colors = ROW3_COLORS[mapping.col];
-        if (colors) {
-          labelCell.setBackground(colors.bg);
-          labelCell.setFontColor(colors.fg);
-        }
-
-        Logger.log("[ViewEngine] setupIcons — נוסף: " + mapping.script + " עמודה " + mapping.col);
-
-      } catch (imgErr) {
-        Logger.log("[ViewEngine] setupIcons — שגיאה: " + mapping.script + " | " + imgErr.toString());
-      }
-    });
-
-    SpreadsheetApp.flush();
-    Logger.log("[ViewEngine] setupIcons הושלם — " + ICON_MAP.length + " איקונים — גודל: " + iconSize + "px");
-
-  } catch (e) {
-    Logger.log("[ViewEngine] שגיאה ב-setupIcons: " + e.toString());
-  }
+  // [Task #290] הופנתה לתוכנית האחת (setupSheetStructure, סוף הקובץ) — לא מוחקת עוד את כל התמונות בגליון
+  setupSheetStructure(VIEW_SHEET_NAME);
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -1397,20 +1121,8 @@ function setupIcons() {
 // ══════════════════════════════════════════════════════════════════
 
 function cleanAndResetIcons() {
-  try {
-    const ss    = SpreadsheetApp.getActiveSpreadsheet();
-    const sheet = ss.getSheetByName(VIEW_SHEET_NAME);
-
-    const images = sheet.getImages();
-    images.forEach(function(img) { img.remove(); });
-    Logger.log("[ViewEngine] cleanAndResetIcons — נמחקו: " + images.length + " תמונות");
-
-    SpreadsheetApp.flush();
-    setupIcons();
-
-  } catch (e) {
-    Logger.log("[ViewEngine] שגיאה ב-cleanAndResetIcons: " + e.toString());
-  }
+  // [Task #290] הופנתה לתוכנית האחת (setupSheetStructure, סוף הקובץ) — לא מוחקת עוד את כל התמונות בגליון
+  setupSheetStructure(VIEW_SHEET_NAME);
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -1683,73 +1395,8 @@ function runRefreshRowsIconEvents() {
 // ══════════════════════════════════════════════════════════════════
 
 function setupMedicalEventsIcons() {
-  try {
-    const ss    = SpreadsheetApp.getActiveSpreadsheet();
-    const sheet = ss.getSheetByName(MEDICAL_EVENTS_SHEET_NAME);
-    const ui    = SpreadsheetApp.getUi();
-
-    if (!sheet) {
-      ui.alert("❌ גליון '" + MEDICAL_EVENTS_SHEET_NAME + "' לא נמצא.");
-      return;
-    }
-
-    // מחק איקונים קיימים
-    const existingImages = sheet.getImages();
-    existingImages.forEach(function(img) { img.remove(); });
-    SpreadsheetApp.flush();
-    Logger.log("[ViewEngine] setupMedicalEventsIcons — נמחקו: " + existingImages.length + " איקונים");
-
-    const rowHeight = sheet.getRowHeight(2);
-    const iconSize  = Math.max(30, rowHeight - 4);
-
-    MEDICAL_EVENTS_ICON_MAP.forEach(function(mapping) {
-      try {
-        const file     = DriveApp.getFileById(mapping.fileId);
-        const blob     = file.getBlob();
-        const colWidth = sheet.getColumnWidth(mapping.col);
-        const offsetX  = Math.max(0, Math.floor((colWidth - iconSize) / 2));
-
-        const img = sheet.insertImage(blob, mapping.col, 2);
-        img.setAltTextTitle(mapping.script);
-        img.assignScript(mapping.script);
-        img.setWidth(iconSize);
-        img.setHeight(iconSize);
-        img.setAnchorCell(sheet.getRange(2, mapping.col));
-        img.setAnchorCellXOffset(offsetX);
-        img.setAnchorCellYOffset(2);
-
-        // תווית שורה 3
-        const labelCell = sheet.getRange(3, mapping.col);
-        labelCell.setValue(mapping.label);
-        labelCell.setBackground(mapping.bg);
-        labelCell.setFontColor(mapping.fg);
-        labelCell.setFontWeight("bold");
-        labelCell.setFontSize(9);
-        labelCell.setHorizontalAlignment("center");
-        labelCell.setVerticalAlignment("middle");
-
-        Logger.log("[ViewEngine] setupMedicalEventsIcons — נוסף: " + mapping.script + " עמודה " + mapping.col);
-
-      } catch (imgErr) {
-        Logger.log("[ViewEngine] setupMedicalEventsIcons — שגיאה: " + mapping.script + " | " + imgErr.toString());
-      }
-    });
-
-    SpreadsheetApp.flush();
-
-    ui.alert(
-      "✅ איקונים הוכנסו בהצלחה לגליון '" + MEDICAL_EVENTS_SHEET_NAME + "'\n\n" +
-      "עמודה A — רענון (runExpandViewEvents)\n" +
-      "עמודה C — S10 אימות (runS10ViewIconEvents)\n" +
-      "עמודה F — S13 חילוץ (runS13ViewIconEvents)"
-    );
-
-    Logger.log("[ViewEngine] setupMedicalEventsIcons הושלם — 3 איקונים");
-
-  } catch (e) {
-    Logger.log("[ViewEngine] שגיאה ב-setupMedicalEventsIcons: " + e.toString());
-    SpreadsheetApp.getUi().alert("שגיאה: " + e.message);
-  }
+  // [Task #290] הופנתה לתוכנית האחת (setupSheetStructure, סוף הקובץ) — לא מוחקת עוד את כל התמונות בגליון
+  setupSheetStructure(MEDICAL_EVENTS_SHEET_NAME);
 }
 // ══════════════════════════════════════════════════════════════════
 // [v2.8.4] Task 154 — runSortLearningExamplesIcon — גיליון דוגמאות_למידה
@@ -2260,81 +1907,8 @@ function runInfographicIconMedicalStatus() {
 // ══════════════════════════════════════════════════════════════════
 
 function setupMedicalStatusIcons() {
-  try {
-    const ss    = SpreadsheetApp.getActiveSpreadsheet();
-    const sheet = ss.getSheetByName(MEDICAL_STATUS_SHEET_NAME);
-    const ui    = SpreadsheetApp.getUi();
-
-    if (!sheet) {
-      ui.alert("❌ גליון '" + MEDICAL_STATUS_SHEET_NAME + "' לא נמצא.");
-      return;
-    }
-
-    // מחק איקונים קיימים
-    const existingImages = sheet.getImages();
-    existingImages.forEach(function(img) { img.remove(); });
-    SpreadsheetApp.flush();
-    Logger.log("[ViewEngine] setupMedicalStatusIcons — נמחקו: " + existingImages.length + " איקונים");
-
-    // שכבת בסיס — כל שורה 3 בתכלת בהיר, זהה ל-buildMedicalEventsSheet
-    // (יומן_אירועים_רפואי, System_Doc_Builder.gs) — עמודות האייקון ידרסו
-    // אותה בהמשך הפונקציה בצבען הספציפי. [תוקן] Task #214c — נוסף
-    // clearContent(): לפני התיקון הרקע התחלף לתכלת אך טקסט תוויות ישנות
-    // מעמודות שכבר לא ממופות (למשל F, לפני ריכוז האייקונים ל-A-D) נשאר.
-    sheet.getRange(3, 1, 1, 12).clearContent().setBackground("#cfe2f3");
-
-    const rowHeight = sheet.getRowHeight(2);
-    const iconSize  = Math.max(30, rowHeight - 4);
-
-    MEDICAL_STATUS_ICON_MAP.forEach(function(mapping) {
-      try {
-        const file     = DriveApp.getFileById(mapping.fileId);
-        const blob     = file.getBlob();
-        const colWidth = sheet.getColumnWidth(mapping.col);
-        const offsetX  = Math.max(0, Math.floor((colWidth - iconSize) / 2));
-
-        const img = sheet.insertImage(blob, mapping.col, 2);
-        img.setAltTextTitle(mapping.script);
-        img.assignScript(mapping.script);
-        img.setWidth(iconSize);
-        img.setHeight(iconSize);
-        img.setAnchorCell(sheet.getRange(2, mapping.col));
-        img.setAnchorCellXOffset(offsetX);
-        img.setAnchorCellYOffset(2);
-
-        // תווית שורה 3
-        const labelCell = sheet.getRange(3, mapping.col);
-        labelCell.setValue(mapping.label);
-        labelCell.setBackground(mapping.bg);
-        labelCell.setFontColor(mapping.fg);
-        labelCell.setFontWeight("bold");
-        labelCell.setFontSize(9);
-        labelCell.setHorizontalAlignment("center");
-        labelCell.setVerticalAlignment("middle");
-
-        Logger.log("[ViewEngine] setupMedicalStatusIcons — נוסף: " + mapping.script + " עמודה " + mapping.col);
-
-      } catch (imgErr) {
-        Logger.log("[ViewEngine] setupMedicalStatusIcons — שגיאה: " + mapping.script + " | " + imgErr.toString());
-      }
-    });
-
-    SpreadsheetApp.flush();
-
-    ui.alert(
-      "✅ איקונים הוכנסו בהצלחה לגליון '" + MEDICAL_STATUS_SHEET_NAME + "'\n\n" +
-      "עמודה A — רענן שורות (runRefreshRowsIconMedicalStatus)\n" +
-      "עמודה B — אימות S16 (showS16Sidebar)\n" +
-      "עמודה C — QA (runQAIconMedicalStatus)\n" +
-      "עמודה D — אינפוגרפיקה (runInfographicIconMedicalStatus_LAB)"
-    );
-
-    Logger.log("[ViewEngine] setupMedicalStatusIcons הושלם — 4 איקונים");
-
-  } catch (e) {
-    Logger.log("[ViewEngine] שגיאה ב-setupMedicalStatusIcons: " + e.toString());
-    SpreadsheetApp.getUi().alert("שגיאה: " + e.message);
-  }
+  // [Task #290] הופנתה לתוכנית האחת (setupSheetStructure, סוף הקובץ) — לא מוחקת עוד את כל התמונות בגליון
+  setupSheetStructure(MEDICAL_STATUS_SHEET_NAME);
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -2584,108 +2158,10 @@ function _labInfographic_buildRecord(rowNum, rowValues, colIndexByName, iconMap,
 }
 
 function runInfographicIconMedicalStatus_LAB() {
-  try {
-    const ui    = SpreadsheetApp.getUi();
-    const ss    = SpreadsheetApp.getActiveSpreadsheet();
-    // [שונה] Task #214c — הגליון הפעיל (לא גליון קבוע) — כך שאותה פונקציה
-    // משרתת גם את יומן_מצב_רפואי (ייצור) וגם את ניסוי_ יומן_מצב_רפואי,
-    // לפי הגליון שבו האייקון נלחץ בפועל.
-    const sheet = ss.getActiveSheet();
-
-    // [תוקן] Task #213 — איתור עמודות לפי שם הכותרת בפועל בשורה 4
-    const HEADER_ROW = 4;
-    const lastCol    = sheet.getLastColumn();
-    const headers    = sheet.getRange(HEADER_ROW, 1, 1, lastCol).getValues()[0];
-    const colIndexByName = {};
-    headers.forEach(function(name, idx) { colIndexByName[name] = idx + 1; });
-
-    const REQUIRED_FIELDS = ["Medical_System_Name", "Event_Code", "Event_Description"];
-    const missingFields = REQUIRED_FIELDS.filter(function(f) { return !colIndexByName[f]; });
-    if (missingFields.length > 0) {
-      ui.alert("⚠️ לא נמצאו בשורה " + HEADER_ROW + " עמודות בשם: " + missingFields.join(", ") + ".");
-      return;
-    }
-
-    // [Task #211] שורה נבחרת → פתיחה במצב "אירוע" עליה; אין שורת נתונים
-    // נבחרת → פתיחה ישירה במצב "היסטוריה" (במקום הודעת שגיאה)
-    const activeRow  = sheet.getActiveCell().getRow();
-    const hasRowPick = activeRow >= LAB_INFOGRAPHIC_FIRST_DATA_ROW;
-
-    const iconMap  = _labInfographic_loadIconMap();
-    const catalogs = _labInfographic_buildCatalogs();
-
-    // [Task #211] כל רשומות הגליון — נקראות פעם אחת
-    const lastRow = sheet.getLastRow();
-    const records = [];
-    let currentIndex = -1;
-    if (lastRow >= LAB_INFOGRAPHIC_FIRST_DATA_ROW) {
-      const allValues = sheet.getRange(LAB_INFOGRAPHIC_FIRST_DATA_ROW, 1,
-        lastRow - LAB_INFOGRAPHIC_FIRST_DATA_ROW + 1, lastCol).getValues();
-      allValues.forEach(function(rowValues, i) {
-        const rowNum = LAB_INFOGRAPHIC_FIRST_DATA_ROW + i;
-        const rec = _labInfographic_buildRecord(rowNum, rowValues, colIndexByName, iconMap, catalogs);
-        if (!rec) return;
-        if (rowNum === activeRow) currentIndex = records.length;
-        records.push(rec);
-      });
-    }
-
-    if (hasRowPick && currentIndex === -1) {
-      ui.alert("בשורה " + activeRow + " אין Medical_System_Name/Event_Code להצגה.");
-      return;
-    }
-    if (records.length === 0) {
-      ui.alert("אין רשומות להצגה בגליון " + sheet.getName() + ".");
-      return;
-    }
-
-    // [Task #211] מפת תמונות משותפת — כל אייקון מוטמע פעם אחת בלבד
-    const icons = {};
-    function addIcon(key) {
-      if (!key || icons[key] !== undefined) return;
-      const fileId = key.indexOf("FILE:") === 0 ? key.substring(5) : iconMap[key];
-      try { icons[key] = fileId ? _labInfographic_blobToDataUri(fileId) : ""; } catch (e) { icons[key] = ""; }
-    }
-    records.forEach(function(r) {
-      addIcon(r.systemIconKey);
-      addIcon(r.organ.iconKey);
-      addIcon(r.markerIconKey);
-      addIcon(r.eventIconKey);
-      addIcon(r.recoIconKey);
-    });
-
-    // [Task #211] שמות מערכות הגוף לכפתורי הסינון
-    const systemNames = {};
-    if (typeof S13_BODY_SYSTEMS !== "undefined") {
-      Object.keys(S13_BODY_SYSTEMS).forEach(function(code) {
-        systemNames[code] = S13_BODY_SYSTEMS[code].nameHe;
-      });
-    }
-
-    const bodyImageData = _labInfographic_blobToDataUri(LAB_INFOGRAPHIC_BODY_IMAGE_FILE_ID);
-
-    const template = HtmlService.createTemplateFromFile('LAB_Infographic');
-    template.bodyImageData = bodyImageData;
-    template.dataJson = JSON.stringify({
-      records:          records,
-      icons:            icons,
-      currentIndex:     currentIndex,
-      startMode:        currentIndex >= 0 ? "event" : "history",
-      systemNames:      systemNames,
-      specialties:      catalogs.specialties,
-      specialtyFilter:  LAB_INFOGRAPHIC_SPECIALTY_FILTER,
-      systemPositions:  LAB_INFOGRAPHIC_SYSTEM_POSITIONS,
-      organPositions:   LAB_INFOGRAPHIC_ORGAN_POSITIONS
-    });
-
-    const html = template.evaluate().setWidth(520).setHeight(560);
-    html.setTitle("אינפוגרפיקה רפואית");
-    ui.showSidebar(html);
-
-  } catch (e) {
-    Logger.log("[ViewEngine] שגיאה ב-runInfographicIconMedicalStatus_LAB: " + e.toString());
-    SpreadsheetApp.getUi().alert("שגיאה: " + e.message);
-  }
+  // [Task #260] החלון הישן (LAB_Infographic.html) הוצא משימוש — האייקון בגליון
+  // יומן_מצב_רפואי פותח את יישום האינפוגרפיקה החדש (S17_InfographicApp.gs) על
+  // המסמך של השורה המסומנת (File_ID). השם נשמר כי הוא משויך לתמונת האייקון בגליון.
+  runInfographicAppIconEvents();
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -2807,80 +2283,8 @@ function runS15ValidateIcon() {
 // ══════════════════════════════════════════════════════════════════
 
 function setupMedicationsIcons() {
-  try {
-    const ss    = SpreadsheetApp.getActiveSpreadsheet();
-    const sheet = ss.getSheetByName(MEDICATIONS_SHEET_NAME);
-    const ui    = SpreadsheetApp.getUi();
-
-    if (!sheet) {
-      ui.alert("❌ גליון '" + MEDICATIONS_SHEET_NAME + "' לא נמצא.");
-      return;
-    }
-
-    // מחק איקונים קיימים
-    const existingImages = sheet.getImages();
-    existingImages.forEach(function(img) { img.remove(); });
-    SpreadsheetApp.flush();
-    Logger.log("[ViewEngine] setupMedicationsIcons — נמחקו: " + existingImages.length + " איקונים");
-
-    // שכבת בסיס — שורה 3 בתכלת בהיר לכל רוחב הגליון, כמו ביומן_מצב_רפואי
-    sheet.getRange(3, 1, 1, sheet.getLastColumn()).clearContent().setBackground("#cfe2f3");
-
-    // שורה 2 נמוכה מדי לאייקון — מגביהים לגובה המקובל בשאר הגליונות
-    if (sheet.getRowHeight(2) < 40) {
-      sheet.setRowHeight(2, 45);
-    }
-
-    const rowHeight = sheet.getRowHeight(2);
-    const iconSize  = Math.max(30, rowHeight - 4);
-
-    MEDICATIONS_ICON_MAP.forEach(function(mapping) {
-      try {
-        const file     = DriveApp.getFileById(mapping.fileId);
-        const blob     = file.getBlob();
-        const colWidth = sheet.getColumnWidth(mapping.col);
-        const offsetX  = Math.max(0, Math.floor((colWidth - iconSize) / 2));
-
-        const img = sheet.insertImage(blob, mapping.col, 2);
-        img.setAltTextTitle(mapping.script);
-        img.assignScript(mapping.script);
-        img.setWidth(iconSize);
-        img.setHeight(iconSize);
-        img.setAnchorCell(sheet.getRange(2, mapping.col));
-        img.setAnchorCellXOffset(offsetX);
-        img.setAnchorCellYOffset(2);
-
-        // תווית שורה 3
-        const labelCell = sheet.getRange(3, mapping.col);
-        labelCell.setValue(mapping.label);
-        labelCell.setBackground(mapping.bg);
-        labelCell.setFontColor(mapping.fg);
-        labelCell.setFontWeight("bold");
-        labelCell.setFontSize(9);
-        labelCell.setHorizontalAlignment("center");
-        labelCell.setVerticalAlignment("middle");
-
-        Logger.log("[ViewEngine] setupMedicationsIcons — נוסף: " + mapping.script + " עמודה " + mapping.col);
-
-      } catch (imgErr) {
-        Logger.log("[ViewEngine] setupMedicationsIcons — שגיאה: " + mapping.script + " | " + imgErr.toString());
-      }
-    });
-
-    SpreadsheetApp.flush();
-
-    ui.alert(
-      "✅ איקונים הוכנסו בהצלחה לגליון '" + MEDICATIONS_SHEET_NAME + "'\n\n" +
-      "עמודה A — העשרה S15 (runS15EnrichIcon)\n" +
-      "עמודה B — אימות S16 (runS15ValidateIcon)"
-    );
-
-    Logger.log("[ViewEngine] setupMedicationsIcons הושלם — 2 איקונים");
-
-  } catch (e) {
-    Logger.log("[ViewEngine] שגיאה ב-setupMedicationsIcons: " + e.toString());
-    SpreadsheetApp.getUi().alert("שגיאה: " + e.message);
-  }
+  // [Task #290] הופנתה לתוכנית האחת (setupSheetStructure, סוף הקובץ) — לא מוחקת עוד את כל התמונות בגליון
+  setupSheetStructure(MEDICATIONS_SHEET_NAME);
 }
 // ══════════════════════════════════════════════════════════════════
 // [Task #277] מסנכרן_קבצים — אייקונים בשורה 2, תוויות בשורה 3.
@@ -2923,80 +2327,496 @@ const DEV_SYNC_ICON_LABEL_FG = "#000000";
 const DEV_SYNC_ICON_LAST_COL = 15;          // A-O — עמודות הנתונים של הגליון
 
 function setupDevSyncIcons() {
+  // [Task #290] הופנתה לתוכנית האחת (setupSheetStructure, סוף הקובץ) — לא מוחקת עוד את כל התמונות בגליון
+  setupSheetStructure("מסנכרן_קבצים");
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #290] מבנה גליונות ואייקוני הפעלה — תוכנית אחת
+// מקור ההחלטות: מסמך האפיון אפיון_מבנה_גליונות_ואייקונים.md (החלטות 1-10).
+// • מנהלת רק גליון שמופיע ב-SHEET_CONFIG (COLUMN_MAP.gs) עם GROUP א1/א2/ב1 —
+//   גיבויים, גליונות ב2 ו-מנהל_משאבים (#291) לעולם לא נגעים.
+// • בטוחה להרצה חוזרת: מוחקת רק אייקונים/ציורים ששייכים לפונקציה מהקטלוג
+//   (כולל פונקציות ישנות שהוחלפו), מציבה לפי המפה, מקבעת לפי SHEET_CONFIG,
+//   כותבת תוויות בשורה 3 ומנקה רק תוויות אייקונים ישנות ("[ ... ]").
+// • אייקוני הגליון — מעל העמודה הרלוונטית / באזור המקובע; S01 ו-S02 תמיד
+//   אחרונים (החלטה 9). קיבוע העמודות לא משתנה (FROZEN_COLS ב-COLUMN_MAP.gs).
+// • הרצה מהעורך: setupSheetStructureTrial (גליון אחד) / setupSheetStructureAll.
+// ══════════════════════════════════════════════════════════════════
+
+const SHEET_ICON_ROW            = 2;
+const SHEET_ICON_LABEL_ROW      = 3;
+const SHEET_ICON_MIN_ROW_HEIGHT = 45;
+const SHEET_ICON_GROUPS         = ["א1", "א2", "ב1"];
+const SHEET_STRUCTURE_TRIAL_SHEET = "בדיקות_דם";
+
+// קבצים בתיקיית אייקוני_מערכת (1LMQWPaoXisYz8OoeeUee5lW1qNJqrP-K)
+const SHEET_ICON_FILES = {
+  systemCheck:  "1MXtKBh20PUFc3oJiWPSl-3fKHDsctpnU",  // systemcheck.png
+  access:       "15eArM62_0wmbMFoZth9w-U37XFlsVZY6",  // checkAuthorization.png
+  refresh:      "1tI6mulUbssLeMH06jNv4Xs6hE-g_6kry",  // refresh_tasks.png
+  verify:       "1YZcEifvHAsBtstAFdtVtqNTODpxuXCkM",  // verifyMedicalData.png
+  qa:           "1hw2sA4t4H5-OR0k8crG7wuI5Pkh0-_3G",  // runQAView.png
+  expand:       "1UAfAw8B3zGxTM8YoiSNpMTK8qP9FXHS2",  // runExpandView.png
+  gmail:        "18nmNMbOSqJRr3eDHOvrhFJ_owXYcwKlV",  // runGmailView.png
+  whatsapp:     "1F9_oDyMLHNbgB92NlSx_WTObxuUfYpsD",  // whatsapp.png
+  drive:        "1Dka9DOf2ssie28L0oJzkB2YIa95gZRR-",  // runDriveView.png
+  metadata:     "1mBLGCOhUDCFyswBKu26OGNuf3KPnMUOm",  // runMetadataView.png
+  convert:      "17COhz4MPHfgLtND3Yrug-Ke987JdhB4-",  // runConvertView.png
+  classify:     "1eyjIU2H13ZnTL5H9UJntV0egdbh3WyUY",  // runClassifyView.png
+  s08:          "1Xckh4J0FVgr2gIY6os92qlLLyMk-EyQp",  // S08-Manual Verification&Learning.png
+  extract:      "1mX_Wi6MLfLvcmRqCe8WPvWD9hP4gpAgN",  // runExtractView.png
+  archive:      "1sHIxX5ZUy-u1MRUxqOnvM9ngVd7ew5EU",  // runArchiveView.png
+  infographic:  "1rKJ2A25ZqKM0e_YeZ8K97kOpyNCV82sC",  // anatomy.png
+  s13:          "1xu4pi1_ahjbbLxJEmaGvpb-eEf-lBwpH",  // data distrabution.png
+  enrich:       "1GitZgGy_JmlNyQIqBq5KyBS6ZEuZjsnj",  // catalog_enrich.png
+  priority:     "15_eiVu6gUC98xM0DathVhMl_lkdDi2Gq",  // down-arrow.png
+  closeTask:    "1DQJyAwkYirZFcLyZHH5Riv6aqVjODKeD",  // close task.png
+  dailySummary: "1P-2flwpq_7_nzmJ5KCjnzk5OIYTQcTFN",  // Daily Summary Icon.png
+  devReport:    "15WNzjTXyT-ZZljSV7RYIENAObIyxEJ8Z",  // איקון הפק דוח.png
+  devJump:      "1ZDJhVUwZlTdbBchyw6O8RSGlPUJZPua1",  // frog.png
+  devToEditor:  "1fMTzURY0J7zIPztuKjiv2-rJFJmNJGQF",  // Github.png
+  devToGit:     "1eUE7splzU0BU58bxtRW-7zkPD-ahSUzU",  // google-apps-script.png
+  sendToDoctor: "1vx4wRmS8u2VuM1RKi9oILgGvwz0Ll89e",  // sendToDoctor.png — [Task #296]
+  filterSheet:  "1eXw0P-z0bxRioJh5zvSlgT7M346iWCtK"   // filterSheet.png — [Task #296]
+};
+
+// קטלוג אייקוני ההפעלה — מפתח → פונקציה, קובץ, תווית וצבעי ברירת מחדל
+const SHEET_ICON_CATALOG = {
+  S01:           { script: "runSystemCheckIcon",          file: "systemCheck",  label: "[ S01 בדיקת מערכת ]",     bg: "#90A4AE", fg: "#ffffff" },
+  S02:           { script: "runAccessCheckIcon",          file: "access",       label: "[ S02 הרשאות גוגל ]",     bg: "#90A4AE", fg: "#ffffff" },
+  REFRESH:       { script: "runRefreshIcon",              file: "refresh",      label: "[ רענן ]",                bg: "#78909C", fg: "#ffffff" },
+  VERIFY:        { script: "runVerifyIcon",               file: "verify",       label: "[ אימות ]",               bg: "#7E57C2", fg: "#ffffff" },
+  QA:            { script: "runQAIcon",                   file: "qa",           label: "[ QA ]",                  bg: "#43A047", fg: "#ffffff" },
+  EXPAND:        { script: "runExpandView",               file: "expand",       label: "[ ↔ הרחב ]",              bg: "#78909C", fg: "#ffffff" },
+  GMAIL:         { script: "runGmailIcon",                file: "gmail",        label: "[ S03 Gmail ]",           bg: "#4CAF50", fg: "#ffffff" },
+  WHATSAPP:      { script: "runWhatsAppIcon",             file: "whatsapp",     label: "[ S03 WhatsApp ]",        bg: "#25D366", fg: "#ffffff" },
+  DRIVE:         { script: "runDriveIcon",                file: "drive",        label: "[ S04 Drive ]",           bg: "#4CAF50", fg: "#ffffff" },
+  S05:           { script: "runS05Icon",                  file: "metadata",     label: "[ S05 מטא-דאטה ]",        bg: "#FF9800", fg: "#ffffff" },
+  S06:           { script: "runS06Icon",                  file: "convert",      label: "[ S06 המרת TXT ]",        bg: "#FF9800", fg: "#ffffff" },
+  S07:           { script: "runS07Icon",                  file: "classify",     label: "[ S07 סיווג AI ]",        bg: "#7E57C2", fg: "#ffffff" },
+  S08:           { script: "runS08ViewIcon",              file: "s08",          label: "[ S08 אימות ידני ]",      bg: "#7E57C2", fg: "#ffffff" },
+  S09:           { script: "runS09ViewIcon",              file: "extract",      label: "[ S09 חילוץ ]",           bg: "#7E57C2", fg: "#ffffff" },
+  S12:           { script: "runArchiveView",              file: "archive",      label: "[ S12 ארכיון ]",          bg: "#F44336", fg: "#ffffff" },
+  INFOGRAPHIC:   { script: "runInfographicAppIconEvents", file: "infographic",  label: "[ אינפוגרפיקה ]",         bg: "#00ACC1", fg: "#ffffff" },
+  S13:           { script: "runS13ViewIconEvents",        file: "s13",          label: "[ S13 חילוץ ]",           bg: "#00ACC1", fg: "#ffffff" },
+  S15_ENRICH:    { script: "runS15EnrichIcon",            file: "enrich",       label: "[ S15 העשרה ]",           bg: "#FFA000", fg: "#ffffff" },
+  SORT_ISSUER:   { script: "runSortLearningExamplesIcon", file: "refresh",      label: "[ מיין לפי מנפיק ]",      bg: "#00FFFF", fg: "#000000" },
+  TASK_PRIORITY: { script: "task_ChangePriority",         file: "priority",     label: "[ תעדף משימות ]",         bg: "#00FFFF", fg: "#000000" },
+  TASK_STATUS:   { script: "task_ToggleStatus",           file: "closeTask",    label: "[ עדכן סטטוס סגירה ]",    bg: "#00FFFF", fg: "#000000" },
+  TASK_REPORT:   { script: "task_EndOfDay",                file: "dailySummary", label: "[ הרץ סיכום יומי ]",      bg: "#00FFFF", fg: "#000000" },
+  DEV_SCAN:      { script: "devSync_RunScanButton",       file: "devReport",    label: "[ הרץ דוח מערכת ]",       bg: "#00FFFF", fg: "#000000" },
+  DEV_JUMP:      { script: "devSync_NavigateToImpacts",   file: "devJump",      label: "↷ [קפוץ לתא ]",           bg: "#00FFFF", fg: "#000000" },
+  DEV_TO_EDITOR: { script: "devSync_SyncToEditor",        file: "devToEditor",  label: "↓ [ סנכרן מהגיט > לעורך >]", bg: "#00FFFF", fg: "#000000" },
+  DEV_TO_GIT:    { script: "devSync_SyncToGit",           file: "devToGit",     label: "↑ [ סנכרן מהעורך > לגיט ]", bg: "#00FFFF", fg: "#000000" },
+  // [Task #299] התווית "שלח לרופא" ← "שלח לנמען" (גם בני משפחה); אותה פונקציה ואותה תמונה
+  SEND_DOCTOR:   { script: "s17_sendInfographicToSelected", file: "sendToDoctor", label: "[ שלח לנמען ]",    bg: "#00ACC1", fg: "#ffffff" },
+  // [Task #299] עדכון עותק הצפייה וקישורי הנמענים (R-U) בלי שליחת הודעות — תמונת האינפוגרפיקה הקיימת
+  REFRESH_INFO:  { script: "s17_refreshInfographic",     file: "infographic",  label: "[ רענן אינפוגרפיקה ]", bg: "#00ACC1", fg: "#ffffff" },
+  FILTER:        { script: "runToggleSheetFilterIcon",    file: "filterSheet",  label: "[ סינון ]",         bg: "#78909C", fg: "#ffffff" }
+};
+
+// פונקציות שהיו מוצמדות לאייקונים לפני #290 והוחלפו באייקון משותף —
+// אייקון/ציור שמוצמד אליהן נמחק בהרצה (הפונקציות עצמן נשארות כמימוש פנימי)
+const SHEET_ICON_LEGACY_SCRIPTS = [
+  "runRefreshRowsIconEvents", "runRefreshRowsIconMedicalStatus", "runRefreshIconCodeMap", "task_RefreshList", "task_SessionStart",
+  "runS10ViewIconEvents", "showS16Sidebar", "runS15ValidateIcon", "runS10ViewIcon",
+  "runQAView", "runS14ViewIconEvents", "runQAIconMedicalStatus",
+  "runInfographicIconMedicalStatus", "runInfographicIconMedicalStatus_LAB", "runExpandViewEvents", "task_RunReport"
+];
+
+// מפת ההצבה — col = עמודה (1 = A). label/bg/fg בהצבה גוברים על הקטלוג.
+// row3Base — צבע רקע לתא בשורה 3 שממנו נוקתה תווית ישנה. noLabels — לא נוגעים בשורה 3.
+const SHEET_ICON_PLACEMENT = {
+  "ניהול_מיילים": { row3Base: "#37474F", icons: [
+    { col: 1,  icon: "EXPAND" },
+    { col: 2,  icon: "WHATSAPP" },
+    { col: 3,  icon: "GMAIL" },
+    { col: 4,  icon: "DRIVE" },
+    { col: 5,  icon: "S05" },
+    { col: 13, icon: "S06" },
+    { col: 14, icon: "S07" },
+    { col: 15, icon: "S08" },
+    { col: 17, icon: "S09" },
+    { col: 18, icon: "QA", label: "[ S11 QA ]", bg: "#29B6F6" },
+    { col: 19, icon: "S12" },
+    { col: 20, icon: "S01" },
+    { col: 21, icon: "S02" }
+  ]},
+  "יומן_אירועים_רפואי": { row3Base: "#CFE2F3", icons: [
+    { col: 1, icon: "REFRESH", label: "[ רענן שורות ]" },
+    { col: 3, icon: "VERIFY",  label: "[ S10 אימות ]" },
+    { col: 4, icon: "QA",      label: "[ S14 QA ]" },
+    { col: 5, icon: "INFOGRAPHIC" },
+    { col: 6, icon: "S13" },
+    { col: 7, icon: "S01" },
+    { col: 8, icon: "S02" }
+  ]},
+  "יומן_מצב_רפואי": { row3Base: "#CFE2F3", icons: [
+    { col: 1, icon: "REFRESH", label: "[ רענן שורות ]" },
+    { col: 2, icon: "VERIFY",  label: "[ S16 אימות ]" },
+    { col: 3, icon: "QA" },
+    { col: 4, icon: "INFOGRAPHIC" },
+    { col: 5, icon: "S01" },
+    { col: 6, icon: "S02" }
+  ]},
+  "בדיקות_דם": { row3Base: "#FFFFFF", icons: [
+    { col: 1, icon: "S15_ENRICH" },
+    { col: 2, icon: "VERIFY", label: "[ S16 אימות ]" },
+    { col: 3, icon: "S01" },
+    { col: 4, icon: "S02" }
+  ]},
+  "בדיקות_גנטיות": { row3Base: "#FFFFFF", icons: [
+    { col: 1, icon: "S15_ENRICH" },
+    { col: 2, icon: "VERIFY", label: "[ S16 אימות ]" },
+    { col: 3, icon: "S01" },
+    { col: 4, icon: "S02" }
+  ]},
+  "תרופות_קבועות": { row3Base: "#CFE2F3", icons: [
+    { col: 1, icon: "S15_ENRICH" },
+    { col: 2, icon: "VERIFY", label: "[ S16 אימות ]" },
+    { col: 3, icon: "S01" },
+    { col: 4, icon: "S02" }
+  ]},
+  "הנחיות_רפואיות_ומשימות": { row3Base: "#FFFFFF", icons: [
+    { col: 1, icon: "S15_ENRICH" },
+    { col: 2, icon: "VERIFY", label: "[ S16 אימות ]" },
+    { col: 3, icon: "S01" },
+    { col: 4, icon: "S02" }
+  ]},
+  "מיפוי_קודים": { noLabels: true, icons: [   // שורה 3 = שמות בלוקים; forceLabel — תווית רק בתא ריק (B3, C3)
+    { col: 1, icon: "REFRESH" },
+    { col: 2, icon: "S01", forceLabel: true },
+    { col: 3, icon: "S02", forceLabel: true }
+  ]},
+  "דוגמאות_למידה": { row3Base: "#00FFFF", icons: [
+    { col: 1, icon: "SORT_ISSUER" },
+    { col: 2, icon: "S01" },
+    { col: 3, icon: "S02" }
+  ]},
+  "דוגמאות_למידה_S10": { row3Base: "#FFFFFF", icons: [
+    { col: 1, icon: "S01" },
+    { col: 2, icon: "S02" }
+  ]},
+  // [Task #296] החליף את פרופיל_מטופל (הוסר 07/12/2026) — שליחת האינפוגרפיקה לנמענים שסומנו + סינון
+  // [Task #299] + "רענן אינפוגרפיקה" בעמודה B; "שלח לרופא" ← "שלח לנמען"; S01/S02 אחרונים (D-E, 5 עמודות מקובעות)
+  "פרופיל_מטופלים_מטפלים": { row3Base: "#FFFFFF", icons: [
+    { col: 1, icon: "SEND_DOCTOR" },
+    { col: 2, icon: "REFRESH_INFO" },
+    { col: 3, icon: "FILTER" },
+    { col: 4, icon: "S01" },
+    { col: 5, icon: "S02" }
+  ]},
+  "ניהול_מיילים_ארכיון": { row3Base: "#FFFFFF", icons: [
+    { col: 1, icon: "S01" },
+    { col: 2, icon: "S02" }
+  ]},
+  "ניהול_משימות": { row3Base: "#FFFFFF", icons: [
+    { col: 1, icon: "REFRESH", label: "[ רענן משימות ]", bg: "#00FFFF", fg: "#000000" },
+    { col: 2, icon: "TASK_PRIORITY" },
+    { col: 3, icon: "TASK_STATUS" },
+    { col: 4, icon: "TASK_REPORT" },
+    { col: 5, icon: "S01" },
+    { col: 6, icon: "S02" }
+  ]},
+  "מסנכרן_קבצים": { row3Base: "#FFFFFF", icons: [
+    { col: 1,  icon: "DEV_SCAN" },
+    { col: 2,  icon: "DEV_JUMP" },
+    { col: 4,  icon: "DEV_TO_EDITOR" },
+    { col: 11, icon: "DEV_TO_GIT" },
+    { col: 12, icon: "S01" },
+    { col: 13, icon: "S02" }
+  ]}
+};
+
+// [Task #296] אייקון "סינון" — הפעלה/כיבוי של המסנן המובנה של הגליון על טבלת הנתונים
+// (משורת הכותרות לפי SHEET_CONFIG ועד השורה והעמודה האחרונות). כללי — לכל גליון שמוגדר
+// ב-SHEET_CONFIG. מסנן קיים — מוסר (הנתונים לא משתנים, רק ההסתרה מתבטלת). לא כותב נתונים.
+function runToggleSheetFilterIcon() {
   try {
     const ss    = SpreadsheetApp.getActiveSpreadsheet();
-    const sheet = ss.getSheetByName("מסנכרן_קבצים");
-    const ui    = SpreadsheetApp.getUi();
+    const sheet = ss.getActiveSheet();
+    const name  = sheet.getName();
+    const cfg   = SHEET_CONFIG[name];
+    if (!cfg) {
+      ss.toast("לגליון " + name + " אין הגדרה ב-SHEET_CONFIG — הסינון לא הופעל", "סינון", 5);
+      return;
+    }
+    const existing = sheet.getFilter();
+    if (existing) {
+      existing.remove();
+      ss.toast("הסינון הוסר — כל השורות מוצגות", "סינון", 4);
+      return;
+    }
+    const lastRow = Math.max(sheet.getLastRow(), cfg.HEADER_ROW + 1);
+    const lastCol = sheet.getLastColumn();
+    sheet.getRange(cfg.HEADER_ROW, 1, lastRow - cfg.HEADER_ROW + 1, lastCol).createFilter();
+    ss.toast("הסינון הופעל — לחיצה על החץ בכותרת עמודה: סינון לפי ערכים או חיפוש טקסט", "סינון", 6);
+  } catch (e) {
+    Logger.log("[Filter] שגיאה ב-runToggleSheetFilterIcon: " + e.toString());
+    SpreadsheetApp.getUi().alert("שגיאה בסינון: " + e.message);
+  }
+}
 
+// [Task #296] "מצב הוספה" — בחירה מרובה ברשימה נפתחת (גוגל אינה מאפשרת להפעיל בחירה מרובה מקוד).
+// טריגר פשוט onEdit: רץ בכל עריכה בקובץ, ויוצא מיד אם זה לא גליון ועמודה שמוגדרים כאן.
+// בחירת ערך מהרשימה בתא שכבר יש בו ערך — הערך מתווסף עם פסיק; ערך שכבר קיים בתא — מוסר.
+// תא ריק — הערך נכתב כרגיל; מחיקת התא (Delete) — מנקה כרגיל; הקלדה ידנית עם פסיק — לא נוגעים.
+// הערך הקודם: e.oldValue, ואם גוגל לא מעבירה אותו (קורה ברשימה נפתחת) — מהזיכרון שנשמר בעריכה
+// הקודמת של אותו תא (מאפייני המסמך, מפתח לפי גליון ותא). הזיכרון מתעדכן בכל עריכה בעמודות האלה.
+const MULTI_SELECT_COLUMNS = {
+  "פרופיל_מטופלים_מטפלים": ["Specialties", "Body_Systems"]
+};
+
+function onEdit(e) {
+  // [Task #213] הלוגיקה הקודמת (גליון ניסוי) — עברה לכאן מ-QA_Tests.gs (onEdit_DL_Task213), אם עדיין קיימת
+  try {
+    if (typeof _labJournal_autoFillClassificationCode === "function") _labJournal_autoFillClassificationCode(e);
+  } catch (err) {
+    Logger.log("[onEdit] שגיאה ב-_labJournal_autoFillClassificationCode: " + err.toString());
+  }
+
+  // [Task #296] מצב הוספה
+  try {
+    if (!e || !e.range) return;
+    const sheet = e.range.getSheet();
+    const names = MULTI_SELECT_COLUMNS[sheet.getName()];
+    if (!names) return;
+    if (e.range.getNumRows() !== 1 || e.range.getNumColumns() !== 1) return;
+    const cfg = SHEET_CONFIG[sheet.getName()];
+    if (!cfg || e.range.getRow() < cfg.FIRST_DATA_ROW) return;
+    const header = sheet.getRange(cfg.HEADER_ROW, e.range.getColumn()).getValue();
+    if (names.indexOf(header) === -1) return;
+
+    const props = PropertiesService.getDocumentProperties();
+    const key   = "MS|" + sheet.getSheetId() + "|" + e.range.getA1Notation();
+    const added = (e.value === undefined || e.value === null) ? "" : String(e.value).trim();
+    const old   = (e.oldValue !== undefined && e.oldValue !== null)
+      ? String(e.oldValue).trim() : (props.getProperty(key) || "").trim();
+
+    let result = added;
+    if (added && old && added.indexOf(",") === -1) {
+      const items = old.split(",").map(function(s) { return s.trim(); }).filter(function(s) { return s; });
+      const pos = items.indexOf(added);
+      if (pos === -1) items.push(added); else items.splice(pos, 1);
+      result = items.join(", ");
+      if (result !== added) e.range.setValue(result);
+    }
+    if (result) props.setProperty(key, result); else props.deleteProperty(key);
+  } catch (err) {
+    Logger.log("[onEdit] שגיאה במצב הוספה: " + err.toString());
+  }
+}
+
+// ── הרצה ──────────────────────────────────────────────────────────
+
+function setupSheetStructureTrial() {
+  setupSheetStructure(SHEET_STRUCTURE_TRIAL_SHEET);
+}
+
+// [Task #290] הרצה על כל הגליונות — עם שמירת התקדמות: מגבלת הריצה של גוגל היא 6 דקות,
+// ולכן אחרי SHEET_STRUCTURE_TIME_LIMIT_MS נעצרים בין גליונות, שומרים את הגליון הבא
+// במאפייני הסקריפט, ובהרצה הבאה ממשיכים ממנו. בסיום מלא — ההתקדמות נמחקת.
+const SHEET_STRUCTURE_TIME_LIMIT_MS = 4 * 60 * 1000;
+const SHEET_STRUCTURE_RESUME_KEY    = "SHEET_STRUCTURE_NEXT_INDEX";
+
+function setupSheetStructureAll() {
+  const props = PropertiesService.getScriptProperties();
+  const names = Object.keys(SHEET_ICON_PLACEMENT);
+  let i = parseInt(props.getProperty(SHEET_STRUCTURE_RESUME_KEY) || "0", 10);
+  if (isNaN(i) || i < 0 || i >= names.length) i = 0;
+  if (i > 0) Logger.log("[Structure] ▶️ ממשיך מהגליון: " + names[i] + " (" + (i + 1) + "/" + names.length + ")");
+
+  const started   = Date.now();
+  const blobCache = {};
+  for (; i < names.length; i++) {
+    if (Date.now() - started > SHEET_STRUCTURE_TIME_LIMIT_MS) {
+      props.setProperty(SHEET_STRUCTURE_RESUME_KEY, String(i));
+      Logger.log("[Structure] ⏸️ נעצר לפני מגבלת הזמן — הרץ שוב את setupSheetStructureAll להמשך מהגליון: " + names[i]);
+      return;
+    }
+    setupSheetStructure(names[i], blobCache);
+  }
+  props.deleteProperty(SHEET_STRUCTURE_RESUME_KEY);
+  Logger.log("[Structure] ✅ הסתיים — " + names.length + " גליונות");
+}
+
+function setupSheetStructure(sheetName, blobCache) {
+  const tag = "[Structure] " + sheetName + " — ";
+  blobCache = blobCache || {};
+  try {
+    const cfg       = SHEET_CONFIG[sheetName];
+    const placement = SHEET_ICON_PLACEMENT[sheetName];
+    if (!cfg || SHEET_ICON_GROUPS.indexOf(cfg.GROUP) === -1) {
+      Logger.log(tag + "⛔ לא מנוהל (אין ב-SHEET_CONFIG או קבוצה לא מנוהלת) — דילוג");
+      return;
+    }
+    if (!placement) {
+      Logger.log(tag + "⛔ אין מפת הצבה — דילוג");
+      return;
+    }
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(sheetName);
     if (!sheet) {
-      ui.alert("❌ גליון 'מסנכרן_קבצים' לא נמצא.");
+      Logger.log(tag + "❌ הגליון לא נמצא");
       return;
     }
 
-    // מחק איקונים קיימים
-    const existingImages = sheet.getImages();
-    existingImages.forEach(function(img) { img.remove(); });
+    // 1. מחיקת אייקונים וציורים ששייכים לקטלוג בלבד
+    const owned = _sheetStructure_ownedScripts();
+    let removedImages = 0, keptImages = 0, removedDrawings = 0;
+    sheet.getImages().forEach(function(img) {
+      let script = "";
+      try { script = img.getScript() || ""; } catch (err) { script = ""; }
+      let alt = "";
+      try { alt = img.getAltTextTitle() || ""; } catch (err) { alt = ""; }
+      const cell = img.getAnchorCell();
+      // שארית של הרצה שנקטעה: תמונה בשורת האייקונים בלי פונקציה ובלי תיאור
+      const orphan = (script === "" && alt === "" && cell.getRow() === SHEET_ICON_ROW);
+      if (owned[script] || owned[alt] || orphan) {
+        if (orphan) Logger.log(tag + "🗑️ שארית הרצה קודמת הוסרה: " + cell.getA1Notation());
+        img.remove();
+        removedImages++;
+      } else {
+        keptImages++;
+        Logger.log(tag + "ℹ️ תמונה לא מהקטלוג נשארה: " + cell.getA1Notation() + " | script='" + script + "' | alt='" + alt + "'");
+      }
+    });
+    sheet.getDrawings().forEach(function(dr) {
+      let action = "";
+      try { action = dr.getOnAction() || ""; } catch (err) { action = ""; }
+      if (owned[action]) {
+        Logger.log(tag + "🗑️ ציור הוסר: " + action);
+        dr.remove();
+        removedDrawings++;
+      } else {
+        Logger.log(tag + "ℹ️ ציור לא מהקטלוג נשאר: onAction='" + action + "'");
+      }
+    });
     SpreadsheetApp.flush();
-    Logger.log("[ViewEngine] setupDevSyncIcons — נמחקו: " + existingImages.length + " איקונים");
 
-    // שורה 3 בעמודות A-O — ניקוי תוויות ישנות (כולל עמודה C שהתפנתה)
-    sheet.getRange(3, 1, 1, DEV_SYNC_ICON_LAST_COL).clearContent().setBackground("#ffffff");
+    // 2. קיבוע שורות ועמודות לפי SHEET_CONFIG
+    sheet.setFrozenRows(cfg.FROZEN_ROWS);
+    sheet.setFrozenColumns(cfg.FROZEN_COLS || 0);
 
-    // שורה 2 נמוכה מדי לאייקון — מגביהים לגובה המקובל בשאר הגליונות
-    if (sheet.getRowHeight(2) < 40) {
-      sheet.setRowHeight(2, 45);
+    // 3. גובה שורת האייקונים
+    if (sheet.getRowHeight(SHEET_ICON_ROW) < SHEET_ICON_MIN_ROW_HEIGHT) {
+      sheet.setRowHeight(SHEET_ICON_ROW, SHEET_ICON_MIN_ROW_HEIGHT);
+    }
+    const iconSize = Math.max(30, sheet.getRowHeight(SHEET_ICON_ROW) - 4);
+
+    // 4. ניקוי תוויות אייקונים ישנות בשורה 3 (רק בעמודות שלא מקבלות אייקון)
+    const placedCols = {};
+    placement.icons.forEach(function(p) { placedCols[p.col] = true; });
+    let clearedLabels = 0;
+    if (!placement.noLabels) {
+      const lastCol = Math.max(sheet.getLastColumn(), 1);
+      const row3 = sheet.getRange(SHEET_ICON_LABEL_ROW, 1, 1, lastCol).getValues()[0];
+      row3.forEach(function(val, i) {
+        const col = i + 1;
+        if (placedCols[col]) return;
+        if (/^\s*(?:[↷↓↑]\s*)?\[/.test(String(val || ""))) {
+          sheet.getRange(SHEET_ICON_LABEL_ROW, col).clearContent().setBackground(placement.row3Base || "#FFFFFF");
+          clearedLabels++;
+        }
+      });
     }
 
-    const rowHeight = sheet.getRowHeight(2);
-    const iconSize  = Math.max(30, rowHeight - 4);
-    let   added     = 0;
-
-    DEV_SYNC_ICON_MAP.forEach(function(mapping) {
+    // 5. הצבת האייקונים ותוויות
+    let placed = 0;
+    placement.icons.forEach(function(p) {
+      const def = SHEET_ICON_CATALOG[p.icon];
       try {
-        const file     = DriveApp.getFileById(mapping.fileId);
-        const blob     = file.getBlob();
-        const colWidth = sheet.getColumnWidth(mapping.col);
-        const offsetX  = Math.max(0, Math.floor((colWidth - iconSize) / 2));
+        if (!def) throw new Error("אייקון לא בקטלוג: " + p.icon);
+        const fileId = SHEET_ICON_FILES[def.file];
+        if (!blobCache[fileId]) blobCache[fileId] = DriveApp.getFileById(fileId).getBlob();
+        const offsetX = Math.max(0, Math.floor((sheet.getColumnWidth(p.col) - iconSize) / 2));
 
-        const img = sheet.insertImage(blob, mapping.col, 2);
-        img.setAltTextTitle(mapping.script);
-        img.assignScript(mapping.script);
+        const img = sheet.insertImage(blobCache[fileId].copyBlob(), p.col, SHEET_ICON_ROW);
+        img.setAltTextTitle(def.script);
+        img.assignScript(def.script);
         img.setWidth(iconSize);
         img.setHeight(iconSize);
-        img.setAnchorCell(sheet.getRange(2, mapping.col));
+        img.setAnchorCell(sheet.getRange(SHEET_ICON_ROW, p.col));
         img.setAnchorCellXOffset(offsetX);
         img.setAnchorCellYOffset(2);
 
-        // תווית שורה 3
-        const labelCell = sheet.getRange(3, mapping.col);
-        labelCell.setValue(mapping.label);
-        labelCell.setBackground(DEV_SYNC_ICON_LABEL_BG);
-        labelCell.setFontColor(DEV_SYNC_ICON_LABEL_FG);
-        labelCell.setHorizontalAlignment("center");
-        labelCell.setVerticalAlignment("middle");
-
-        added++;
-        Logger.log("[ViewEngine] setupDevSyncIcons — נוסף: " + mapping.script + " עמודה " + mapping.col);
-
-      } catch (imgErr) {
-        Logger.log("[ViewEngine] setupDevSyncIcons — שגיאה: " + mapping.script + " | " + imgErr.toString());
+        if (!placement.noLabels || p.forceLabel) {
+          sheet.getRange(SHEET_ICON_LABEL_ROW, p.col)
+            .setValue(p.label || def.label)
+            .setBackground(p.bg || def.bg)
+            .setFontColor(p.fg || def.fg)
+            .setFontWeight("bold")
+            .setFontSize(9)
+            .setHorizontalAlignment("center")
+            .setVerticalAlignment("middle");
+        }
+        placed++;
+      } catch (err) {
+        Logger.log(tag + "❌ " + p.icon + " בעמודה " + p.col + " — " + err.message);
       }
     });
-
     SpreadsheetApp.flush();
 
-    ui.alert(
-      "✅ " + added + " מתוך " + DEV_SYNC_ICON_MAP.length + " איקונים הוכנסו לגליון 'מסנכרן_קבצים'\n\n" +
-      "עמודה A — דוח מערכת (devSync_RunScanButton)\n" +
-      "עמודה B — קפוץ לתא (devSync_NavigateToImpacts)\n" +
-      "עמודה D — סנכרון מהגיט לעורך (devSync_SyncToEditor)\n" +
-      "עמודה K — סנכרון מהעורך לגיט (devSync_SyncToGit)"
-    );
-
-    Logger.log("[ViewEngine] setupDevSyncIcons הושלם — " + added + " איקונים");
+    Logger.log(tag + "✅ הוצבו " + placed + "/" + placement.icons.length +
+      " | נמחקו: " + removedImages + " תמונות, " + removedDrawings + " ציורים" +
+      " | נשארו (לא מהקטלוג): " + keptImages +
+      " | תוויות ישנות נוקו: " + clearedLabels +
+      " | קיבוע: " + cfg.FROZEN_ROWS + " שורות, " + (cfg.FROZEN_COLS || 0) + " עמודות");
 
   } catch (e) {
-    Logger.log("[ViewEngine] שגיאה ב-setupDevSyncIcons: " + e.toString());
-    SpreadsheetApp.getUi().alert("שגיאה: " + e.message);
+    Logger.log(tag + "❌ שגיאה: " + e.toString());
   }
+}
+
+function _sheetStructure_ownedScripts() {
+  const owned = {};
+  Object.keys(SHEET_ICON_CATALOG).forEach(function(k) { owned[SHEET_ICON_CATALOG[k].script] = true; });
+  SHEET_ICON_LEGACY_SCRIPTS.forEach(function(s) { owned[s] = true; });
+  return owned;
+}
+
+// ── אייקונים משותפים לפי סוג פעולה — מזהים את הגליון הפעיל ─────────
+
+function runRefreshIcon() {
+  const name = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet().getName();
+  switch (name) {
+    case MEDICAL_EVENTS_SHEET_NAME: runRefreshRowsIconEvents();        return;
+    case MEDICAL_STATUS_SHEET_NAME: runRefreshRowsIconMedicalStatus(); return;
+    case CODE_MAP_SHEET_NAME:       runRefreshIconCodeMap();           return;
+    case "ניהול_משימות":
+      if (typeof task_RefreshList === "function") { task_RefreshList(); return; }
+      break;
+  }
+  _sheetAction_notAvailable("רענן", name);
+}
+
+function runVerifyIcon() {
+  const name = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet().getName();
+  switch (name) {
+    case MEDICAL_EVENTS_SHEET_NAME: runS10ViewIconEvents(); return;
+    case MEDICAL_STATUS_SHEET_NAME:
+      if (typeof showS16Sidebar === "function") { showS16Sidebar(); return; }
+      break;
+    case "בדיקות_דם":
+    case "בדיקות_גנטיות":
+    case "תרופות_קבועות":
+    case "הנחיות_רפואיות_ומשימות":
+      runS15ValidateIcon(); return;
+  }
+  _sheetAction_notAvailable("אימות", name);
+}
+
+function runQAIcon() {
+  const name = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet().getName();
+  switch (name) {
+    case VIEW_SHEET_NAME:           runQAView();              return;
+    case MEDICAL_EVENTS_SHEET_NAME: runS14ViewIconEvents();   return;
+    case MEDICAL_STATUS_SHEET_NAME: runQAIconMedicalStatus(); return;
+  }
+  _sheetAction_notAvailable("QA", name);
+}
+
+function _sheetAction_notAvailable(actionLabel, sheetName) {
+  Logger.log("[Structure] פעולה '" + actionLabel + "' לא מוגדרת לגליון: " + sheetName);
+  SpreadsheetApp.getUi().alert("הפעולה \"" + actionLabel + "\" לא מוגדרת לגליון " + sheetName + ".");
 }
