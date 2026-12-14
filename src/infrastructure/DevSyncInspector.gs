@@ -1,61 +1,29 @@
 /**
  * MedicalPilot — DevSyncInspector.gs
- * @version 3.5 | @updated 30/08/2026 21:54 | @service DEV_SYNC
+ * @version 3.6 | @updated 14/12/2026 17:42 | @service DEV_SYNC
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/DevSyncInspector.gs
- * @description מנוע סנכרון ודיווח בין עורך GAS לגיטהאב — 15 עמודות + אזור מרחבי.
- * @impacts אחריות: נתוני דוח בלבד (שורות 5+) + כותרות N+ בשורה 4 + גיבוי קוד מקור מלא
- *          החל משורה 70 (במצב CLIP), מפוצל ל-N תאים עוקבים לפי DEV_SYNC_BACKUP_ROW_START/
- *          DEV_SYNC_BACKUP_CELL_MAX_CHARS ([v3.5], Task #199) — לא מוגבל ל-50,000
- *          תווים של תא בודד.
+ * @description מנוע סנכרון ודיווח בין עורך GAS לגיטהאב — 15 עמודות + אזור מרחבי, לכמה פרויקטי Apps Script
+ *          (DEV_SYNC_PROJECTS: הפרויקט הראשי ← src/infrastructure, פרויקט הצפייה ← src/viewer).
+ * @impacts אחריות: נתוני דוח בלבד (שורות 5+) + כותרות N+ בשורה 4 + אזור @impacts ופונקציות בשורות 55-57
+ *          (DEV_SYNC_IMPACTS_HEADER_ROW / DEV_SYNC_IMPACTS_CONTENT_ROW / DEV_SYNC_FUNCTIONS_ROW — מקום עד 50
+ *          קבצים בשורות 5-54) + גיבוי קוד מקור מלא החל משורה 70 (במצב CLIP), מפוצל ל-N תאים עוקבים לפי
+ *          DEV_SYNC_BACKUP_ROW_START/DEV_SYNC_BACKUP_CELL_MAX_CHARS — לא מוגבל ל-50,000 תווים של תא בודד.
+ *          הפרויקט של כל שורה נגזר מתיקיית הגיט בעמודה M (devSync_scriptIdByPath); פרויקט נוסף = שורה
+ *          נוספת ב-DEV_SYNC_PROJECTS. שם קובץ זהה ביותר מפרויקט אחד — מוצג פעם אחת ומדווח בהתראת הסריקה.
+ *          קובץ שעוד לא בגיט — נתיב בתיקיית הפרויקט שלו, עם סיומת .html לקובץ HTML. INDEX.md — סעיף לכל תיקייה.
  *         ViewEngine אחראי לשורות 1-3, עמודות A-O בשורה 4, רוחב עמודות והקפאות.
- *          תלויות: GITHUB_PAT ב-Script Properties, Apps Script API, GitHub Contents API.
+ *          תלויות: GITHUB_PAT ב-Script Properties, Apps Script API (קריאה מכל פרויקט ברשימה), GitHub Contents API,
+ *          EditorToGitHub.gs (syncEditorFileToGitHub), GitToEditor.gs (syncFileFromGitToEditor).
  * @callers Menu_LAB.gs (devSync_RunScanButton), ViewEngine.gs (איקון סנכרון)
  * @functions devSync_RunScanButton, devSync_countLines, devSync_extractFunctions,
- *            devSync_NavigateToImpacts, devSync_SyncToGit, devSync_SyncToEditor,
+ *            devSync_NavigateToImpacts, devSync_SyncToGit, devSync_SyncToEditor, devSync_scriptIdByPath,
  *            devSync_ApplyConditionalFormatting, devSync_buildSpatialArea,
  *            devSync_calcStatus, devSync_calcNotes, devSync_generateAndPushIndex,
  *            devSync_purgeJsDelivr, devSync_pushRawToGitHub, devSync_getEditorFilesMap,
  *            devSync_getGitFilesMap, devSync_fetchGitFileContent, devSync_extractVersionLine,
  *           devSync_extractImpactsText, devSync_parseVersionParts, devSync_extractDate,
  *             devSync_OpenSheet, onSelectionChange, devSync_BackupCodeToRow70Dynamic
- * @changes [v3.5] Task #199 — גיבוי קוד מקור לשורה 70 (devSync_BackupCodeToRow70Dynamic)
- *          נכשל בפועל על קבצים מעל ~50,000 תווים (מגבלת תא בודד ב-Google Sheets;
- *          נמצא בקבצים חיים: COLUMN_MAP.gs ~66,300, S11_QArun.gs ~81,500).
- *          תוקן: פיצול כללי ל-N תאים עוקבים (לא רק 2 קשיח) — קבועים חדשים
- *          DEV_SYNC_BACKUP_ROW_START=70, DEV_SYNC_BACKUP_CELL_MAX_CHARS=49000;
- *          ניקוי שאריות מהרצה קודמת אם הקובץ התכווץ. בבדיקה חיה נמצא גם באג
- *          נפרד: chunkCell.setTextWrapStrategy(SpreadsheetApp.TextWrapStrategy.CLIP)
- *          נכשל ("Cannot read properties of undefined (reading 'CLIP')") ועצר
- *          את הלולאה באמצע — לכן חלקים נוספים לא נכתבו כלל. תוקן ע"י בידוד
- *          קריאת ה-CLIP ב-try/catch נפרד; כשל בעיצוב כבר לא עוצר את כתיבת
- *          התוכן. אומת בגליון החי: COLUMN_MAP.gs (66,301 תווים) נכתב נכון
- *          ב-2 חלקים (49,000 + 17,301, שורות 70-71). שגיאת ה-CLIP עצמה
- *          (סיבת שורש) נותרה קיימת אך אינה חוסמת עוד — פוטנציאל למשימה נפרדת.
- * @changes [v3.4] Task 95 (תיקון אמיתי) — v3.3 טענה "אינטגרציה מלאה" אך זו
- *          הייתה שגויה בשתי נקודות שאומתו בקריאת קוד חי:
- *          (1) devSync_BackupCodeToRow70Dynamic הוגדרה אך מעולם לא נקראה
- *              משום מקום — לא מ-devSync_SyncToGit (כפתור "העלה לגיטהאב")
- *              ולא מכל פונקציה אחרת בקובץ — קוד מת לגמרי.
- *          (2) גם אילו הייתה נקראת: השתמשה ב-ScriptApp.getResource(fileName)
- *              — פונקציה שלא קיימת ב-Apps Script API. הייתה נכשלת בשקט
- *              בכל הרצה (נתפסת ב-try/catch, רק Logger.log, בלי אף כתיבה
- *              לשורה 70 בפועל).
- *          התיקון: (א) devSync_SyncToGit קוראת כעת ל-
- *          devSync_BackupCodeToRow70Dynamic(sheet, fileName) מיד אחרי
- *          syncEditorFileToGitHub המוצלחת. (ב) devSync_BackupCodeToRow70Dynamic
- *          הוחלפה לקרוא ל-devSync_getEditorFilesMap() הקיימת (כבר עובדת,
- *          כבר נקראת ממקומות אחרים בקובץ — אין קריאת API כפולה/חדשה) ולשלוף
- *          filesMap[fileName].source במקום ScriptApp.getResource. הלוגיקה
- *          של דרישות (2) כתיבה לעמודה הדינמית ו-(3) CLIP לא שונתה — הייתה
- *          תקינה מלכתחילה, רק לא הגיעה לשם בגלל (1)+(2) לעיל.
- * @changes [v3.3] משימה 95: אינטגרציה מלאה של פונקציית devSync_BackupCodeToRow70Dynamic לגיבוי קוד מקור מלא בשורה 70 לפי מיפוי דינמי בשורה 4 במצב CLIP.
- *          [v3.2] תיקון Tasks 1,2 — עדכון @git ל-GitHub API URL + הוספת @changes מלא
- *          [v3.1] הוספת שורה 47 באזור המרחבי — רשימת פונקציות חשופות לכל ספרייה.
- *          נוספה devSync_extractFunctions לחילוץ פונקציות חשופות מקוד מקור.
- *          [v3.0] הוספת Editor_Lines (E) ו-Git_Lines (F) — ספירת שורות קוד להשוואה.
- *          הזזת Version_Editor→G, Version_Git→H, Service_Editor→I, Service_Git→J,
- *          Sync_Status→K, System_Notes→L, System_Path→M, Git_Raw_Link→N, Git_Web_Link→O.
- *          [v2.9] גרסה קודמת
+ * @changes [v3.6] Task #302 — סריקה וסנכרון לכמה פרויקטים (ראשי + צפייה); אזור @impacts הוזז לשורות 55-57
  */
 // ════════════════════════════════════════════════════════════════════
 // קבועי מערכת
@@ -67,6 +35,12 @@ const DEV_SYNC_SCRIPT_ID           = "1mTd19xr7KOg71KyL33YoGZawMS1Cfh_xtvMJnbcZj
 const DEV_SYNC_EXCLUDED            = ["TestLab", "עותק של TestLab.gs"];
 const DEV_SYNC_GITHUB_API_BASE     = "https://api.github.com/repos/cohenamos07/MedicalPilot/contents/";
 const DEV_SYNC_GITHUB_WEB_BASE     = "https://github.com/cohenamos07/MedicalPilot/blob/main/";
+// [Task #302] רשימת הפרויקטים לסריקה ולסנכרון — מזהה פרויקט + תיקיית גיט.
+// הראשי ראשון (ברירת מחדל); פרויקט נוסף = שורה נוספת ברשימה.
+const DEV_SYNC_PROJECTS            = [
+  { scriptId: DEV_SYNC_SCRIPT_ID,                                          gitFolder: DEV_SYNC_GIT_FOLDER, label: "ראשי"  },
+  { scriptId: "1s9FO38P2glZVghx1d3NcD6x_YK1wGOBqZGoxcvUUhDVisax9O8HtCi7V", gitFolder: "src/viewer",        label: "צפייה" }
+];
 
 // צבעים
 const DEV_SYNC_COLOR_HEADER        = "#1a3a5c";
@@ -78,9 +52,10 @@ const DEV_SYNC_COLOR_RED           = "#F4CCCC";
 // מבנה שורות ועמודות
 const DEV_SYNC_HEADER_ROW          = 4;
 const DEV_SYNC_DATA_START_ROW      = 5;
-const DEV_SYNC_IMPACTS_HEADER_ROW  = 45;
-const DEV_SYNC_IMPACTS_CONTENT_ROW = 46;
-const DEV_SYNC_FUNCTIONS_ROW       = 47;
+// [Task #302] הוזז מ-45/46/47 — רשימת הקבצים הגיעה לשורה 45; מקום עד 50 קבצים (שורות 5-54)
+const DEV_SYNC_IMPACTS_HEADER_ROW  = 55;
+const DEV_SYNC_IMPACTS_CONTENT_ROW = 56;
+const DEV_SYNC_FUNCTIONS_ROW       = 57;
 const DEV_SYNC_SPATIAL_COL_START   = 16;
 const DEV_SYNC_SPATIAL_COL_WIDTH   = 250;
 const DEV_SYNC_CONTENT_ROW_HEIGHT  = 300;
@@ -119,8 +94,24 @@ function devSync_RunScanButton() {
     ).clearContent().clearFormat();
   }
 
-  const editorMap = devSync_getEditorFilesMap();
-  const gitMap    = devSync_getGitFilesMap();
+  // [Task #302] סריקת כל הפרויקטים ב-DEV_SYNC_PROJECTS — כל קובץ עורך זוכר את תיקיית הגיט
+  // של הפרויקט שלו; שם קובץ שמופיע ביותר מפרויקט אחד — נרשם פעם אחת ומדווח בהתראה
+  const editorMap  = {};
+  const gitMap     = {};
+  const duplicates = [];
+  DEV_SYNC_PROJECTS.forEach(function(project) {
+    const projEditorMap = devSync_getEditorFilesMap(project.scriptId);
+    Object.keys(projEditorMap).forEach(function(name) {
+      if (editorMap[name]) { if (duplicates.indexOf(name) === -1) duplicates.push(name); return; }
+      projEditorMap[name].gitFolder = project.gitFolder;
+      editorMap[name] = projEditorMap[name];
+    });
+    const projGitMap = devSync_getGitFilesMap(project.gitFolder);
+    Object.keys(projGitMap).forEach(function(name) {
+      if (gitMap[name]) { if (duplicates.indexOf(name) === -1) duplicates.push(name); return; }
+      gitMap[name] = projGitMap[name];
+    });
+  });
 
   const allNames = Array.from(new Set([
     ...Object.keys(editorMap),
@@ -150,7 +141,10 @@ function devSync_RunScanButton() {
     const gitLines          = gitInfo    ? devSync_countLines(gitInfo.source)    : "";
     const status            = devSync_calcStatus(!!editorInfo, !!gitInfo, versionLineEditor, versionLineGit);
     const notes             = devSync_calcNotes(!!editorInfo, !!gitInfo);
-    const gitPath           = gitInfo ? gitInfo.path : (DEV_SYNC_GIT_FOLDER + "/" + name + ".gs");
+    // [Task #302] קובץ שעוד לא בגיט — תיקיית הפרויקט שלו, וסיומת .html לקובץ HTML
+    const gitPath           = gitInfo ? gitInfo.path :
+      ((editorInfo && editorInfo.gitFolder ? editorInfo.gitFolder : DEV_SYNC_GIT_FOLDER) + "/" +
+       name + (editorInfo && editorInfo.isHtml ? ".html" : ".gs"));
 
     rows.push([
       name,                                                    // A — File_Name
@@ -193,7 +187,10 @@ function devSync_RunScanButton() {
     "סנכרון הושלם — " + rows.length + " קבצים.\n" +
     (indexOk && purgeOk ? "✅ INDEX.md + jsDelivr" :
      indexOk            ? "✅ INDEX.md | ⚠️ jsDelivr" :
-                          "❌ INDEX.md נכשל")
+                          "❌ INDEX.md נכשל") +
+    (duplicates.length > 0
+      ? "\n⚠️ שם קובץ קיים ביותר מפרויקט אחד (מוצג פעם אחת בלבד): " + duplicates.join(", ")
+      : "")
   );
 }
 
@@ -274,13 +271,15 @@ function devSync_SyncToGit() {
   if (!fileName || !gitPath) { ui.alert("נתונים חסרים."); return; }
   if (status === "תואם")     { ui.alert("'" + fileName + "' כבר תואם."); return; }
 
-  syncEditorFileToGitHub(fileName, gitPath);
+  // [Task #302] הפרויקט של השורה נגזר מתיקיית הגיט בעמודה M (System_Path)
+  const scriptId = devSync_scriptIdByPath(gitPath);
+  syncEditorFileToGitHub(fileName, gitPath, scriptId);
   Utilities.sleep(1500);
   sheet.getRange(row, 11).setValue("תואם").setBackground(DEV_SYNC_COLOR_GREEN);
   sheet.getRange(row, 12).setValue("");
 
   // [v3.4] Task 95 — גיבוי קוד מקור מלא לשורה 70 (מצב CLIP), עכשיו מחובר בפועל
-  devSync_BackupCodeToRow70Dynamic(sheet, fileName);
+  devSync_BackupCodeToRow70Dynamic(sheet, fileName, scriptId);
 }
 
 // ════════════════════════════════════════════════════════════════════
@@ -306,10 +305,23 @@ function devSync_SyncToEditor() {
   if (!fileName || !gitPath) { ui.alert("נתונים חסרים."); return; }
   if (status === "תואם")     { ui.alert("'" + fileName + "' כבר תואם."); return; }
 
-  syncFileFromGitToEditor(gitPath, fileName);
+  // [Task #302] הפרויקט של השורה נגזר מתיקיית הגיט בעמודה M (System_Path)
+  syncFileFromGitToEditor(gitPath, fileName, devSync_scriptIdByPath(gitPath));
   Utilities.sleep(1500);
   sheet.getRange(row, 11).setValue("תואם").setBackground(DEV_SYNC_COLOR_GREEN);
   sheet.getRange(row, 12).setValue("");
+}
+
+// ════════════════════════════════════════════════════════════════════
+// [Task #302] זיהוי פרויקט לפי נתיב בגיט — לפי DEV_SYNC_PROJECTS
+// ════════════════════════════════════════════════════════════════════
+
+function devSync_scriptIdByPath(gitPath) {
+  const path = String(gitPath || "");
+  for (let i = 0; i < DEV_SYNC_PROJECTS.length; i++) {
+    if (path.indexOf(DEV_SYNC_PROJECTS[i].gitFolder + "/") === 0) return DEV_SYNC_PROJECTS[i].scriptId;
+  }
+  return DEV_SYNC_SCRIPT_ID;
 }
 
 // ════════════════════════════════════════════════════════════════════
@@ -509,11 +521,21 @@ function devSync_generateAndPushIndex(gitMap) {
     const jsdBase = "https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/";
     const lines   = [
       "# MedicalPilot — INDEX",
-      "תאריך עדכון: " + dateStr, "",
-      "## קבצים src/infrastructure"
+      "תאריך עדכון: " + dateStr
     ];
+    // [Task #302] סעיף נפרד לכל תיקיית גיט (פרויקט ראשי / פרויקט צפייה);
+    // שם הקובץ נלקח מהנתיב בפועל — כולל סיומת .html לקבצי HTML
+    const byFolder = {};
     Object.keys(gitMap).sort().forEach(function(name) {
-      lines.push("- [" + name + ".gs](" + jsdBase + gitMap[name].path + ")");
+      const path   = gitMap[name].path;
+      const slash  = path.lastIndexOf("/");
+      const folder = path.substring(0, slash);
+      if (!byFolder[folder]) byFolder[folder] = [];
+      byFolder[folder].push("- [" + path.substring(slash + 1) + "](" + jsdBase + path + ")");
+    });
+    Object.keys(byFolder).sort().forEach(function(folder) {
+      lines.push("", "## קבצים " + folder);
+      byFolder[folder].forEach(function(line) { lines.push(line); });
     });
     lines.push("", "## קישורי תשתית",
       "- [CONTEXT.md](" + jsdBase + "CONTEXT.md)",
@@ -583,11 +605,13 @@ function devSync_pushRawToGitHub(filePath, content, token) {
 // מפת קבצי עורך — כולל HTML
 // ════════════════════════════════════════════════════════════════════
 
-function devSync_getEditorFilesMap() {
+function devSync_getEditorFilesMap(scriptId) {
   const map = {};
+  // [Task #302] scriptId — פרמטר רשות; ריק = הפרויקט הראשי. כל רשומה שומרת את מזהה הפרויקט שלה
+  const targetScriptId = scriptId || DEV_SYNC_SCRIPT_ID;
   try {
     const response = UrlFetchApp.fetch(
-      "https://script.googleapis.com/v1/projects/" + DEV_SYNC_SCRIPT_ID + "/content",
+      "https://script.googleapis.com/v1/projects/" + targetScriptId + "/content",
       { method: "get", headers: { "Authorization": "Bearer " + ScriptApp.getOAuthToken() }, muteHttpExceptions: true }
     );
     if (response.getResponseCode() !== 200) return map;
@@ -601,7 +625,8 @@ function devSync_getEditorFilesMap() {
         versionLine: devSync_extractVersionLine(source),
         impactsText: devSync_extractImpactsText(source, !!isHtml),
         source:      source,
-        isHtml:      !!isHtml
+        isHtml:      !!isHtml,
+        scriptId:    targetScriptId
       };
     });
   } catch (e) { Logger.log("devSync_getEditorFilesMap: " + e.toString()); }
@@ -612,14 +637,16 @@ function devSync_getEditorFilesMap() {
 // מפת קבצי גיטהאב — כולל HTML
 // ════════════════════════════════════════════════════════════════════
 
-function devSync_getGitFilesMap() {
+function devSync_getGitFilesMap(gitFolder) {
   const map = {};
+  // [Task #302] gitFolder — פרמטר רשות; ריק = תיקיית הפרויקט הראשי (src/infrastructure)
+  const targetFolder = gitFolder || DEV_SYNC_GIT_FOLDER;
   try {
     const token   = PropertiesService.getScriptProperties().getProperty('GITHUB_PAT');
     if (!token) return map;
     const headers = { "Authorization": "token " + token, "Accept": "application/vnd.github.v3+json" };
     const listRes = UrlFetchApp.fetch(
-      "https://api.github.com/repos/cohenamos07/MedicalPilot/contents/" + DEV_SYNC_GIT_FOLDER,
+      "https://api.github.com/repos/cohenamos07/MedicalPilot/contents/" + targetFolder,
       { method: "get", headers: headers, muteHttpExceptions: true }
     );
     if (listRes.getResponseCode() !== 200) return map;
@@ -637,7 +664,8 @@ function devSync_getGitFilesMap() {
         versionLine: devSync_extractVersionLine(content),
         impactsText: devSync_extractImpactsText(content, !!isHtml),
         source:      content,
-        isHtml:      !!isHtml
+        isHtml:      !!isHtml,
+        gitFolder:   targetFolder
       };
     });
   } catch (e) { Logger.log("devSync_getGitFilesMap: " + e.toString()); }
@@ -757,7 +785,7 @@ function devSync_OpenSheet() {
   const sheet = ss.getSheetByName(DEV_SYNC_SHEET_NAME);
   if (sheet) ss.setActiveSheet(sheet);
 }
-function devSync_BackupCodeToRow70Dynamic(sheet, fileName) {
+function devSync_BackupCodeToRow70Dynamic(sheet, fileName, scriptId) {
   try {
     if (!sheet || !fileName || fileName === "") return;
 
@@ -792,7 +820,8 @@ function devSync_BackupCodeToRow70Dynamic(sheet, fileName) {
       // (הייתה נכשלת בשקט תמיד). משתמשים ב-devSync_getEditorFilesMap
       // הקיימת — כבר קוראת קוד מלא מהעורך דרך Apps Script REST API,
       // כבר נבדקת ועובדת (נקראת גם ממקומות אחרים בקובץ זה).
-      var filesMap  = devSync_getEditorFilesMap();
+      // [Task #302] scriptId — הפרויקט של השורה; ריק = הפרויקט הראשי
+      var filesMap  = devSync_getEditorFilesMap(scriptId);
       var fileEntry = filesMap[fileName];
 
       if (fileEntry && fileEntry.source) {
