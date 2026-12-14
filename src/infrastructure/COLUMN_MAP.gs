@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — COLUMN_MAP.gs
- * @version 2.28.0 | @updated 13/12/2026 21:13 | @service COLUMN_MAP
+ * @version 2.28.1 | @updated 14/12/2026 20:44 | @service COLUMN_MAP
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/COLUMN_MAP.gs
  * @description מאגר עמודות מרכזי — Single Source of Truth לכל גיליוני המערכת: SHEET_CONFIG (שורות כותרת,
  *          שורת נתונים ראשונה, קבוצה, עמודות מקובעות), SHEETS_MAP (שם, מספר, אזור, כותבים, קוראים, ערכים
@@ -20,14 +20,14 @@
  *          ניתנת להרצה ישירה מהעורך (getUi()).
  *          _medDate_normalizeDate — נורמליזציית תאריך משותפת, נקראת מ-S07, S08 ו-S11.
  * @callers System_Doc_Builder (buildSheetFromMap, buildMedicalEventsSheet), ViewEngine (restoreHeaders,
- *          setupSheetStructure — GROUP / FROZEN_ROWS / FROZEN_COLS, אייקונים, מצב הוספה H/I), כל שירותי
+ *          setupSheetStructure — GROUP / FROZEN_ROWS / FROZEN_COLS (פרופיל_מטופלים_מטפלים: 5), אייקונים, מצב הוספה H/I), כל שירותי
  *          ה-Pipeline, S15_EnrichCatalog (SHEET_CONFIG — גליונות היעד ובלוקי הקטלוג), S17_InfographicApp
  *          (פרופיל_מטופלים_מטפלים — כולל קישורי ההפצה R-U מ-Task #299, שיוך_איברים, טווחי_ייחוס), QA_Tests (תוכניות זמניות)
  * @functions SHEET_CONFIG, SHEETS_MAP, SHEETS_DEFAULT_DATA,
  *            insertEditorGitLinesColumns, printSheetMap, printColumnDetail,
  *            restoreHeaders, checkWritePermissions, buildSheetFromMap,
  *            buildDevSyncSheet, _promptSheetName, _colToLetter, _letterToCol, _medDate_normalizeDate
- * @changes     [v2.28.0] Task #299 — 4 עמודות קישורי הפצה (R-U) בפרופיל_מטופלים_מטפלים, ערכי Mobile (ישראלי / חו״ל)
+ * @changes     [v2.28.1] Task #299 — קישורי הפצה R-U, ערכי Mobile, 5 עמודות מקובעות בפרופיל_מטופלים_מטפלים
  */
 // ══════════════════════════════════════════════════════════════════
 // תיעוד — מבנה עמודות גליון ניהול_מיילים
@@ -141,13 +141,13 @@ const SHEET_CONFIG = {
     FROZEN_COLS:    0
   },
   // [Task #296] גליון פרופיל_מטופלים_מטפלים — החליף את פרופיל_מטופל (הגליון הישן הוסר 07/12/2026).
-  // 4 עמודות מקובעות (A-D) — אייקוני הפעולה ושם הרשומה גלויים תמיד בגלילה הצידה
+  // 5 עמודות מקובעות (A-E) — אייקוני הפעולה ושם הרשומה גלויים תמיד בגלילה הצידה ([Task #299] הורחב מ-4 — אייקון רענון)
   "פרופיל_מטופלים_מטפלים": {
     FROZEN_ROWS:    4,
     HEADER_ROW:     4,
     FIRST_DATA_ROW: 5,
     GROUP:          "א2",
-    FROZEN_COLS:    4
+    FROZEN_COLS:    5
   },
   // [Task #290] גליונות פיתוח (ב1, זמניים) — תקן 4-השורות אומת בגליון 30/11/2026
   "ניהול_משימות": {
