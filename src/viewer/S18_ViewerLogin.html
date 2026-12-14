@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<!--
+  @file        S18_ViewerLogin.html
+  @version 1.1.0 | @updated 13/12/2026 21:45 | @service S18
+  @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/viewer/S18_ViewerLogin.html
+  @description דף הכניסה לקישור החי של האינפוגרפיקה (Task #297) — פרויקט הצפייה MedicalPilot_Viewer.
+               מקבל מהשרת את מזהה הנמען מהקישור (pid — רק אם בתבנית תקינה). כפתור "שלח לי קוד" ←
+               s18_sendCode ← שדה להקלדת קוד בן 6 ספרות ← s18_verifyCode ← קובץ האינפוגרפיקה המוכן
+               מחליף את הדף כולו (document.write) — הקובץ עצמאי, בלי פניות לשרת.
+               מותאם לטלפון: עמודה אחת, כפתורים גדולים, מקלדת ספרות להקלדת הקוד.
+               S18_SHOW_TIMING — תג זמן טעינה (שניות) למשך 8 שניות אחרי הכניסה; לשלב הניסיון.
+               [Task #299] כניסה אוטומטית: אסימון מכפתור המייל (?p=…&t=…) ← s18_verifyToken; מפתח הקישור
+               האישי (?o=…) ← s18_ownerOpen. הבקשה נשלחת מהדפדפן אחרי טעינת הדף (סורק דואר לא מנצל את
+               הקישור). כשל בכפתור — הודעה וחזרה לשלב "שלח לי קוד".
+  @impacts     אין גישה ישירה לנתונים — רק דרך הפונקציות הפתוחות ב-S18_LinkViewer.gs.
+  @callers     doGet (S18_LinkViewer.gs, תבנית HtmlService)
+  @functions   s18SendCode | s18Verify | s18ShowContent | s18SetStatus | s18Busy | s18AutoOpen
+  @changes     [v1.1.0] Task #299 — כניסה אוטומטית מכפתור המייל ומהקישור האישי
+-->
+<html dir="rtl" lang="he">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, "Segoe UI", sans-serif; background: #eef3f8; color: #1f2d3d;
+         direction: rtl; text-align: right; }
+  .wrap { max-width: 420px; margin: 0 auto; padding: 28px 16px; }
+  .card { background: #fff; border-radius: 14px; padding: 24px 20px; box-shadow: 0 2px 10px rgba(0,0,0,.08); }
+  h1 { margin: 0 0 4px; font-size: 22px; color: #1a5f9e; }
+  .sub { margin: 0 0 20px; font-size: 15px; color: #5a6b7d; }
+  button { width: 100%; padding: 14px; font-size: 17px; border: 0; border-radius: 10px; cursor: pointer;
+           background: #1a73c8; color: #fff; margin-top: 10px; }
+  button:disabled { background: #9bb8d6; cursor: default; }
+  button.link { background: none; color: #1a73c8; font-size: 15px; padding: 8px; text-decoration: underline; }
+  input { width: 100%; padding: 14px; font-size: 26px; letter-spacing: 8px; text-align: center; direction: ltr;
+          border: 1px solid #b7c7d8; border-radius: 10px; margin-top: 6px; }
+  label { font-size: 15px; color: #3d4f63; }
+  .status { margin-top: 16px; font-size: 15px; line-height: 1.5; min-height: 22px; }
+  .status.err { color: #b3261e; }
+  .status.ok { color: #1e7b34; }
+  .hidden { display: none; }
+  .foot { margin-top: 18px; font-size: 13px; color: #7a8a9a; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>MedicalPilot</h1>
+    <p class="sub">סיכום מידע רפואי באינפוגרפיקה</p>
+
+    <div id="badLink" class="hidden">
+      <div class="status err">הקישור אינו תקין. יש לפתוח את הקישור המלא מהמייל.</div>
+    </div>
+
+    <div id="stepSend" class="hidden">
+      <div>כדי לצפות במידע, יישלח קוד כניסה חד-פעמי לכתובת האימייל של מקבל הקישור.</div>
+      <button id="btnSend" type="button" onclick="s18SendCode()">שלח לי קוד כניסה</button>
+    </div>
+
+    <div id="stepCode" class="hidden">
+      <label for="code">הקלד את הקוד שקיבלת במייל:</label>
+      <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6"
+             onkeydown="if (event.key === 'Enter') s18Verify();">
+      <button id="btnVerify" type="button" onclick="s18Verify()">כניסה</button>
+      <button id="btnResend" type="button" class="link" onclick="s18SendCode()">שלח קוד חדש</button>
+    </div>
+
+    <div id="status" class="status"></div>
+    <div class="foot">המידע מוצג לצפייה בלבד. אין להעביר את הקישור לאחרים.</div>
+  </div>
+</div>
+
+<script>
+var PID = "<?= pid ?>";
+var TOKEN = "<?= token ?>";      // [Task #299] אסימון מכפתור הכניסה במייל
+var OWNER = "<?= ownerKey ?>";   // [Task #299] מפתח הקישור האישי של עמוס
+var S18_SHOW_TIMING = true;   // תג זמן טעינה — לשלב הניסיון
+
+function s18SetStatus(text, kind) {
+  var el = document.getElementById("status");
+  el.textContent = text || "";
+  el.className = "status" + (kind ? " " + kind : "");
+}
+
+function s18Busy(on) {
+  ["btnSend", "btnVerify", "btnResend"].forEach(function(id) {
+    var b = document.getElementById(id);
+    if (b) b.disabled = on;
+  });
+}
+
+function s18SendCode() {
+  s18Busy(true);
+  s18SetStatus("שולח קוד…");
+  google.script.run
+    .withSuccessHandler(function(res) {
+      s18Busy(false);
+      if (res && res.ok) {
+        document.getElementById("stepSend").classList.add("hidden");
+        document.getElementById("stepCode").classList.remove("hidden");
+        document.getElementById("code").value = "";
+        document.getElementById("code").focus();
+        s18SetStatus(res.msg, "ok");
+      } else {
+        s18SetStatus((res && res.msg) || "אירעה שגיאה.", "err");
+      }
+    })
+    .withFailureHandler(function() {
+      s18Busy(false);
+      s18SetStatus("אירעה שגיאה בחיבור. נסה שוב.", "err");
+    })
+    .s18_sendCode(PID);
+}
+
+function s18Verify() {
+  var code = document.getElementById("code").value.replace(/\D/g, "");
+  if (code.length !== 6) { s18SetStatus("יש להקליד קוד בן 6 ספרות.", "err"); return; }
+  var t0 = Date.now();
+  s18Busy(true);
+  s18SetStatus("בודק את הקוד וטוען את המידע… זה עשוי לקחת כמה שניות.");
+  google.script.run
+    .withSuccessHandler(function(res) {
+      if (res && res.ok && res.html) {
+        s18ShowContent(res.html, (Date.now() - t0) / 1000, res.serverMs / 1000);
+      } else {
+        s18Busy(false);
+        s18SetStatus((res && res.msg) || "אירעה שגיאה.", "err");
+      }
+    })
+    .withFailureHandler(function() {
+      s18Busy(false);
+      s18SetStatus("אירעה שגיאה בטעינה. נסה שוב.", "err");
+    })
+    .s18_verifyCode(PID, code);
+}
+
+// [Task #299] כניסה אוטומטית — כפתור מהמייל (אסימון) או הקישור האישי (מפתח).
+// הבקשה לשרת נשלחת רק מהדפדפן, אחרי שהדף נטען — סורק דואר שפותח את הקישור לא מנצל אותו.
+// כשל בכפתור — חזרה לשלב "שלח לי קוד"; כשל בקישור האישי — הודעה בלבד.
+function s18AutoOpen(kind) {
+  var t0 = Date.now();
+  s18SetStatus("טוען את המידע… זה עשוי לקחת כמה שניות.");
+  var runner = google.script.run
+    .withSuccessHandler(function(res) {
+      if (res && res.ok && res.html) {
+        s18ShowContent(res.html, (Date.now() - t0) / 1000, res.serverMs / 1000);
+      } else {
+        s18SetStatus((res && res.msg) || "אירעה שגיאה.", "err");
+        if (kind === "token") document.getElementById("stepSend").classList.remove("hidden");
+      }
+    })
+    .withFailureHandler(function() {
+      s18SetStatus("אירעה שגיאה בטעינה. נסה לרענן את הדף.", "err");
+      if (kind === "token") document.getElementById("stepSend").classList.remove("hidden");
+    });
+  if (kind === "owner") runner.s18_ownerOpen(OWNER);
+  else runner.s18_verifyToken(PID, TOKEN);
+}
+
+// החלפת הדף כולו בקובץ האינפוגרפיקה (קובץ עצמאי עם הקוד שלו)
+function s18ShowContent(html, totalSec, serverSec) {
+  document.open();
+  document.write(html);
+  document.close();
+  if (!S18_SHOW_TIMING) return;
+  setTimeout(function() {
+    var tag = document.createElement("div");
+    tag.textContent = "נטען תוך " + totalSec.toFixed(1) + " שניות (שרת: " + serverSec.toFixed(1) + ")";
+    tag.setAttribute("style", "position:fixed;bottom:10px;left:10px;z-index:99999;background:#1f2d3d;" +
+      "color:#fff;padding:6px 10px;border-radius:8px;font:13px Arial;direction:rtl");
+    document.body.appendChild(tag);
+    setTimeout(function() { if (tag.parentNode) tag.parentNode.removeChild(tag); }, 8000);
+  }, 300);
+}
+
+if (OWNER) {
+  s18AutoOpen("owner");
+} else if (PID && TOKEN) {
+  s18AutoOpen("token");
+} else if (PID) {
+  document.getElementById("stepSend").classList.remove("hidden");
+} else {
+  document.getElementById("badLink").classList.remove("hidden");
+}
+</script>
+</body>
+</html>
