@@ -1,14 +1,18 @@
 /**
  * MedicalPilot — GitToEditor.gs
- * @version 97.8 | @updated 31/05/2026 20:35 | @service S10
+ * @version 97.9 | @updated 14/12/2026 17:42 | @service S10
  * @git https://raw.githubusercontent.com/cohenamos07/MedicalPilot/main/src/infrastructure/GitToEditor.gs
+ * @description סנכרון קוד מגיטהאב לעורך GAS — משיכת קובץ מהריפוזיטורי ועדכונו (או יצירתו) בפרויקט היעד.
  * @impacts סנכרון קוד מגיטהאב לעורך GAS — משיכת קבצים מהריפוזיטורי לפרויקט.
  *          כולל: fetchFileFromGitHub, updateEditorFile, syncFileFromGitToEditor.
  *          יוצר קובץ חדש בעורך אם לא קיים — FIX-1.
+ *          syncFileFromGitToEditor מקבלת מזהה פרויקט (פרמטר רשות; ריק = הפרויקט הראשי) — לסנכרון
+ *          קבצי פרויקט הצפייה; סוג קובץ חדש (HTML / קוד) נגזר מסיומת הנתיב בגיט.
  *          תלויות: GITHUB_PAT ב-Script Properties, Apps Script API.
  *          נקרא מ-DevSyncInspector — אינו חלק מזרימת עיבוד אוטומטי.
- * שינוי: [v97.8] הוספת @impacts וכותרת מלאה לפי סטנדרט
- *         [v97.7] [FIX-1] updateEditorFile יוצר קובץ חדש בעורך אם לא קיים
+ * @callers DevSyncInspector.gs (devSync_SyncToEditor), testSyncLogger (הרצה ידנית)
+ * @functions fetchFileFromGitHub, updateEditorFile, syncFileFromGitToEditor, testSyncLogger
+ * @changes [v97.9] Task #302 — מזהה פרויקט כפרמטר רשות + סוג קובץ HTML לקובץ חדש בעורך
  */
 // ══════════════════════════════════════════════════════════════════
 // משיכת תוכן קובץ מגיטהאב
@@ -43,7 +47,7 @@ function fetchFileFromGitHub(filePath) {
 // עדכון קובץ בעורך — [FIX-1] יוצר קובץ חדש אם לא קיים
 // ══════════════════════════════════════════════════════════════════
 
-function updateEditorFile(scriptId, fileName, newContent) {
+function updateEditorFile(scriptId, fileName, newContent, fileType) {
   try {
     const baseUrl = "https://script.googleapis.com/v1/projects/" + scriptId + "/content";
 
@@ -70,11 +74,12 @@ function updateEditorFile(scriptId, fileName, newContent) {
     }
 
     // [FIX-1] קובץ לא קיים בעורך — יוצר חדש
+    // [Task #302] fileType — פרמטר רשות ("HTML" / "SERVER_JS"); ריק = SERVER_JS (התנהגות קודמת)
     if (!fileFound) {
       Logger.log("[GitToEditor] קובץ '" + fileName + "' לא נמצא — יוצר חדש בעורך.");
       scriptContent.files.push({
         name:   fileName,
-        type:   "SERVER_JS",
+        type:   fileType || "SERVER_JS",
         source: newContent
       });
     }
@@ -105,13 +110,15 @@ function updateEditorFile(scriptId, fileName, newContent) {
 // סנכרון קובץ בודד מגיטהאב לעורך
 // ══════════════════════════════════════════════════════════════════
 
-function syncFileFromGitToEditor(filePath, fileName) {
+function syncFileFromGitToEditor(filePath, fileName, scriptId) {
   try {
-    const scriptId = "1mTd19xr7KOg71KyL33YoGZawMS1Cfh_xtvMJnbcZjyJQJIyvyuYKDqgf";
-    const content  = fetchFileFromGitHub(filePath);
+    // [Task #302] scriptId — פרמטר רשות; ריק = הפרויקט הראשי. סוג הקובץ נגזר מסיומת הנתיב
+    const targetScriptId = scriptId || "1mTd19xr7KOg71KyL33YoGZawMS1Cfh_xtvMJnbcZjyJQJIyvyuYKDqgf";
+    const fileType       = /\.html$/i.test(filePath) ? "HTML" : "SERVER_JS";
+    const content        = fetchFileFromGitHub(filePath);
 
     if (content !== null) {
-      const success = updateEditorFile(scriptId, fileName, content);
+      const success = updateEditorFile(targetScriptId, fileName, content, fileType);
       if (success) {
         SpreadsheetApp.getUi().alert("✅ הקובץ [" + fileName + "] עודכן בעורך בהצלחה");
       } else {
