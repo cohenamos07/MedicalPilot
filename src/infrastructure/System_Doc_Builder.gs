@@ -1,6 +1,6 @@
 /**
  * @file        System_Doc_Builder.gs
- * @version     2.2.1 | @updated 24/11/2026 20:58 | @service INFRA
+ * @version     2.2.2 | @updated 30/11/2026 20:40 | @service INFRA
  * @git         src/infrastructure/System_Doc_Builder.gs
  * @description בניית גיליונות תיעוד מערכת וניהול משימות פיתוח.
  *              כולל: גיליון תיעוד AI, גיליון קשרי שירות, גיליון ניהול_משימות.
@@ -26,6 +26,8 @@
  *              task_RefreshList | task_EndOfDay | task_DocFunctions
  *              task_AddFromDialog | task_SyncToday
  *              buildMedicalEventsSheet
+ * @changes     [v2.2.2] Task #201 — תפריט הייצור בוטל: הוסר "PR v10.8" ממחרוזת הגרסאות בדוח
+ *              (versionStr) ו-Menu_PROD.gs מטקסט "מודולים קריטיים". אומת: diff מדויק, node --check.
  * @changes     [v2.2.1] Task #242 — task_RefreshList: isEmptyRow — שורה ריקה רק כשגם Task_ID
  *              ריק (קודם: Module ו-Description בלבד — שורות "⚪ פנוי" נמחקו ברענון, 11 שורות
  *              ב-24/11/2026, שוחזרו ב-Ctrl+Z). דוח הסיכום: ספירת "⚪ פנוי" בנפרד, "סה\"כ ... שורות".
@@ -247,7 +249,7 @@ function updateSystemContext() {
       "נהלי גיבוי:\n1. גיבוי ידני לפני כל שינוי.\n2. גיבוי לפני כל שינוי גרסה.\n3. שמירת Snapshot לכל שינוי משמעותי.\n4. אין למחוק גיבויים.\n5. כל גיבוי מתועד בהיסטוריה.",
       "כלל סנכרון גיטהאב:\n1. כל קובץ בגיטהאב חייב להיות קיים בשמו המדויק בעורך.\n2. אין להעלות לגיטהאב פונקציות שאינן בקובץ עצמאי בעורך.\n3. לפני העלאה — ודא שהקובץ קיים בעורך.\n\nכלל עדכון אוטומטי:\n1. אין לעדכן ידנית.\n2. יש להשתמש תמיד בכלי הסנכרון:\n   - updateSystemContext לגיליון\n   - pushContextToGitHub לגיטהאב\n   - endSessionSync לשניהם יחד.",
       "גרסאות נוכחיות:\nPROD: v10.8\nLAB: v10.8\nתאריך עדכון: 15/06/2026",
-      "מודולים קריטיים:\nSystem_Logger.gs — תלוי שורה 6\nMenu_PROD.gs — תפריט ייצור\nMenu_LAB.gs — תפריט מעבדה\nMain.gs — נקודת כניסה\nGitHubSync.gs — סנכרון קוד"
+      "מודולים קריטיים:\nSystem_Logger.gs — תלוי שורה 6\nMenu_LAB.gs — תפריט מעבדה\nMain.gs — נקודת כניסה\nGitHubSync.gs — סנכרון קוד"
     ]];
     sheet.getRange("A3:G3").setValues(rulesRow).setVerticalAlignment("top");
     sheet.getRange("A4").setValue("מיפוי שירותים:");
@@ -685,7 +687,7 @@ function task_EndOfDay() {
   });
 
   const priorityOrder = { "🔥 גבוה": 1, "🔵 רגיל": 2, "⚪ נמוך": 3 };
-  const versionStr    = "LA v10.8 | PR v10.8";
+  const versionStr    = "LA v10.8";
 
   let report  = "📊 MedicalPilot | " + now + " | " + versionStr + "\n";
   report     += "✅ נסגרו היום: " + totalClosedToday +
