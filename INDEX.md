@@ -1,5 +1,5 @@
 # MedicalPilot — INDEX
-תאריך עדכון: 14/12/2026 17:25
+תאריך עדכון: 14/12/2026 17:29
 
 ## קבצים src/infrastructure
 - [App_BodyModels.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/App_BodyModels.gs)
@@ -47,6 +47,10 @@
 - [System_HealthCheck.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/System_HealthCheck.gs)
 - [System_Logger.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/System_Logger.gs)
 - [ViewEngine.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/ViewEngine.gs)
+
+## קבצים src/viewer
+- [S18_LinkViewer.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/viewer/S18_LinkViewer.gs)
+- [S18_ViewerLogin.html](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/viewer/S18_ViewerLogin.html)
 
 ## קישורי תשתית
 - [CONTEXT.md](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/CONTEXT.md)
