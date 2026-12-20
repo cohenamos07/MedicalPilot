@@ -1,12 +1,16 @@
 /**
  * MedicalPilot — S08_Validate.gs
  * @file        S08_Validate.gs
- * @version 1.0.34 | @updated 21/08/2026 15:08 | @service S08
+ * @version 1.1.0 | @updated 20/12/2026 21:15 | @service S08
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S08_Validate.gs
  * @description אימות ידני ולמידה של מסמכים רפואיים — פותח Dialog לעריכה ואישור.
  *              תלויות: S08_Sidebar.html, COLUMN_MAP.gs (SHEET_CONFIG), Drive API.
  *              COLUMN_MAP._medDate_normalizeDate (Task #178, v1.0.33).
+ *              [Task #293] שער מ4 — כפולים לפי תוכן (_s08_contentDupGate): פונקציה טהורה במצב בדיקה, לא כותבת
+ *              לגליון ולא מחוברת לזרימה (חיבור — שלב ד). וטו תאריך / מזהה שונה; מזהה נפוץ (כמו ת"ז) לא נחשב;
+ *              השוואת טקסטי מתאם הקלט (S06) לפי מספרים, מילים ורצף שורות → "כפול" או "גרסה".
  * @callers     runS08ViewIcon (ViewEngine עמודה N) | Menu_PROD
+ *              _s08_contentDupGate — QA_Tests.gs (qa293Q_dups) בלבד, עד שלב ד
  * @functions   showMainSidebar, _s08_getRowData, s08_loadRowData,
  *              s08_loadRowByNumber, s08_highlightActiveRow,
  *              s08_findDuplicateInSheet, s08_findLearningDuplicate,
@@ -18,30 +22,9 @@
  *              s08_deleteApproved, s08_fixReferencesAfterDelete,
  *              s08_previewApprovedForDeletion, s08_cancelLogoEmptyFlag,
  *              s08_cancelCorruptedTextFlag, s08_confirmLogoEmptyFlag,
- *              s08_resetCorruptedTextForReconvert
- * @changes     [v1.0.34] Task #198 — s08_fixReferencesAfterDelete מורחבת:
- *              נבנה fileIdRowMap כולל גם קיום בטאב ניהול_מיילים_ארכיון (לא
- *              רק ניהול_מיילים) — שורה שאורכבה (moveTo, לא נמחקה) לא תסומן
- *              עוד בטעות כ"יתומה". תלוי ב-SHEET_CONFIG["ניהול_מיילים_ארכיון"]
- *              (COLUMN_MAP.gs, v2.9.9). אומת מול הקוד החי (diff מלא, node --check). 
- * @changes     [v1.0.33] Task #178 — s08_updateAndLearn שורה 631 (כתיבת
- *              Doc_Date מהסיידבר): הערך נעטף כעת ב-_medDate_normalizeDate
- *              (COLUMN_MAP.gs) לפני setValue, לנעילת פורמט DD/MM/YYYY אחיד
- *              בעמודה K גם בתיקון ידני. נבדק ואומת בגליון החי (S11 E34).
- * @changes     [v1.0.32] Task 179 — s08_updateAndLearn: הוסרה בדיקת
- *              כפילות מוקדמת (s08_findLearningDuplicate) שביצעה return
- *              מיידי לפני שמירת נתוני השורה (כותרת/מנפיק/תאריך/קטגוריה),
- *              גם כשקיימת דוגמת למידה תואמת. בדיקת הכפילות הנכונה כבר
- *              קיימת ב-_s08_saveToLearning (נקראת בהמשך אותה פונקציה) —
- *              היא כעת האחראית היחידה לדילוג על הוספה לגיליון הלמידה,
- *              בלי לחסום את שמירת השורה עצמה. אומת בבדיקת שטח מבודדת.
- *              [v1.0.31] Task 176 — s08_resetCorruptedTextForReconvert:
- *              מנקה גם Doc_Title/Doc_Issuer/Doc_Date/Doc_Category/
- *              Extraction_Status/Complexity (כל פלט S07) בעת איפוס —
- *              מונע שאריות ישנות/כוזבות שנשארות עד ש-S07 (ידני בלבד)
- *              ירוץ שוב. משלים תיקון S07_Classify.gs
- *              (_isAiUnknownSentinel_S07) — יחד פותרים "0 מילים → מסווג
- *              בהצלחה בטעות" (שורות 19+25, אומת בשטח פעמיים).
+ *              s08_resetCorruptedTextForReconvert,
+ *              S08_DUP (קבוע), _s08_identCommon, _s08_identInText, _s08_tokenSets, _s08_jaccard, _s08_contentDupGate
+ * @changes     [v1.1.0] Task #293 — שער מ4: כפולים לפי תוכן (מצב בדיקה, לא מחובר לזרימה)
  */
 
 // ══════════════════════════════════════════════════════════════════
@@ -64,8 +47,12 @@ function showMainSidebar() {
     return;
   }
 
+  // [#293] שורה מהמסלול החדש (אין TXT, יש תעודת זהות ב-Z) — נפתחת בלי תנאי ה-TXT והסטטוס
+  // של המסלול הישן. בחלון מותרים בה רק מחיקה וביטול חשד כפילות (החסימה בצד השרת).
+  const isNewPath = _s08_isNewPathRow(sheet, row);
+
   const txtUrl = sheet.getRange(row, 24).getValue();
-  if (!txtUrl || txtUrl.toString().trim() === "") {
+  if (!isNewPath && (!txtUrl || txtUrl.toString().trim() === "")) {
     SpreadsheetApp.getUi().alert(
       "⛔ לא נמצא קובץ טקסט לשורה זו (עמודה X ריקה).\n" +
       "יש להריץ קודם את שירות S06 — המרה ל-TXT."
@@ -80,7 +67,7 @@ function showMainSidebar() {
   const isReadyForS08  = (pipelineStatus === "עבר סיווג" ||
                           pipelineStatus === "חולץ מלא" ||
                           pipelineStatus === "מאושר");
-  if (!isReadyForS08) {
+  if (!isNewPath && !isReadyForS08) {
     SpreadsheetApp.getUi().alert(
       "⛔ שורה זו אינה מוכנה לאימות ידני.\n" +
       "סטטוס נדרש: עבר סיווג / חולץ מלא / מאושר | סטטוס נוכחי: " + (pipelineStatus || "ריק") + "\n" +
@@ -108,6 +95,17 @@ function showMainSidebar() {
 
   // [v1.0.22] Task 147 — כותרת קבועה, ללא מספר שורה (ראו @changes בכותרת הקובץ)
   SpreadsheetApp.getUi().showModalDialog(html, "🔍 אימות ידני — S08");
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [#293] זיהוי שורה מהמסלול החדש — אין קישור TXT (X ריק) ויש תעודת זהות (Z מלא).
+// שורות ישנות שקיבלו תעודת זהות (origin "S06_TXT") — יש להן X, ולכן אינן נתפסות.
+// ══════════════════════════════════════════════════════════════════
+
+function _s08_isNewPathRow(sheet, row) {
+  const txtUrl   = (sheet.getRange(row, 24).getValue() || "").toString().trim();
+  const identity = (sheet.getRange(row, 26).getValue() || "").toString().trim();
+  return !txtUrl && identity !== "";
 }
 // ══════════════════════════════════════════════════════════════════
 // שליפת נתוני שורה
@@ -457,8 +455,19 @@ function s08_cancelDuplicateFlag(currentRow, dupRow) {
     sheet.getRange(currentRow, 22).setValue(dismissText);
     sheet.getRange(dupRow, 22).setValue(dismissText);
 
-    Logger.log("[S08] Task 124/155 — בוטל חשד כפילות בין שורה " + currentRow + " לשורה " + dupRow + " (R+עמודה27 נוקו, V סומנה בשתיהן).");
-    return { success: true, msg: "✅ חשד הכפילות בוטל — R נוקה, V סומנה 'לא רלוונטי' בשתי השורות (" + currentRow + " ו-" + dupRow + ")" };
+    // [#293] שורה מהמסלול החדש שסומנה "ממתין ל-Claude" בגלל חשד כפילות — לא נכתבו לה שורות
+    // ליומן. איפוס M ו-T מחזיר אותה לתנאי הכניסה של S09 (M ריק); שער הכפולים ב-S09 מדלג
+    // על זוג ששתי שורותיו מסומנות ב-V כ"נבדק ידנית — לא רלוונטי (כפול)".
+    let resetMsg = "";
+    if (_s08_isNewPathRow(sheet, currentRow) &&
+        (sheet.getRange(currentRow, 13).getValue() || "").toString().trim() === "ממתין ל-Claude") {
+      sheet.getRange(currentRow, 13).setValue("");
+      sheet.getRange(currentRow, 20).setValue("");
+      resetMsg = " | שורה " + currentRow + " הוחזרה לחילוץ — יש להריץ עליה את S09";
+    }
+
+    Logger.log("[S08] Task 124/155 — בוטל חשד כפילות בין שורה " + currentRow + " לשורה " + dupRow + " (R+עמודה27 נוקו, V סומנה בשתיהן)." + resetMsg);
+    return { success: true, msg: "✅ חשד הכפילות בוטל — R נוקה, V סומנה 'לא רלוונטי' בשתי השורות (" + currentRow + " ו-" + dupRow + ")" + resetMsg };
   } catch (e) {
     Logger.log("[S08] שגיאה ב-s08_cancelDuplicateFlag: " + e.message);
     return { success: false, msg: "❌ שגיאה: " + e.message };
@@ -611,6 +620,11 @@ function s08_resetCorruptedTextForReconvert(row) {
 // כפתור 1 — אישור
 // ══════════════════════════════════════════════════════════════════
 
+// [#293] הודעת חסימה לשורה מהמסלול החדש — אישור / עדכון / למידה כאן כותבים M="מאושר",
+// שמחזיר את השורה לחילוץ הישן (שורות כפולות ביומן), ולמידה לגליון שהמסלול החדש לא קורא.
+const S08_NEWPATH_BLOCK_MSG = "⛔ שורה מהמסלול החדש — אישור, עדכון ולמידה בחלון זה יחזירו אותה לחילוץ הישן. " +
+                              "אימות שורות האירוע — בחלון האימות של יומן_אירועים_רפואי. בשורה חשודה ככפול: מחיקה או ביטול חשד בלבד.";
+
 function s08_approve(row) {
   try {
     const ss    = SpreadsheetApp.getActiveSpreadsheet();
@@ -618,6 +632,7 @@ function s08_approve(row) {
     if (!sheet || row < 2 || row > sheet.getLastRow()) {
       return { success: false, msg: "❌ שורת האימות אינה זמינה" };
     }
+    if (_s08_isNewPathRow(sheet, row)) return { success: false, msg: S08_NEWPATH_BLOCK_MSG };
     sheet.getRange(row, 13).setValue("מאושר");
     sheet.getRange(row, 21).setValue("✅ אושר ידנית");
     Logger.log("[S08] אישור שורה " + row);
@@ -636,6 +651,7 @@ function s08_updateAndLearn(row, title, issuer, date, category, note) {
   try {
     const ss    = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ss.getSheetByName("ניהול_מיילים");
+    if (_s08_isNewPathRow(sheet, row)) return { success: false, msg: S08_NEWPATH_BLOCK_MSG };
     sheet.getRange(row, 9).setValue(title     || "");
     sheet.getRange(row, 10).setValue(issuer   || "");
     sheet.getRange(row, 11).setValue(_medDate_normalizeDate(date) || "");
@@ -664,6 +680,7 @@ function s08_learnOnly(row, title, issuer, date, category, note) {
   try {
     const ss    = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ss.getSheetByName("ניהול_מיילים");
+    if (_s08_isNewPathRow(sheet, row)) return { success: false, msg: S08_NEWPATH_BLOCK_MSG };
     const existingLearning = s08_findLearningDuplicate(issuer, category);
     if (existingLearning) {
       return {
@@ -763,7 +780,11 @@ function s08_delete(row, deleteWhich) {
       return { success: false, msg: "❌ לא ניתן לאתר את השורה למחיקה" };
     }
 
-    const sourceUrl = sheet.getRange(targetRow, 23).getValue();
+    // [#293] שורה מהמסלול החדש — W ריק; הקישור נבנה מ-File_ID (A), כמו ב-_s08_getRowData.
+    // בלי זה המחיקה דילגה על קובץ המקור, והוא נשאר בתיקיית הקליטה (S04 יקלוט אותו שוב).
+    const targetFileId = (sheet.getRange(targetRow, 1).getValue() || "").toString().trim();
+    const sourceUrl = (sheet.getRange(targetRow, 23).getValue() || "").toString().trim() ||
+                      (targetFileId ? "https://drive.google.com/file/d/" + targetFileId + "/view" : "");
     const txtUrl    = sheet.getRange(targetRow, 24).getValue();
 
     const sourceTrash = _s08_trashDriveFile(sourceUrl);
@@ -1087,4 +1108,136 @@ function _s08_formatDateForDisplay(value) {
   const text = value.toString().trim();
   const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
   return iso ? iso[3] + "/" + iso[2] + "/" + iso[1] : text;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293] שער מ4 — כפולים לפי תוכן (פונקציה טהורה: לא כותבת לגליון, לא מחוברת לזרימה — שלב ד).
+// כפול מדויק (טביעה זהה) נתפס כבר בשער מ1 (S05). כאן — אותו מסמך בקובץ אחר (צילום / הורדה / מייל):
+// וטו: אותו תאריך זהות (מ2) — בלי תאריך בשני הצדדים: סף מחמיר; מזהה שונה בשני הצדדים (4 ספרות+), כשאף
+// מזהה לא מופיע בטקסט של המסמך השני = לא כפול (Gemini עשוי לבחור מזהה אחר מכל קובץ של אותו מסמך — 7/49).
+// מזהה נפוץ (מופיע ב-IDENT_COMMON מסמכים אחרים ומעלה — למשל ת"ז המטופל, 38/39) לא נחשב מזהה בכלל.
+// מועמד: אותו מזהה + דמיון מינימלי במספרים או ברצף השורות (≥ IDENT_MIN_SIM),
+// או דמיון בקבוצות המספרים / המילים של טקסט מתאם הקלט (S06).
+// סיווג המועמד לפי רצף השורות (רצפים של 3 שורות עוקבות) — כי טבלה עם אותם שמות ושעות בשיבוץ אחר
+// נותנת 100% בקבוצת המילים (טבלאות התורנות, 20/12/2026):
+//   רצף זהה (≥ SEQ_DUP) או אותו מזהה → "כפול"; רצף שונה → "גרסה" (גרסה אחרת של אותו מסמך — לא נמחקת).
+// טקסט משובש (textOk === false) לא משמש להשוואה — רק המזהה.
+// cand / others: { row, date, identifier, text, textOk } — sets מחושב פעם אחת ונשמר על האובייקט.
+// ══════════════════════════════════════════════════════════════════
+const S08_DUP = {
+  NUM_JACCARD:      0.8,
+  WORD_JACCARD:     0.9,
+  NODATE_JACCARD:   0.95,
+  SEQ_DUP:          0.9,
+  NODATE_SEQ_DUP:   0.95,
+  SEQ_LINES:        3,
+  MIN_NUMS:         5,
+  MIN_WORDS:        20,
+  MIN_IDENT_DIGITS: 4,
+  IDENT_MIN_SIM:    0.5,
+  IDENT_COMMON:     3
+};
+
+// מזהה "נפוץ" — מופיע בטקסט של IDENT_COMMON מסמכים אחרים או יותר (למשל ת"ז המטופל) — אינו מזהה של מסמך,
+// ולא משמש לא כראיה לכפול ולא כוטו. מחושב פעם אחת לכל אובייקט.
+function _s08_identCommon(o, all) {
+  if (o.identCommon !== undefined) return o.identCommon;
+  const id = String(o.identifier || "").replace(/\s+/g, "");
+  let n = 0;
+  if (id) (all || []).forEach(function (x) { if (x.row !== o.row && _s08_identInText(id, x.text)) n++; });
+  o.identCommon = n >= S08_DUP.IDENT_COMMON;
+  return o.identCommon;
+}
+
+// המזהה מופיע בטקסט — כרצף זהה (בלי רווחים), או ספרותיו כרצף בספרות הטקסט (4 ספרות ומעלה)
+function _s08_identInText(ident, text) {
+  const id = String(ident || "").replace(/\s+/g, "");
+  if (!id) return false;
+  const flat = String(text || "").replace(/\s+/g, "");
+  if (flat.indexOf(id) !== -1) return true;
+  const dig = id.replace(/\D/g, "");
+  return dig.length >= S08_DUP.MIN_IDENT_DIGITS && flat.replace(/\D/g, "").indexOf(dig) !== -1;
+}
+
+function _s08_tokenSets(o) {
+  if (o.sets) return o.sets;
+  const text  = String(o.text || "");
+  const nums  = {};
+  const words = {};
+  const seq   = {};
+  (text.match(/\d+(?:[.,]\d+)*/g) || []).forEach(function (n) { nums[n] = true; });
+  text.toLowerCase().split(/[\s|,;:()"'״׳.\-–\/]+/).forEach(function (w) { if (w.length >= 2) words[w] = true; });
+  const lines = text.toLowerCase().split("\n").map(function (l) { return l.replace(/\s+/g, " ").trim(); })
+                    .filter(function (l) { return l !== ""; });
+  const k = Math.min(S08_DUP.SEQ_LINES, lines.length);
+  for (let i = 0; k > 0 && i + k <= lines.length; i++) seq[lines.slice(i, i + k).join(" ¦ ")] = true;
+  o.sets = { nums: nums, words: words, seq: seq,
+             nN: Object.keys(nums).length, nW: Object.keys(words).length, nS: Object.keys(seq).length };
+  return o.sets;
+}
+
+function _s08_jaccard(a, b) {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  if (!ka.length && !kb.length) return 0;
+  let inter = 0;
+  ka.forEach(function (k) { if (b[k]) inter++; });
+  return inter / (ka.length + kb.length - inter);
+}
+
+function _s08_contentDupGate(cand, others) {
+  const res = { dupOf: "", kind: "", score: 0, reason: "" };
+  const cs = _s08_tokenSets(cand);
+  const cIdent = _s08_identCommon(cand, others) ? "" : String(cand.identifier || "").replace(/\s+/g, "");
+  (others || []).forEach(function (o) {
+    if (o.row === cand.row) return;
+    const sameDate   = !!cand.date && cand.date === o.date;
+    const bothNoDate = !cand.date && !o.date;
+    if (!sameDate && !bothNoDate) return; // וטו — תאריך שונה = לא כפול
+    const os = _s08_tokenSets(o);
+    const oIdent = _s08_identCommon(o, others) ? "" : String(o.identifier || "").replace(/\s+/g, "");
+    const cDig = cIdent.replace(/\D/g, "");
+    const oDig = oIdent.replace(/\D/g, "");
+    const garbled = cand.textOk === false || o.textOk === false;
+    if (cDig.length >= S08_DUP.MIN_IDENT_DIGITS && oDig.length >= S08_DUP.MIN_IDENT_DIGITS && cIdent !== oIdent &&
+        (garbled || (!_s08_identInText(cIdent, o.text) && !_s08_identInText(oIdent, cand.text)))) return; // וטו — מזהה שונה
+    const sameIdent = !!cIdent && cIdent === oIdent && cDig.length >= S08_DUP.MIN_IDENT_DIGITS;
+    let score = 0, kind = "", reason = "";
+    if (sameIdent && garbled) {
+      score = 1; kind = "כפול"; reason = "אותו מזהה (" + cIdent + "), טקסט משובש — בלי השוואת טקסט";
+    } else if (garbled) {
+      return; // טקסט משובש — אין השוואת טקסט
+    } else {
+      const nj = cs.nN >= S08_DUP.MIN_NUMS && os.nN >= S08_DUP.MIN_NUMS ? _s08_jaccard(cs.nums, os.nums) : 0;
+      const wj = cs.nW >= S08_DUP.MIN_WORDS && os.nW >= S08_DUP.MIN_WORDS ? _s08_jaccard(cs.words, os.words) : 0;
+      const nj0 = _s08_jaccard(cs.nums, os.nums);
+      const sj0 = _s08_jaccard(cs.seq, os.seq);
+      // אותו מזהה — רק עם דמיון תוכן (מספרים או רצף שורות; לא מילים — נוסח קבוע של מוסד דומה בכל מסמך)
+      if (sameIdent && Math.max(nj0, sj0) >= S08_DUP.IDENT_MIN_SIM) {
+        const wj0 = _s08_jaccard(cs.words, os.words);
+        kind  = "כפול";
+        score = Math.max(nj0, wj0, sj0);
+        reason = "אותו מזהה (" + cIdent + ") — מספרים " + Math.round(nj0 * 100) + "%, מילים " + Math.round(wj0 * 100) + "%, רצף שורות " + Math.round(sj0 * 100) + "%";
+      }
+      const nT = bothNoDate ? S08_DUP.NODATE_JACCARD : S08_DUP.NUM_JACCARD;
+      const wT = bothNoDate ? S08_DUP.NODATE_JACCARD : S08_DUP.WORD_JACCARD;
+      if (!kind && (nj >= nT || wj >= wT)) {
+        const sj = _s08_jaccard(cs.seq, os.seq);
+        const sT = bothNoDate ? S08_DUP.NODATE_SEQ_DUP : S08_DUP.SEQ_DUP;
+        kind  = sj >= sT ? "כפול" : "גרסה";
+        score = kind === "כפול" ? Math.max(nj, wj, sj) : sj;
+        reason = "מספרים " + Math.round(nj * 100) + "%, מילים " + Math.round(wj * 100) + "%, רצף שורות " + Math.round(sj * 100) + "%";
+      }
+    }
+    if (!kind) return;
+    // כפול גובר על גרסה; בתוך אותו סוג — הציון הגבוה
+    const better = !res.kind || (kind === "כפול" && res.kind === "גרסה") || (kind === res.kind && score > res.score);
+    if (better) {
+      res.kind   = kind;
+      res.score  = Math.round(score * 100) / 100;
+      res.dupOf  = o.row;
+      res.reason = "[" + kind + "] " + (sameDate ? "אותו תאריך (" + cand.date + ")" : "בלי תאריך בשני המסמכים") + " — " + reason;
+    }
+  });
+  return res;
 }
