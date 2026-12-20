@@ -1,6 +1,6 @@
 /**
  * @file        S07_Classify.gs
- * @version     2.15.1 | @updated 12/12/2026 20:46 | @service S07
+ * @version     2.16.0 | @updated 20/12/2026 21:15 | @service S07
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S07_Classify.gs
  * @description סיווג מסמכים בעזרת Gemini. קורא טקסט מ-TXT_URL (X) או Raw_Text (Z), מחלץ כותרת, מנפיק, תאריך,
  *              קטגוריה ומורכבות, ובודק כפולים — 5 קריטריונים, סף 3/5 (מסמך התאום נרשם בעמודה AA). דוגמאות
@@ -8,6 +8,10 @@
  *              _medDate_normalizeDate (COLUMN_MAP.gs). שורה שכבר סווגה — לא מסווגת שוב (_guardAlreadyClassified_S07).
  *              המורכבות הסופית מסונכרנת גם לשורת "מורכבות:" בתוך קובץ ה-TXT (_s07_syncComplexityToTxt; כשל —
  *              ללוג בלבד). מופעל ידנית בלבד — שורה בודדת (כל תא) או אצווה (עמודה M, 3 שורות) — לא אוטומטי.
+ *              [Task #293] שערים מ2 (זהות) + מ3 (סיווג תוכן) — קריאת זהות קצרה ל-Gemini (_s07_identityCall: קובץ
+ *              מקורי ל-PDF/תמונה, טקסט מתאם לשאר) + בדיקות קוד 2.1-2.7, 3.1-3.3 (_s07_gateCheck). מנפיק = מוסד
+ *              בעדיפות (רופא בשדה doctor; מנפיק פרטי במסמך רפואי = ספק); מסמך אישי בלי מנפיק = "עמוס". מצב בדיקה —
+ *              לא כותב לגליון ולא מחובר לזרימה (חיבור — שלב ד).
  * @impacts     ניהול_מיילים — כתיבה: I(9)=Doc_Title | J(10)=Doc_Issuer | K(11)=Doc_Date | L(12)=Doc_Category |
  *              M(13)=Pipeline_Status | N(14)=Extraction_Status | Q(17)=Complexity | R(18)=Duplicate_Flag |
  *              S(19)=Error_Code | T(20)=Error_Detail | AA(27)=Duplicate_Target_FileID;
@@ -15,9 +19,12 @@
  *              Drive — כתיבה לתוך תוכן קובץ ה-TXT (שורת המורכבות בלבד).
  *              תלויות: GEMINI_API_KEY, COLUMN_MAP.gs (SHEETS_MAP, _medDate_normalizeDate), מנהל_משאבים
  *              (getAvailableExtractor), דוגמאות_למידה (גליון).
+ *              [Task #293] שערים מ2-מ3: קריאה בלבד — דוגמאות_למידה (A, B, C, E, G); תלויות: S09_ExtractMedical.gs
+ *              (_s09_fetchOriginalPart, _s09n_normalizeDate, S09_GEMINI_MODEL).
  * @callers     runS07Icon (ViewEngine.gs, אייקון "[ S07 סיווג AI ]" בעמודה M בניהול_מיילים) →
  *              run_S07_ActiveRow (שורה) או _processS07Batch (אצווה) | classifyDocument — גשר לתפריט (התפריט
  *              מנוטרל, Menu_PROD_DL)
+ *              שערים מ2-מ3 — QA_Tests.gs (qa293Q_run) בלבד, עד שלב ד
  * @functions   classifyDocument | run_S07_ActiveRow | executeS07Classification
  *              _processS07Batch | _getS07ColumnMap | _getColDefByName
  *              _safeWrite | _safeClear | _callAiWithFullPrompt_S07
@@ -27,7 +34,9 @@
  *              _calculateDuplicates_S07 | _extractTxtHeader_S07
  *              _guardAlreadyClassified_S07 | _s07_syncComplexityToTxt
  *              S07_ValidateWritePermissions
- * @changes     [v2.15.1] Task #292 — ניקוי כותרת
+ *              S07_GATE (קבוע) | S07_OWNER_ISSUER (קבוע) | _s07_identityPrompt | _s07_identityExamples
+ *              _s07_identityCall | _s07_norm | _s07_issuerKnown | _s07_gateCheck
+ * @changes     [v2.16.0] Task #293 — שערים מ2-מ3: קריאת זהות + בדיקות קוד (מצב בדיקה, לא מחובר לזרימה)
  */
 // ══════════════════════════════════════════════════════════════════
 // גשר לתפריט
@@ -757,4 +766,241 @@ function S07_ValidateWritePermissions() {
     report += "✅ תקין — אין חריגות.";
     ui.alert("✔ הרשאות תקינות", report, ui.ButtonSet.OK);
   }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293] שערים מ2 (זהות) + מ3 (סיווג תוכן) — קריאת זהות קצרה ל-Gemini + בדיקות קוד.
+// _s07_identityCall — קריאה אחת: PDF/תמונה עד 15MB → הקובץ המקורי (_s09_fetchOriginalPart);
+//                     כל השאר → טקסט מתאם הקלט (S06). מחזירה תעודת זהות בלבד, בלי אירועים.
+// _s07_gateCheck    — בדיקות קוד (פונקציה טהורה): מ2 — תאריך תקין וקיים בטקסט, מזהה וערכים בטקסט,
+//                     כותרת ומנפיק, מנפיק מוכר; מ3 — נושא מהרשימה, נושא לא רפואי עם סימנים רפואיים,
+//                     התאמת נושא לסוג המסמך, מנפיק פרטי במסמך רפואי. כל כשל = "ספק" → תור Claude.
+// מנפיק (החלטת עמוס 20/12/2026): בעדיפות המוסד; שם הרופא בשדה doctor; בלי מוסד — issuer_kind "פרטי" → ספק.
+// _s07_identityExamples — דוגמאות למידה מגליון דוגמאות_למידה, בלי דוגמאות של הקובץ הנבדק עצמו.
+// לא כותבות לגליון ולא מחוברות לזרימה הקיימת של S07 — חיבור לייצור בשלב ד.
+// ══════════════════════════════════════════════════════════════════
+const S07_GATE = {
+  TOPICS:          ["רפואי", "ביטוחי", "חשבונאי", "משפטי", "אחר"],
+  MAX_KEY_VALUES:  20,
+  VALUE_RATIO:     0.8,
+  MIN_VALUES:      3,
+  MIN_YEAR:        1950,
+  THINKING_BUDGET: 1024,
+  MAX_TEXT_CHARS:  30000,
+  MAX_EXAMPLES:    8,
+  MED_MARKERS:     ["ד\"ר", "ד״ר", "רופא", "מרפא", "בית חולים", "אבחנ", "בדיק", "תרופ", "ביופסי", "ניתוח",
+                    "סיכום ביקור", "הפני", "מעבדה", "דימות", "פענוח", "טיפול", "מטופל", "Diagnosis", "mg"],
+  MED_MARKERS_MIN: 3,
+  MED_FAMILY_RE:   /בדיקת (דם|מעבדה|שמיעה|דימות|שתן)|בדיקה (רפואית|פתולוגית|גנטית)|ביקור|שחרור|הפני|פענוח|פתולוג|מרשם|חיסונ|דימות|אקו|MRI|CT|מעבדה|הולטר|ביופסי|צילום חזה|חוות דעת רפואית/,
+  ISSUER_KINDS:    ["מוסד", "פרטי"],
+  NONMED_FAMILY_RE: /קבלה|חשבונית|חשבון|דוח שנתי|דו"ח שנתי|פוליסה|תביעה|תורנות|אישור ניהול/,
+  ISSUER_STOP:     ["מרכז", "רפואי", "אוניברסיטאי", "שירותי", "שרותי", "רפואה", "בע\"מ", "בעמ", "סניף", "היחידה", "מרפאה", "מרפאת"]
+};
+
+function _s07_identityPrompt(examplesBlock) {
+  return `אתה מזהה מסמכים. קרא את המסמך המצורף והחזר JSON בלבד (ללא טקסט נוסף) במבנה:
+{"topic":"","family":"","title":"","issuer":"","issuer_kind":"","doctor":"","date":"","identifier":"","key_values":[""]}
+כללים:
+- topic — אחד בדיוק מ: ${S07_GATE.TOPICS.map(function (t) { return '"' + t + '"'; }).join(" | ")}. מסמך שעוסק בבריאות המטופל (בדיקה, סיכום, הפניה, מרשם, חוות דעת) = "רפואי". קבלה, חשבונית, תביעת ביטוח, אישור חשבון — לא "רפואי"
+- family — סוג המסמך בכמה מילים (למשל "דוח בדיקת דימות", "בדיקת מעבדה", "סיכום ביקור", "סיכום שחרור", "הפניה", "חוות דעת", "דוח פתולוגיה", "קבלה", "חשבונית")
+- title — הכותרת האמיתית של המסמך, כפי שכתובה בו
+- issuer — המוסד שהפיק את המסמך (בית חולים, קופת חולים, מכון, מעבדה, חברה). אם יש מוסד — תמיד המוסד, לא שם הרופא ולא שם המחלקה. רק אם אין שום מוסד (רופא או מרפאה פרטיים) — שם המרפאה או הרופא
+- issuer_kind — "מוסד" אם issuer הוא מוסד; "פרטי" אם אין מוסד ו-issuer הוא רופא או מרפאה פרטיים
+- doctor — שם הרופא החתום או המטפל, אם כתוב. אם אין — ריק
+- date — תאריך ביצוע הבדיקה / הניתוח / הביקור, או תאריך המסמך אם אינו רפואי, בפורמט DD/MM/YYYY. לא תאריך הדפסה או הורדה. אם אין תאריך — ריק. לעולם אל תנחש תאריך
+- identifier — מספר מזהה של המסמך עצמו שכתוב בו (מספר דוח, הזמנה, דגימה, פתולוגיה, קבלה, תביעה). לא מספר תעודת זהות של המטופל, לא מספר טלפון ולא מספר חבר. אם אין — ריק
+- key_values — עד ${S07_GATE.MAX_KEY_VALUES} ערכים מספריים מתוכן המסמך, כל אחד בדיוק כפי שנכתב (ללא יחידה): תוצאות, מדידות, סכומים. לא טווחי נורמה / ערכי ייחוס, לא מספר טלפון, תעודת זהות או מיקוד. אם אין — מערך ריק
+- אל תמציא מידע שאינו במסמך${examplesBlock || ""}`;
+}
+
+// דוגמאות למידה לזהות — עמודות לפי SHEETS_MAP["דוגמאות_למידה"]: A Subject, B Issuer, C Classification,
+// E Original_File_ID, G Doc_Date. דוגמה של הקובץ הנבדק עצמו לא נכללת. עדיפות למנפיק שמופיע בטקסט.
+function _s07_identityExamples(ss, excludeFileId, text) {
+  try {
+    const sh = ss.getSheetByName("דוגמאות_למידה");
+    if (!sh) return "";
+    const first = SHEET_CONFIG["דוגמאות_למידה"].FIRST_DATA_ROW;
+    const last  = sh.getLastRow();
+    if (last < first) return "";
+    const rows = sh.getRange(first, 1, last - first + 1, 7).getValues().filter(function (r) {
+      return String(r[0] || "").trim() && String(r[4] || "").trim() !== String(excludeFileId || "").trim();
+    });
+    const hay = String(text || "").toLowerCase();
+    const matched = rows.filter(function (r) {
+      const iss = String(r[1] || "").trim().toLowerCase();
+      return iss && hay && hay.indexOf(iss) !== -1;
+    });
+    const use = (matched.length ? matched : rows).slice(0, S07_GATE.MAX_EXAMPLES);
+    if (!use.length) return "";
+    return "\nדוגמאות לזהות שאושרה ידנית (כותרת | מנפיק | נושא | תאריך):\n" + use.map(function (r) {
+      const d = r[6] instanceof Date ? Utilities.formatDate(r[6], Session.getScriptTimeZone(), "dd/MM/yyyy") : String(r[6] || "");
+      return "- " + String(r[0]).trim() + " | " + String(r[1] || "").trim() + " | " + String(r[2] || "").trim() + " | " + d.trim();
+    }).join("\n");
+  } catch (e) {
+    Logger.log("[S07 מ2] ⚠️ דוגמאות למידה לא נקראו: " + e.message);
+    return "";
+  }
+}
+
+function _s07_identityCall(fileId, adapterText, examplesBlock) {
+  const res = { identity: null, source: "", seconds: 0, tokensIn: 0, tokensOut: 0, tokensThink: 0, error: "" };
+  const t0 = Date.now();
+  try {
+    const original = _s09_fetchOriginalPart(fileId);
+    let parts;
+    if (original) {
+      res.source = "קובץ מקורי";
+      parts = [original, { text: _s07_identityPrompt(examplesBlock) }];
+    } else {
+      const txt = String(adapterText || "").substring(0, S07_GATE.MAX_TEXT_CHARS);
+      if (!txt.trim()) throw new Error("NO_INPUT: אין קובץ מקורי נתמך ואין טקסט מתאם");
+      res.source = "טקסט מתאם";
+      parts = [{ text: _s07_identityPrompt(examplesBlock) + "\n\nטקסט המסמך:\n" + txt }];
+    }
+    const apiKey = PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY");
+    const url = "https://generativelanguage.googleapis.com/v1beta/models/" + S09_GEMINI_MODEL + ":generateContent?key=" + apiKey;
+    const payload = {
+      contents: [{ parts: parts }],
+      generationConfig: { responseMimeType: "application/json", temperature: 0.1, maxOutputTokens: 4096,
+                          thinkingConfig: { thinkingBudget: S07_GATE.THINKING_BUDGET } }
+    };
+    const resp = UrlFetchApp.fetch(url, { method: "post", contentType: "application/json",
+                                          payload: JSON.stringify(payload), muteHttpExceptions: true });
+    if (resp.getResponseCode() !== 200) throw new Error("HTTP_" + resp.getResponseCode() + ": " + resp.getContentText().substring(0, 200));
+    const json = JSON.parse(resp.getContentText());
+    const u = json.usageMetadata || {};
+    res.tokensIn = u.promptTokenCount || 0;
+    res.tokensOut = u.candidatesTokenCount || 0;
+    res.tokensThink = u.thoughtsTokenCount || 0;
+    const cand = json.candidates && json.candidates[0];
+    if (!cand) throw new Error("NO_CANDIDATE");
+    const tp = ((cand.content && cand.content.parts) || []).filter(function (p) { return p.text && !p.thought; }).pop();
+    if (!tp) throw new Error("NO_TEXT_PART (" + (cand.finishReason || "") + ")");
+    const raw = tp.text.replace(/```json/g, "").replace(/```/g, "").trim();
+    let obj;
+    try { obj = JSON.parse(raw); }
+    catch (e1) {
+      // רשת ביטחון — גרשיים עבריים לא מסומנים ופסיק מיותר (כמו ב-S09)
+      obj = JSON.parse(raw.replace(/([\u0590-\u05FF])"([\u0590-\u05FF])/g, "$1\u05F4$2").replace(/,(\s*[}\]])/g, "$1"));
+    }
+    const str = function (v) { return v === undefined || v === null ? "" : String(v).trim(); };
+    res.identity = {
+      topic:      str(obj.topic),
+      family:     str(obj.family),
+      title:      str(obj.title),
+      issuer:     str(obj.issuer),
+      issuer_kind: S07_GATE.ISSUER_KINDS.indexOf(str(obj.issuer_kind)) !== -1 ? str(obj.issuer_kind) : "מוסד",
+      doctor:     str(obj.doctor),
+      date:       _s09n_normalizeDate(str(obj.date)),
+      identifier: str(obj.identifier),
+      key_values: (Array.isArray(obj.key_values) ? obj.key_values : []).map(str)
+                    .filter(function (v) { return v !== ""; }).slice(0, S07_GATE.MAX_KEY_VALUES)
+    };
+  } catch (e) {
+    res.error = e.message;
+  }
+  res.seconds = Math.round((Date.now() - t0) / 100) / 10;
+  return res;
+}
+
+// נרמול לשם השוואה — בלי גרשיים, סימני פיסוק ורווחים כפולים
+function _s07_norm(s) {
+  return String(s || "").replace(/["'״׳`.,()\-–|\/]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+// מנפיק מוכר — אותו שם, או שם אחד מכיל את השני, או מילה משמעותית משותפת (4 אותיות ומעלה, לא ממילות הרשימה הכללית)
+function _s07_issuerKnown(issuer, knownIssuers) {
+  const a = _s07_norm(issuer);
+  if (!a) return false;
+  const words = a.split(" ").filter(function (w) { return w.length >= 4 && S07_GATE.ISSUER_STOP.indexOf(w) === -1; });
+  return (knownIssuers || []).some(function (k) {
+    const b = _s07_norm(k);
+    if (!b) return false;
+    if (a === b || a.indexOf(b) !== -1 || b.indexOf(a) !== -1) return true;
+    return words.some(function (w) { return (" " + b + " ").indexOf(" " + w + " ") !== -1; });
+  });
+}
+
+// מסמך אישי (נושא לא רפואי) בלי מנפיק — המנפיק הוא בעל המערכת (כמו בדוגמאות הלמידה). החלטת עמוס 20/12/2026.
+const S07_OWNER_ISSUER = "עמוס";
+
+// הערה: מסמך לא רפואי בלי מנפיק — השער משלים identity.issuer = S07_OWNER_ISSUER (השינוי היחיד בתעודה),
+// ומסמך לא רפואי בלי תאריך אינו ספק. במסמך רפואי — מנפיק ריק / תאריך חסר נשארים ספק.
+function _s07_gateCheck(identity, text, textOk, knownIssuers) {
+  const out = { verdict: "תקין", reasons: [] };
+  const doubt = function (r) { out.verdict = "ספק"; out.reasons.push(r); };
+  const id = identity || {};
+  const personal = S07_GATE.TOPICS.indexOf(id.topic) !== -1 && id.topic !== "רפואי";
+  if (personal && !id.issuer) {
+    id.issuer = S07_OWNER_ISSUER;
+    out.reasons.push("הערה: מנפיק הושלם — מסמך אישי (" + S07_OWNER_ISSUER + ")");
+  }
+  const body = textOk ? String(text || "") : "";
+  const flat = body.replace(/\s+/g, "");
+  const nums = {};
+  (body.match(/\d+(?:[.,]\d+)*/g) || []).forEach(function (n) { nums[n] = true; });
+
+  // מ2 — זהות
+  if (!id.title)  doubt("2.5 כותרת ריקה");
+  if (!id.issuer) doubt("2.5 מנפיק ריק");
+  else if (id.issuer !== S07_OWNER_ISSUER && !_s07_issuerKnown(id.issuer, knownIssuers)) doubt("2.6 מנפיק חדש: " + id.issuer);
+  if (id.topic === "רפואי" && id.issuer_kind === "פרטי") doubt("2.7 מסמך רפואי ממנפיק פרטי (בלי מוסד): " + (id.issuer || id.doctor));
+
+  const m = String(id.date || "").match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!id.date) {
+    if (personal) out.reasons.push("הערה: מסמך אישי בלי תאריך");
+    else doubt("2.1 אין תאריך");
+  } else if (!m) {
+    doubt("2.1 תאריך לא בפורמט DD/MM/YYYY: " + id.date);
+  } else {
+    const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+    const valid = d.getFullYear() === Number(m[3]) && d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[1]);
+    if (!valid) doubt("2.1 תאריך לא קיים בלוח: " + id.date);
+    else if (Number(m[3]) < S07_GATE.MIN_YEAR) doubt("2.1 תאריך לפני " + S07_GATE.MIN_YEAR + ": " + id.date);
+    else if (d.getTime() > Date.now()) doubt("2.1 תאריך עתידי: " + id.date);
+    else if (textOk) {
+      const dd = m[1], mm = m[2], yyyy = m[3], yy = yyyy.substring(2);
+      const d1 = String(Number(dd)), m1 = String(Number(mm));
+      const forms = [dd + "/" + mm + "/" + yyyy, dd + "." + mm + "." + yyyy, dd + "-" + mm + "-" + yyyy,
+                     d1 + "/" + m1 + "/" + yyyy, d1 + "." + m1 + "." + yyyy, d1 + "-" + m1 + "-" + yyyy,
+                     dd + "/" + mm + "/" + yy, dd + "." + mm + "." + yy, dd + "-" + mm + "-" + yy,
+                     yyyy + "-" + mm + "-" + dd, dd + mm + yyyy, dd + mm + yy];
+      if (!forms.some(function (f) { return flat.indexOf(f) !== -1; })) doubt("2.2 התאריך לא נמצא בטקסט: " + id.date);
+    }
+  }
+
+  if (!textOk) {
+    doubt("2.2-2.4 אין טקסט תקין לאימות (ריק / משובש)");
+  } else {
+    const ident = String(id.identifier || "").replace(/\s+/g, "");
+    if (ident && flat.indexOf(ident) === -1) {
+      const digits = ident.replace(/\D/g, "");
+      if (digits.length < 4 || flat.replace(/\D/g, "").indexOf(digits) === -1) {
+        doubt("2.3 המזהה לא נמצא בטקסט: " + id.identifier);
+      }
+    }
+    const vals = (id.key_values || []).filter(function (v) { return /\d/.test(v); });
+    if (vals.length >= S07_GATE.MIN_VALUES) {
+      const found = vals.filter(function (v) {
+        const t = (v.match(/\d+(?:[.,]\d+)*/g) || []);
+        return t.length && t.every(function (n) { return nums[n]; });
+      }).length;
+      if (found / vals.length < S07_GATE.VALUE_RATIO) doubt("2.4 רק " + found + " מתוך " + vals.length + " ערכים נמצאו בטקסט");
+    }
+  }
+
+  // מ3 — סיווג תוכן
+  if (S07_GATE.TOPICS.indexOf(id.topic) === -1) doubt("3.1 נושא מחוץ לרשימה: " + (id.topic || "ריק"));
+  if (id.topic && id.topic !== "רפואי" && textOk) {
+    const hits = S07_GATE.MED_MARKERS.filter(function (w) { return body.indexOf(w) !== -1; });
+    if (hits.length >= S07_GATE.MED_MARKERS_MIN) doubt("3.2 נושא " + id.topic + " אבל סימנים רפואיים בטקסט: " + hits.join(", "));
+  }
+  const fam = String(id.family || "");
+  if (id.topic === "רפואי" && S07_GATE.NONMED_FAMILY_RE.test(fam) && !S07_GATE.MED_FAMILY_RE.test(fam)) {
+    doubt("3.3 נושא רפואי אבל סוג המסמך: " + fam);
+  }
+  if (id.topic && id.topic !== "רפואי" && S07_GATE.MED_FAMILY_RE.test(fam) && !S07_GATE.NONMED_FAMILY_RE.test(fam)) {
+    doubt("3.3 נושא " + id.topic + " אבל סוג המסמך רפואי: " + fam);
+  }
+  return out;
 }
