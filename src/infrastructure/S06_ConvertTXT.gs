@@ -1,15 +1,23 @@
 /**
  * MedicalPilot — S06_ConvertTXT.gs
- * @version 1.7.2 | @updated 28/08/2026 18:12 | @service S06
+ * @version 1.8.0 | @updated 20/12/2026 21:15 | @service S06
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S06_ConvertTXT.gs
  * @description המרת קבצים לפורמט TXT מובנה — 6 מסלולים לפי סוג קובץ.
  *              PDF→Visual, DOCX→Direct, GDoc→Doc, IMG→Image, TXT→Text, Sheet→Sheet.
  *              כותב לעמודות M, O, P, Q, S, T, X. שומר קובץ TXT בתיקיית Converted_TXT.
  *              מופעל מהתפריט (שורה / עמודה M לאצווה) ומטריגר לילי.
+ *              [Task #293] מתאם קלט (שער מ1א) — המרה חינמית של גוגל לכל סוגי הקבצים, בלי בינה מלאכותית
+ *              (_s06_freeConvert): PDF/תמונה — זיהוי תווים בעברית; Word/Excel — עותק זמני שמועבר לאשפה; מסמך
+ *              גוגל/גליון/טקסט — קריאה ישירה. קובץ טקסט: 4 שורות הכותרת במבנה הקיים ("לא זוהה" + מורכבות בקוד)
+ *              ואחריהן הטקסט המלא לפי שורות. בדיקת טקסט משובש (_s06_textQuality, סף GARBLE_RATIO 10%).
+ *              מצב בדיקה — לא כותב לגליון ולא מחובר לזרימה (חיבור — שלב ד).
  * @impacts     ניהול_מיילים: כותב לעמודות M(13), O(15), P(16), Q(17), S(19), T(20), X(24), U(21).
  *              תלויות: GEMINI_API_KEY, מנהל_משאבים, Drive API, גליון ניהול_מיילים.
+ *              [Task #293] מתאם הקלט: Drive API (עותקים זמניים לאשפה), DocumentApp, SpreadsheetApp,
+ *              S05_MetaExtract.gs (_s05_systemType); _s06_saveTxt כותב לתיקייה שמתקבלת בלבד.
  * @callers     runS06Icon (ViewEngine עמודה K) | Menu_LAB | Menu_PROD
  *              nightlyConvertBatch (S_Scheduler — טריגר לילי)
+ *              מתאם הקלט — QA_Tests.gs (qa293P_run, qa293P_quality, qa293Q) בלבד, עד שלב ד
  * @functions   run_MedicalPilot_V2_6_2, _processBatch, _processRow,
  *              execute_Visual_Path, execute_Direct_Path, execute_Doc_Path,
  *              execute_Image_Path, execute_Text_Path, execute_Sheet_Path,
@@ -18,22 +26,8 @@
  *              _extractDriveId_TxtCheck, _writeTxtCheckResults
  *              _callGemini, _safeParseJson, _writeError, _clearErrors
  *              _visualPathFallbackFreeText_S06
- * @changes     [v1.7.2] Task #207 — finalize_And_Save_To_Drive: הוסף הערך
- *              החדש "חולץ ליומן אירועים רפואי" ל-PIPELINE_STATUSES_PAST_S06 —
- *              מונע מ-S06 לדרוס בטעות ל-"הומר ל-TXT" שורה שכבר התקדמה מעבר
- *              לשלב זה עם הערך החדש, בהרצה חוזרת. אומת מול הקוד החי (diff
- *              מדויק).
- * @changes     [v1.7.1] Task #202 — תוקנו 2 באגים: (1) execute_Visual_Path +
- *              _visualPathFallbackFreeText_S06: הוסרו frequencyPenalty/presencePenalty מ-generationConfig —
- *              גרמו לשגיאת 400 "Penalty is not enabled" מ-Gemini (נוספו ב-v1.7.0), חוסמים את כל מסלול ה-PDF.
- *              (2) finalize_And_Save_To_Drive: לפני כתיבת M="הומר ל-TXT" — נבדק שהסטטוס הנוכחי אינו כבר
- *              "עבר סיווג"/"מאושר"/"חולץ ליומן אירועים" (S07-S09), כדי שהרצה חוזרת של S06 על שורה שכבר
- *              התקדמה לא תדרוס בטעות התקדמות קיימת.
- *              [v1.7.0] Task #175/#176 — execute_Visual_Path: JSON_PARSE_FAIL נבדל מכשל AI אמיתי
- *              (_safeParseJson זורקת שגיאה, לא מחזירה {words:"",...} בשקט — משפיע על כל 6 המסלולים);
- *              maxOutputTokens:16384; fallback טקסט-חופשי חדש (_visualPathFallbackFreeText_S06) כשה-JSON
- *              נכשל — פענוח סלחני שלא תלוי ב-===META===/===END=== (שומר תוכן חלקי בתשובה שנחתכה);
- *              frequencyPenalty/presencePenalty ב-generationConfig להפחתת סיכון ללולאות חזרה של Gemini.
+ *              S06_ADAPTER (קבוע), _s06_freeConvert, _s06_textQuality, _s06_sheetToText, _s06_buildTxt, _s06_saveTxt
+ * @changes     [v1.8.0] Task #293 — מתאם קלט: המרה חינמית של גוגל + בדיקת טקסט משובש (מצב בדיקה, לא מחובר לזרימה)
  */
 // ══════════════════════════════════════════════════════════════════
 // פונקציית ליבה — קריאת Gemini דרך מנהל מחלצים
@@ -915,4 +909,154 @@ function s06_diagnostics_ErrorCodeSummary() {
   Logger.log("EMPTY=" + buckets.EMPTY + ", ACCESS=" + buckets.ACCESS + ", UNKNOWN=" + buckets.UNKNOWN + ", NO_ID=" + buckets.NO_ID + ", UNSUPPORTED=" + buckets.UNSUPPORTED + ", 429=" + buckets["429"] + ", 503=" + buckets["503"] + ", OTHER=" + buckets.OTHER + "; totalBucketed=" + sumKnown);
 
   return { total: total, pending: pending, buckets: buckets };
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293] מתאם קלט (שער מ1א) — המרה חינמית של גוגל לטקסט, בלי בינה מלאכותית.
+// הטקסט משמש לבדיקות קוד בלבד (ציטוט, מספרים, שלמות — שערים י2/י4) ואינו נשלח לבינה המלאכותית.
+// _s06_freeConvert — פונקציה טהורה: לא כותבת לגליון; עותק זמני בדרייב (אם נדרש) מועבר לאשפה מיד.
+// _s06_buildTxt    — תוכן הקובץ: 4 שורות הכותרת במבנה הקיים (S07/S08/S11 קוראים "מספר_מילים:"
+//                    ו"מורכבות:") + הטקסט המלא לפי שורות. כותרת/מנפיק/תאריך/קטגוריה = "לא זוהה"
+//                    (הזהות נשמרת ב-I-L משער מ2); מורכבות מחושבת בקוד לפי מספר המילים.
+// _s06_saveTxt     — שמירת הקובץ בתיקייה שמתקבלת (בבדיקה: תיקייה זמנית; בייצור: Converted_TXT).
+// לא מחוברות לזרימה הקיימת של S06 — חיבור לייצור בשלב ד.
+// ══════════════════════════════════════════════════════════════════
+const S06_ADAPTER = {
+  OCR_LANG:         "he",
+  SIMPLE_MAX_WORDS: 300,
+  MEDIUM_MAX_WORDS: 1500,
+  CELL_SEP:         " | ",
+  HEAD_PAD:         35,
+  GARBLE_RATIO:     0.10   // סף זמני — ייקבע לפי מדידת qa293P_quality על 100 הקבצים
+};
+
+function _s06_freeConvert(fileId) {
+  const res = {
+    fileId: fileId || "", name: "", mime: "", fileType: "", sizeBytes: 0, sizeFormatted: "",
+    method: "", text: "", chars: 0, words: 0, lines: 0, complexity: "", ms: 0, error: "",
+    garbleRatio: 0, garbled: false
+  };
+  const t0 = Date.now();
+  let tempId = "";
+  try {
+    if (!fileId) throw new Error("NO_ID: אין File_ID");
+    const file = DriveApp.getFileById(fileId);
+    res.name          = file.getName();
+    res.mime          = file.getMimeType();
+    res.fileType      = _s05_systemType(res.mime);
+    res.sizeBytes     = file.getSize();
+    res.sizeFormatted = res.sizeBytes < 1048576
+      ? Math.round(res.sizeBytes / 1024) + " KB"
+      : (res.sizeBytes / 1048576).toFixed(2) + " MB";
+
+    let text = "";
+    if (res.fileType === "SYSTEM_PDF" || res.fileType === "SYSTEM_IMG") {
+      res.method = "זיהוי תווים של גוגל";
+      tempId = Drive.Files.copy({ title: "Temp_MP_OCR", mimeType: MimeType.GOOGLE_DOCS }, fileId,
+                                { convert: true, ocr: true, ocrLanguage: S06_ADAPTER.OCR_LANG }).id;
+      text = DocumentApp.openById(tempId).getBody().getText();
+
+    } else if (res.fileType === "SYSTEM_DOCX") {
+      res.method = "המרת Word למסמך גוגל";
+      tempId = Drive.Files.copy({ title: "Temp_MP", mimeType: MimeType.GOOGLE_DOCS }, fileId, { convert: true }).id;
+      text = DocumentApp.openById(tempId).getBody().getText();
+
+    } else if (res.fileType === "SYSTEM_GDOC") {
+      res.method = "קריאה ישירה";
+      text = DocumentApp.openById(fileId).getBody().getText();
+
+    } else if (res.fileType === "SYSTEM_SHEET") {
+      if (res.mime === MimeType.GOOGLE_SHEETS) {
+        res.method = "קריאה ישירה";
+        text = _s06_sheetToText(SpreadsheetApp.openById(fileId));
+      } else {
+        res.method = "המרת Excel לגליון גוגל";
+        tempId = Drive.Files.copy({ title: "Temp_Sheet_MP", mimeType: MimeType.GOOGLE_SHEETS }, fileId, { convert: true }).id;
+        text = _s06_sheetToText(SpreadsheetApp.openById(tempId));
+      }
+
+    } else if (res.fileType === "SYSTEM_TXT") {
+      res.method = "קריאה ישירה";
+      text = file.getBlob().getDataAsString("UTF-8");
+
+    } else {
+      throw new Error("UNSUPPORTED: סוג קובץ לא נתמך — " + res.mime);
+    }
+
+    res.text  = String(text || "").replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    res.chars = res.text.length;
+    res.words = res.text ? res.text.split(/\s+/).filter(function (w) { return w !== ""; }).length : 0;
+    res.lines = res.text ? res.text.split("\n").filter(function (l) { return l.trim() !== ""; }).length : 0;
+    res.complexity = res.words <= S06_ADAPTER.SIMPLE_MAX_WORDS ? "פשוט"
+                   : res.words <= S06_ADAPTER.MEDIUM_MAX_WORDS ? "בינוני" : "מורכב";
+    if (res.words === 0) res.error = "EMPTY: ההמרה החזירה טקסט ריק";
+
+    const q = _s06_textQuality(res.text);
+    res.garbleRatio = q.ratio;
+    res.garbled     = q.ratio > S06_ADAPTER.GARBLE_RATIO;
+
+  } catch (e) {
+    res.error = e.message;
+  } finally {
+    if (tempId) {
+      try { DriveApp.getFileById(tempId).setTrashed(true); }
+      catch (e2) { Logger.log("[S06 מתאם] ⚠️ העותק הזמני " + tempId + " לא הועבר לאשפה: " + e2.message); }
+    }
+  }
+  res.ms = Date.now() - t0;
+  return res;
+}
+
+// איכות הטקסט — אחוז המילים שמערבבות ספרה ואות עברית באותה מילה (למשל "0ח48סמ407").
+// בטקסט תקין כמעט אפס; בהמרה משובשת (קבלות 5, 23 — 20/12/2026) גבוה מאוד. אות שימוש לפני מספר
+// ("ב-5", "מ-10", "ב2023") אינה נחשבת ערבוב. המילים המעורבבות הראשונות מוחזרות כדוגמה.
+function _s06_textQuality(text) {
+  const tokens = String(text || "").split(/\s+/).filter(function (w) { return w !== ""; });
+  const mixed  = tokens.filter(function (w) {
+    const core = w.replace(/^[\u05D0-\u05EA]{1,3}[-\u05BE'"]?(?=\d)/, "");
+    return /[\u05D0-\u05EA]/.test(core) && /\d/.test(core);
+  });
+  return {
+    tokens:  tokens.length,
+    mixed:   mixed.length,
+    ratio:   tokens.length ? Math.round(mixed.length * 1000 / tokens.length) / 1000 : 0,
+    samples: mixed.slice(0, 5)
+  };
+}
+
+// גליון → טקסט: כותרת לכל לשונית, שורה לכל שורת גליון, תאים מופרדים ב-" | " (ערכים כפי שמוצגים)
+function _s06_sheetToText(spreadsheet) {
+  const parts = [];
+  spreadsheet.getSheets().forEach(function (s) {
+    parts.push("=== גליון: " + s.getName() + " ===");
+    const lastRow = s.getLastRow();
+    const lastCol = s.getLastColumn();
+    if (lastRow < 1 || lastCol < 1) return;
+    s.getRange(1, 1, lastRow, lastCol).getDisplayValues().forEach(function (r) {
+      const cells = r.map(function (c) { return String(c).trim(); });
+      while (cells.length && cells[cells.length - 1] === "") cells.pop();
+      if (cells.length) parts.push(cells.join(S06_ADAPTER.CELL_SEP));
+    });
+  });
+  return parts.join("\n");
+}
+
+function _s06_buildTxt(conv) {
+  const pad = S06_ADAPTER.HEAD_PAD;
+  const unk = "לא זוהה";
+  return [
+    "כותרת: "      + unk.padEnd(pad) + "סוג_מקור:    " + conv.fileType,
+    "מנפיק: "      + unk.padEnd(pad) + "מספר_מילים:  " + conv.words,
+    "תאריך_מסמך: " + unk.padEnd(pad) + "מורכבות:     " + conv.complexity,
+    "קטגוריה: "    + unk.padEnd(pad) + "גודל_מקור:   " + conv.sizeFormatted,
+    "\n" + "=".repeat(65) + "\n",
+    "טקסט מלא (" + conv.method + "):",
+    conv.text
+  ].join("\n");
+}
+
+function _s06_saveTxt(folder, sourceName, content) {
+  const baseName  = String(sourceName || "file").replace(/\.[^/.]+$/, "");
+  const timeStamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "HHmm");
+  return folder.createFile(baseName + "_" + timeStamp + ".txt", content, MimeType.PLAIN_TEXT);
 }
