@@ -1,30 +1,31 @@
 /**
  * @file        S07_Classify.gs
- * @version     2.16.0 | @updated 20/12/2026 21:15 | @service S07
+ * @version 2.17.0 | @updated 23/12/2026 21:58 | @service S07
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S07_Classify.gs
- * @description סיווג מסמכים בעזרת Gemini. קורא טקסט מ-TXT_URL (X) או Raw_Text (Z), מחלץ כותרת, מנפיק, תאריך,
+ * @description שערים מ2 (זהות) + מ3 (סיווג תוכן) לשורות "הומר ל-TXT" חדשות (I ו-Z ריקים) — פירוט למטה.
+ *              מסלול ישן (executeS07Classification) — קוד מת עד סוף הפיתוח: סיווג בעזרת Gemini,
+ *              קורא טקסט מ-TXT_URL (X) או Raw_Text (Z), מחלץ כותרת, מנפיק, תאריך,
  *              קטגוריה ומורכבות, ובודק כפולים — 5 קריטריונים, סף 3/5 (מסמך התאום נרשם בעמודה AA). דוגמאות
  *              למידה מגליון דוגמאות_למידה. שדה ש-Gemini החזיר כ"לא ידוע" נחשב ריק. תאריך — נורמליזציה דרך
  *              _medDate_normalizeDate (COLUMN_MAP.gs). שורה שכבר סווגה — לא מסווגת שוב (_guardAlreadyClassified_S07).
  *              המורכבות הסופית מסונכרנת גם לשורת "מורכבות:" בתוך קובץ ה-TXT (_s07_syncComplexityToTxt; כשל —
- *              ללוג בלבד). מופעל ידנית בלבד — שורה בודדת (כל תא) או אצווה (עמודה M, 3 שורות) — לא אוטומטי.
- *              [Task #293] שערים מ2 (זהות) + מ3 (סיווג תוכן) — קריאת זהות קצרה ל-Gemini (_s07_identityCall: קובץ
+ *              ללוג בלבד). מופעל מהאייקון בלבד — שורה או אצווה עד מגבלת הזמן.
+ *              השערים — קריאת זהות קצרה ל-Gemini (_s07_identityCall: קובץ
  *              מקורי ל-PDF/תמונה, טקסט מתאם לשאר) + בדיקות קוד 2.1-2.7, 3.1-3.3 (_s07_gateCheck). מנפיק = מוסד
- *              בעדיפות (רופא בשדה doctor; מנפיק פרטי במסמך רפואי = ספק); מסמך אישי בלי מנפיק = "עמוס". מצב בדיקה —
- *              לא כותב לגליון ולא מחובר לזרימה (חיבור — שלב ד).
+ *              בעדיפות (רופא בשדה doctor; מנפיק פרטי במסמך רפואי = ספק); מסמך אישי בלי מנפיק = "עמוס".
+ *              תקין ← "עבר סיווג", לא רפואי ← "סווג — לא רפואי", ספק ← "ממתין ל-Claude" עם הסיבה.
  * @impacts     ניהול_מיילים — כתיבה: I(9)=Doc_Title | J(10)=Doc_Issuer | K(11)=Doc_Date | L(12)=Doc_Category |
  *              M(13)=Pipeline_Status | N(14)=Extraction_Status | Q(17)=Complexity | R(18)=Duplicate_Flag |
  *              S(19)=Error_Code | T(20)=Error_Detail | AA(27)=Duplicate_Target_FileID;
- *              קריאה: X(24)=TXT_URL | Z(26)=Raw_Text.
+ *              Z(26)=תעודת הזהות (JSON, כולל gate); קריאה: X(24)=TXT_URL.
  *              Drive — כתיבה לתוך תוכן קובץ ה-TXT (שורת המורכבות בלבד).
  *              תלויות: GEMINI_API_KEY, COLUMN_MAP.gs (SHEETS_MAP, _medDate_normalizeDate), מנהל_משאבים
  *              (getAvailableExtractor), דוגמאות_למידה (גליון).
- *              [Task #293] שערים מ2-מ3: קריאה בלבד — דוגמאות_למידה (A, B, C, E, G); תלויות: S09_ExtractMedical.gs
- *              (_s09_fetchOriginalPart, _s09n_normalizeDate, S09_GEMINI_MODEL).
- * @callers     runS07Icon (ViewEngine.gs, אייקון "[ S07 סיווג AI ]" בעמודה M בניהול_מיילים) →
- *              run_S07_ActiveRow (שורה) או _processS07Batch (אצווה) | classifyDocument — גשר לתפריט (התפריט
- *              מנוטרל, Menu_PROD_DL)
- *              שערים מ2-מ3 — QA_Tests.gs (qa293Q_run) בלבד, עד שלב ד
+ *              קריאה: דוגמאות_למידה (A, B, C, E, G); תלויות: S09_ExtractMedical.gs
+ *              (_s09_fetchOriginalPart, _s09n_normalizeDate, _s09n_writeIdentity, S09_GEMINI_MODEL).
+ * @callers     runS07Icon (ViewEngine.gs, אייקון "S07 זהות וסיווג" בעמודה N בניהול_מיילים) ←
+ *              run_S07_ActiveRow (שורה) או _processS07Batch (אצווה). classifyDocument — גשר לתפריט (מנוטרל).
+ *              _s07_adapterBody — גם S09
  * @functions   classifyDocument | run_S07_ActiveRow | executeS07Classification
  *              _processS07Batch | _getS07ColumnMap | _getColDefByName
  *              _safeWrite | _safeClear | _callAiWithFullPrompt_S07
@@ -36,48 +37,26 @@
  *              S07_ValidateWritePermissions
  *              S07_GATE (קבוע) | S07_OWNER_ISSUER (קבוע) | _s07_identityPrompt | _s07_identityExamples
  *              _s07_identityCall | _s07_norm | _s07_issuerKnown | _s07_gateCheck
- * @changes     [v2.16.0] Task #293 — שערים מ2-מ3: קריאת זהות + בדיקות קוד (מצב בדיקה, לא מחובר לזרימה)
+ *              S07_RUN (קבוע) | _s07_isGateRow | _s07_knownIssuers | _s07_adapterBody | _s07_gatePlan
+ *              _s07_gateRow | _s07_gateBatch | _s07_gateActiveRow
+ * @changes     [v2.17.0] Task #293 — שערים מ2-מ3 מחוברים לייצור במקום הסיווג הישן
  */
 // ══════════════════════════════════════════════════════════════════
 // גשר לתפריט
 // ══════════════════════════════════════════════════════════════════
 
 function classifyDocument() {
+  // [Task #293 — שלב ד] מופנה לשערים מ2-מ3: בחירת עמודה M = אצווה; אחרת — השורה הפעילה
   const sheet       = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("ניהול_מיילים");
-  const firstRow    = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
   const activeRange = sheet.getActiveRange();
   const activeRow   = sheet.getActiveCell().getRow();
   const activeCol   = sheet.getActiveCell().getColumn();
 
-  if (activeRange.getNumColumns() >= sheet.getMaxColumns()) {
-    if (activeRow < firstRow) {
-      SpreadsheetApp.getUi().alert("⚠️ שורה מוגנת (1-" + (firstRow - 1) + ") — לא ניתן לסווג.");
-      return;
-    }
-    // [v2.7.0] Task 107 — הגנת re-extraction בהרצה בודדת
-    if (!_guardAlreadyClassified_S07(sheet, activeRow)) {
-      SpreadsheetApp.getActiveSpreadsheet().toast("הופסק — השורה כבר מסווגת", "S07", 3);
-      return;
-    }
-    executeS07Classification(activeRow);
+  if (activeCol === 13 && activeRange.getNumColumns() < sheet.getMaxColumns()) {
+    _s07_gateBatch();
     return;
   }
-
-  if (activeCol === 13) {
-    _processS07Batch(sheet, 3);
-    return;
-  }
-
-  if (activeRow < firstRow) {
-    SpreadsheetApp.getUi().alert("⚠️ שורה מוגנת (1-" + (firstRow - 1) + ") — לא ניתן לסווג.");
-    return;
-  }
-  // [v2.7.0] Task 107 — הגנת re-extraction בהרצה בודדת
-  if (!_guardAlreadyClassified_S07(sheet, activeRow)) {
-    SpreadsheetApp.getActiveSpreadsheet().toast("הופסק — השורה כבר מסווגת", "S07", 3);
-    return;
-  }
-  executeS07Classification(activeRow);
+  _s07_gateActiveRow(sheet, activeRow);
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -108,52 +87,9 @@ function _guardAlreadyClassified_S07(sheet, row) {
 // ══════════════════════════════════════════════════════════════════
 
 function _processS07Batch(sheet, batchSize) {
-  const firstRow    = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
-  const lastRow     = sheet.getLastRow();
-  let processed     = 0;
-  let lastProcessed = firstRow;
-
-  for (let i = firstRow; i <= lastRow && processed < batchSize; i++) {
-    const fileId = sheet.getRange(i, 1).getValue();
-    if (!fileId) continue;
-
-    const pipeline = sheet.getRange(i, 13).getValue();
-    if (pipeline === "עבר סיווג") continue;
-
-    const docTitle = sheet.getRange(i, 9).getValue();
-    if (docTitle) continue;
-
-    const errorCode = sheet.getRange(i, 19).getValue();
-    if (errorCode === "S07_ERR") {
-      const errorDetail = sheet.getRange(i, 20).getValue();
-      const isTemporary = errorDetail && (
-        errorDetail.includes("429") ||
-        errorDetail.includes("503")
-      );
-      if (!isTemporary) continue;
-    }
-
-    const txtUrl = sheet.getRange(i, 24).getValue();
-    if (!txtUrl) continue;
-
-    const success = executeS07Classification(i);
-    SpreadsheetApp.flush();
-
-    if (success) {
-      lastProcessed = i;
-      processed++;
-      Logger.log("[S07 Batch] הצלחה שורה " + i);
-    } else {
-      Logger.log("[S07 Batch] כישלון שורה " + i + " — דולג לשורה הבאה");
-    }
-
-    Utilities.sleep(10000);
-  }
-
-  sheet.getRange(lastProcessed, 9).activate();
-  SpreadsheetApp.getActiveSpreadsheet().toast(
-    "סווגו " + processed + " שורות", "MedicalPilot S07", 4
-  );
+  // [Task #293 — שלב ד] מופנה לאצוות שערים מ2-מ3 (_s07_gateBatch). הפרמטרים נשמרים בשביל הקוראים הקיימים
+  // (האייקון ב-ViewEngine); הסיווג הישן (executeS07Classification) — קוד מת עד סוף הפיתוח.
+  _s07_gateBatch();
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -161,14 +97,9 @@ function _processS07Batch(sheet, batchSize) {
 // ══════════════════════════════════════════════════════════════════
 
 function run_S07_ActiveRow() {
+  // [Task #293 — שלב ד] מופנה לשערים מ2-מ3 על השורה הפעילה
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("ניהול_מיילים");
-  const row   = sheet.getActiveCell().getRow();
-  // [v2.7.0] Task 107 — הגנת re-extraction בהרצה בודדת
-  if (!_guardAlreadyClassified_S07(sheet, row)) {
-    SpreadsheetApp.getActiveSpreadsheet().toast("הופסק — השורה כבר מסווגת", "S07", 3);
-    return;
-  }
-  executeS07Classification(row);
+  _s07_gateActiveRow(sheet, sheet.getActiveCell().getRow());
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -1003,4 +934,156 @@ function _s07_gateCheck(identity, text, textOk, knownIssuers) {
     doubt("3.3 נושא " + id.topic + " אבל סוג המסמך רפואי: " + fam);
   }
   return out;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293 — שלב ד] שערים מ2 (זהות) + מ3 (סיווג תוכן) בייצור — מריץ לשורות "הומר ל-TXT" שעדיין לא סווגו
+// (I ו-Z ריקים — שורות ישנות שסווגו במסלול הישן לא נוגעים בהן; טיפול בהן — בפאזות).
+// קריאת זהות (_s07_identityCall) + בדיקות קוד (_s07_gateCheck) → I-L + תעודת זהות ב-Z (התבנית של S09)
+// → M לפי מודל הסטטוסים: רפואי תקין → "עבר סיווג" | לא רפואי תקין → "סווג — לא רפואי" | ספק → "ממתין ל-Claude".
+// שגיאה זמנית (429/503) — השורה נשארת "הומר ל-TXT" לניסיון חוזר. נקודות הכניסה classifyDocument,
+// _processS07Batch ו-run_S07_ActiveRow מופנות לכאן; הסיווג הישן (executeS07Classification) — קוד מת.
+// ══════════════════════════════════════════════════════════════════
+const S07_RUN = {
+  STATUS_IN: "הומר ל-TXT",
+  MAX_MS:    270000
+};
+
+// שורה שהשער מטפל בה: סטטוס "הומר ל-TXT", בלי כותרת (I) ובלי תעודת זהות (Z)
+function _s07_isGateRow(r) {
+  return (r[0] || "").toString().trim() !== "" &&
+         (r[12] || "").toString().trim() === S07_RUN.STATUS_IN &&
+         (r[8] || "").toString().trim() === "" &&
+         (r[25] || "").toString().trim() === "";
+}
+
+// מנפיקים מוכרים: J של שאר השורות (בלי שורות בספק ובלי "לא זוהה") + עמודה B בדוגמאות_למידה (בלי הקובץ עצמו)
+function _s07_knownIssuers(ss, data, selfIndex) {
+  const selfId = (data[selfIndex][0] || "").toString().trim();
+  const out = [];
+  data.forEach(function (r, i) {
+    if (i === selfIndex) return;
+    const j = (r[9] || "").toString().trim();
+    const m = (r[12] || "").toString().trim();
+    if (j && j !== "לא זוהה" && m !== "ממתין ל-Claude") out.push(j);
+  });
+  const learn = ss.getSheetByName("דוגמאות_למידה");
+  if (learn && learn.getLastRow() >= SHEET_CONFIG["דוגמאות_למידה"].FIRST_DATA_ROW) {
+    const lf = SHEET_CONFIG["דוגמאות_למידה"].FIRST_DATA_ROW;
+    learn.getRange(lf, 1, learn.getLastRow() - lf + 1, 5).getValues().forEach(function (r) {
+      const j = (r[1] || "").toString().trim();
+      if (j && (r[4] || "").toString().trim() !== selfId) out.push(j);
+    });
+  }
+  return out;
+}
+
+// טקסט המתאם מקובץ ה-TXT (X) — בלי 4 שורות הכותרת; קובץ בלי הסימון — כל התוכן
+function _s07_adapterBody(url) {
+  if (!url) return "";
+  const content = _fetchTextFromUrl_S07(url);
+  const m = content.match(/\nטקסט מלא \([^)]*\):\n/);
+  return m ? content.substring(m.index + m[0].length) : content;
+}
+
+// תוכנית כתיבה — פונקציה טהורה. call מ-_s07_identityCall, gate מ-_s07_gateCheck (או null אם הקריאה נכשלה)
+function _s07_gatePlan(call, gate) {
+  const plan = { m: "", s: "", t: "", identity: null, retry: false };
+  if (!call.identity) {
+    plan.retry = /HTTP_429|HTTP_503/.test(call.error || "");
+    plan.m = plan.retry ? S07_RUN.STATUS_IN : "ממתין ל-Claude";
+    plan.s = "S07_ERR";
+    plan.t = "קריאת הזהות נכשלה: " + String(call.error || "").substring(0, 150);
+    return plan;
+  }
+  plan.identity = call.identity;
+  plan.t = gate.reasons.join(" | ");
+  if (gate.verdict === "ספק") {
+    plan.m = "ממתין ל-Claude";
+    plan.s = "S07_GATE";
+  } else {
+    plan.m = call.identity.topic === "רפואי" ? "עבר סיווג" : "סווג — לא רפואי";
+  }
+  return plan;
+}
+
+// שורה אחת: קריאת זהות + שער → כתיבה. data — כל שורות הגליון (A-Z), i — אינדקס השורה בתוכן
+function _s07_gateRow(ss, sheet, data, i, firstRow) {
+  const row    = i + firstRow;
+  const fileId = (data[i][0] || "").toString().trim();
+  let body = "";
+  try { body = _s07_adapterBody((data[i][23] || "").toString().trim()); }
+  catch (e) { Logger.log("[S07] ⚠️ שורה " + row + " — טקסט המתאם לא נקרא: " + e.message); }
+  const textOk = !!body.trim() && _s06_textQuality(body).ratio <= S06_ADAPTER.GARBLE_RATIO;
+
+  const call = _s07_identityCall(fileId, body, _s07_identityExamples(ss, fileId, body));
+  const gate = call.identity ? _s07_gateCheck(call.identity, body, textOk, _s07_knownIssuers(ss, data, i)) : null;
+  const plan = _s07_gatePlan(call, gate);
+
+  if (plan.identity) {
+    plan.identity.gate = { verdict: gate.verdict, reasons: gate.reasons, source: call.source,
+                           tokensIn: call.tokensIn, tokensThink: call.tokensThink, seconds: call.seconds };
+    _s09n_writeIdentity(sheet, row, plan.identity);
+  }
+  sheet.getRange(row, 13).setValue(plan.m);
+  sheet.getRange(row, 19).setValue(plan.s);
+  sheet.getRange(row, 20).setValue(plan.t);
+  return { plan: plan, call: call };
+}
+
+function _s07_gateBatch() {
+  const t0 = Date.now();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName("ניהול_מיילים");
+  if (!sheet) return;
+  const firstRow = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
+  const lastRow  = sheet.getLastRow();
+  if (lastRow < firstRow) return;
+
+  const data = sheet.getRange(firstRow, 1, lastRow - firstRow + 1, 26).getValues();
+  const idx = [];
+  data.forEach(function (r, i) { if (_s07_isGateRow(r)) idx.push(i); });
+  if (idx.length === 0) {
+    ss.toast("אין שורות לסיווג (\"" + S07_RUN.STATUS_IN + "\" בלי כותרת ובלי תעודת זהות)", "S07 — שערים מ2-מ3", 5);
+    return;
+  }
+
+  const counts = {};
+  let done = 0, stoppedAt = 0;
+  for (let k = 0; k < idx.length; k++) {
+    if (Date.now() - t0 > S07_RUN.MAX_MS) { stoppedAt = idx[k] + firstRow; break; }
+    const r = _s07_gateRow(ss, sheet, data, idx[k], firstRow);
+    counts[r.plan.m] = (counts[r.plan.m] || 0) + 1;
+    Logger.log("[S07] שורה " + (idx[k] + firstRow) + " | " + r.plan.m + " | " + r.call.source + " | " + r.call.seconds + " שניות" +
+               (r.plan.t ? " | " + r.plan.t : ""));
+    done++;
+    SpreadsheetApp.flush();
+    if (r.plan.retry) { stoppedAt = idx[k] + firstRow; break; }  // 429/503 — עוצרים, ניסיון חוזר בהרצה הבאה
+  }
+  const summary = Object.keys(counts).map(function (m) { return m + ": " + counts[m]; }).join(" | ");
+  Logger.log("[S07] שערים מ2-מ3 — עובדו " + done + " מתוך " + idx.length + " | " + summary +
+             (stoppedAt ? " | ⏸ נעצר בשורה " + stoppedAt + " — להריץ שוב" : ""));
+  ss.toast("עובדו " + done + " מתוך " + idx.length + (summary ? " | " + summary : "") +
+           (stoppedAt ? " | נעצר — להריץ שוב" : ""), "S07 — שערים מ2-מ3", 8);
+}
+
+function _s07_gateActiveRow(sheet, row) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const firstRow = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
+  if (row < firstRow) {
+    SpreadsheetApp.getUi().alert("⚠️ שורה מוגנת (1-" + (firstRow - 1) + ") — לא ניתן לסווג.");
+    return;
+  }
+  const data = sheet.getRange(firstRow, 1, sheet.getLastRow() - firstRow + 1, 26).getValues();
+  const i = row - firstRow;
+  if (!_s07_isGateRow(data[i])) {
+    SpreadsheetApp.getUi().alert("S07 — שערים מ2-מ3",
+      "שורה " + row + ": S07 מסווג רק שורה במצב \"" + S07_RUN.STATUS_IN + "\" שעדיין אין לה כותרת (I) ותעודת זהות (Z).\n" +
+      "סטטוס M נוכחי: \"" + ((data[i][12] || "").toString().trim() || "ריק") + "\".",
+      SpreadsheetApp.getUi().ButtonSet.OK);
+    return;
+  }
+  const r = _s07_gateRow(ss, sheet, data, i, firstRow);
+  sheet.getRange(row, 13).activate();
+  ss.toast("שורה " + row + ": " + r.plan.m + (r.plan.t ? " | " + r.plan.t.substring(0, 120) : ""), "S07 — שערים מ2-מ3", 8);
 }
