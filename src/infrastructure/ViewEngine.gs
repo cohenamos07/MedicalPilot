@@ -1,15 +1,16 @@
 /**
  * @file        ViewEngine.gs
- * @version 2.18.0 | @updated 14/12/2026 20:44 | @service VIEWENGINE
+ * @version 2.20.0 | @updated 23/12/2026 21:30 | @service VIEWENGINE
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/ViewEngine.gs
  * @description מנוע מבטים ואייקונים לכל הגליונות — נקרא מאייקוני הגליון בלבד, לא חלק מזרימת עיבוד אוטומטי.
  *              ניהול_מיילים — 13 אייקונים בעמודות קבועות (ICON_MAP, לעולם לא נמחקים או מוזזים): expand,
  *                systemCheck, accessCheck, gmail, whatsapp, drive, metadata, convert, classify, s08, s09, qa,
  *                archive. כל מבט = פילטר שורות + גלילה לעמודה; עמודות תמיד גלויות (חוץ מ-A בברירת מחדל).
- *                "הרחב" — דיספצ'ר לפי עמודת הסמן (COLUMN_TO_VIEWKEY) או ביטול מלא (_doExpand); כל אייקון
- *                פעולה מבטל קודם כל פילטר פעיל, כדי ש-S01-S09 / QA / S12 ירוצו על כל הגליון. S11 QA — בלי פילטר.
+ *                "רענן תצוגה" (לשעבר "הרחב") — דיספצ'ר לפי עמודת הסמן (COLUMN_TO_VIEWKEY) או ביטול מלא (_doExpand); כל אייקון
+ *                פעולה מבטל קודם כל פילטר פעיל, כדי ש-S01-S09 / QA / S12 ירוצו על כל הגליון. S11 בקרת סטטוסים — בלי פילטר.
  *                S12 ארכיון (runArchiveView) — חסום כברירת מחדל (S12_ARCHIVE_ENABLED=false), הודעה בלבד.
- *              יומן_אירועים_רפואי — הרחב, S10 אימות, S13 חילוץ, S14 QA, רענון שורות, אינפוגרפיקה (S17).
+ *              יומן_אירועים_רפואי — S10 שערי יומן ותור Claude, S13 פיצול ליעדים, S14 חזרות בין מסמכים, רענון שורות
+ *                (מיון A-M ותיקון הפניות הכפילות J/K), אינפוגרפיקה (S17).
  *              יומן_מצב_רפואי — רענון שורות, QA כפולים, אימות S16, כרטיס אינפוגרפי ישן (_LAB; פונקציות
  *                _labInfographic_* משמשות גם את S17).
  *              מיפוי_קודים — רענון למידת קודי האירוע. תרופות_קבועות ושאר גליונות היעד — העשרה (S15) ואימות.
@@ -20,7 +21,8 @@
  *              כל הגליונות שב-SHEET_CONFIG (COLUMN_MAP.gs) — אייקונים בשורה 2, תוויות בשורה 3, קיבוע שורות
  *                ועמודות, רק דרך setupSheetStructure; אייקונים משותפים: רענון, אימות, QA, סינון, S02 הרשאות.
  * @impacts     ניהול_מיילים: פילטרים בלבד — לא כותב ערכים לתאים; runStatusCheck כותב צבע רקע לשורות שגויות.
- *              יומן_אירועים_רפואי: runS14ViewIconEvents כותב J/K בעקיפין (runS14, S14_QArun.gs).
+ *              יומן_אירועים_רפואי: runS14ViewIconEvents כותב J/K בעקיפין (runS14, S14_QArun.gs); refreshMedicalEventsRows
+ *              ממיינת את A-M, כותבת S_Row (G) ומעדכנת את J/K לשורה החדשה. updateSheetIconLabels — תוויות שורה 3 בלבד.
  *              מיפוי_קודים: refreshCodeMapLearning כותב לבלוק אירועים E-I בלבד (Raw_Value בשורה הריקה הבאה).
  *              runInfographicIconMedicalStatus_LAB — קריאה בלבד (יומן_מצב_רפואי, בלוקים A-D / E-I / J-N / Y-AC
  *              דרך _s16_readCatalogBlock, LAB_INFOGRAPHIC_SPECIALTY_MAP_FIRST_COL=10, תיקיית האייקונים
@@ -56,12 +58,13 @@
  *              _labInfographic_loadIconMap | _labInfographic_buildCatalogs | _labInfographic_buildRecord |
  *              runInfographicIconMedicalStatus_LAB | setupInfographicIconLab | runS15EnrichIcon | runS15ValidateIcon |
  *              setupMedicationsIcons | setupDevSyncIcons | runToggleSheetFilterIcon | onEdit |
- *              setupSheetStructureTrial | setupSheetStructureAll | setupSheetStructure |
+ *              setupSheetStructureTrial | setupSheetStructureAll | setupSheetStructure | updateSheetIconLabels |
+ *              _refreshEvents_rowKeys | _refreshEvents_readRefs | _refreshEvents_writeRefs | _sheetAction_scopeText |
  *              _sheetStructure_ownedScripts | runRefreshIcon | runVerifyIcon | runQAIcon | _sheetAction_notAvailable
  *              (+ S12_ARCHIVE_ENABLED, S02_ICON_SCRIPT/LABEL/ROW/TARGETS, SHEET_ICON_ROW/LABEL_ROW/MIN_ROW_HEIGHT/
  *              GROUPS/FILES/CATALOG/LEGACY_SCRIPTS/PLACEMENT, SHEET_STRUCTURE_TRIAL_SHEET,
  *              SHEET_STRUCTURE_TIME_LIMIT_MS, SHEET_STRUCTURE_RESUME_KEY, MULTI_SELECT_COLUMNS)
- * @changes     [v2.18.0] Task #299 — אייקון "רענן אינפוגרפיקה" ו"שלח לנמען" בגליון האנשים
+ * @changes     [v2.20.0] Task #293 (+ #257) — ניהול_מיילים: אייקון "רענן תצוגה", 7 עמודות מקובעות, הערות ריחוף מעודכנות
  */
 const VIEW_SHEET_NAME = "ניהול_מיילים";
 const VIEW_TOTAL_COLS = 27;
@@ -90,18 +93,18 @@ const COLUMN_TO_VIEWKEY = {
 // ══════════════════════════════════════════════════════════════════
 
 const ICON_MAP = [
-  { col: 1,  script: "runExpandView",      fileId: "1UAfAw8B3zGxTM8YoiSNpMTK8qP9FXHS2", label: "[ ↔ הרחב ]"          },
+  { col: 1,  script: "runExpandView",      fileId: "1wE5IQBiguTtJmNK6PRDpl6M0s0l6nX2k", label: "[ רענן תצוגה ]"      },
   { col: 2,  script: "runSystemCheckIcon", fileId: "1MXtKBh20PUFc3oJiWPSl-3fKHDsctpnU", label: "[ S01 בדיקת מערכת ]" },
   { col: 3,  script: "runAccessCheckIcon", fileId: "15eArM62_0wmbMFoZth9w-U37XFlsVZY6", label: "[ S02 הרשאות גוגל ]"  },
   { col: 4,  script: "runGmailIcon",       fileId: "18nmNMbOSqJRr3eDHOvrhFJ_owXYcwKlV", label: "[ S03 Gmail ]"        },
   { col: 5,  script: "runWhatsAppIcon",    fileId: "1F9_oDyMLHNbgB92NlSx_WTObxuUfYpsD", label: "[ S03 WhatsApp ]"    },
   { col: 6,  script: "runDriveIcon",       fileId: "1Dka9DOf2ssie28L0oJzkB2YIa95gZRR-", label: "[ S04 Drive ]"        },
-  { col: 10, script: "runS05Icon",         fileId: "1mBLGCOhUDCFyswBKu26OGNuf3KPnMUOm", label: "[ S05 מטא-דאטה ]"    },
-  { col: 11, script: "runS06Icon",         fileId: "17COhz4MPHfgLtND3Yrug-Ke987JdhB4-", label: "[ S06 המרת TXT ]"    },
-  { col: 13, script: "runS07Icon",         fileId: "1eyjIU2H13ZnTL5H9UJntV0egdbh3WyUY", label: "[ S07 סיווג AI ]"     },
-  { col: 14, script: "runS08ViewIcon",     fileId: "1Xckh4J0FVgr2gIY6os92qlLLyMk-EyQp", label: "[ S08 אימות ידני ]"  },
-  { col: 15, script: "runS09ViewIcon",     fileId: "1mX_Wi6MLfLvcmRqCe8WPvWD9hP4gpAgN", label: "[ S09 חילוץ ]"       },
-  { col: 17, script: "runQAView",          fileId: "1hw2sA4t4H5-OR0k8crG7wuI5Pkh0-_3G", label: "[ S11 QA ]"          },
+  { col: 10, script: "runS05Icon",         fileId: "1mBLGCOhUDCFyswBKu26OGNuf3KPnMUOm", label: "[ S05 לוגו וקריאות ]"    },
+  { col: 11, script: "runS06Icon",         fileId: "17COhz4MPHfgLtND3Yrug-Ke987JdhB4-", label: "[ S06 מתאם קלט ]"    },
+  { col: 13, script: "runS07Icon",         fileId: "1eyjIU2H13ZnTL5H9UJntV0egdbh3WyUY", label: "[ S07 זהות וסיווג ]"     },
+  { col: 14, script: "runS08ViewIcon",     fileId: "1Xckh4J0FVgr2gIY6os92qlLLyMk-EyQp", label: "[ S08 כפולים ותור Claude ]"  },
+  { col: 15, script: "runS09ViewIcon",     fileId: "1mX_Wi6MLfLvcmRqCe8WPvWD9hP4gpAgN", label: "[ S09 חילוץ ליומן ]"       },
+  { col: 17, script: "runQAView",          fileId: "1hw2sA4t4H5-OR0k8crG7wuI5Pkh0-_3G", label: "[ S11 בקרת סטטוסים ]"          },
   { col: 22, script: "runArchiveView",     fileId: "1sHIxX5ZUy-u1MRUxqOnvM9ngVd7ew5EU", label: "[ S12 ארכיון ]"      }
 ];
 
@@ -125,15 +128,15 @@ const MEDICAL_EVENTS_ICON_MAP = [
     col:    3,
     script: "runS10ViewIconEvents",
     fileId: "1YZcEifvHAsBtstAFdtVtqNTODpxuXCkM",  // זהה ל-runS10ViewIcon
-    label:  "[ S10 אימות ]",
+    label:  "[ S10 שערי יומן ותור Claude ]",
     bg:     "#7E57C2",
     fg:     "#ffffff"
   },
   {
     col:    4,
     script: "runS14ViewIconEvents",
-    fileId: "1hw2sA4t4H5-OR0k8crG7wuI5Pkh0-_3G",  // זהה לאייקון S11 QA
-    label:  "[ S14 QA ]",
+    fileId: "1hw2sA4t4H5-OR0k8crG7wuI5Pkh0-_3G",  // זהה לאייקון S11
+    label:  "[ S14 חזרות בין מסמכים ]",
     bg:     "#43A047",
     fg:     "#ffffff"
   },
@@ -141,7 +144,7 @@ const MEDICAL_EVENTS_ICON_MAP = [
     col:    6,
     script: "runS13ViewIconEvents",
     fileId: "1xu4pi1_ahjbbLxJEmaGvpb-eEf-lBwpH",  // data distrabution.png
-    label:  "[ S13 חילוץ ]",
+    label:  "[ S13 פיצול ליעדים ]",
     bg:     "#00ACC1",
     fg:     "#ffffff"
   }
@@ -313,7 +316,7 @@ const VIEW_CONFIG = {
   },
 
   metadata: {
-    label:       "מטא-דאטה",
+    label:       "S05 לוגו וקריאות",
     scrollToCol: 8,
     filter:      {
       col:     13,
@@ -323,19 +326,19 @@ const VIEW_CONFIG = {
   },
 
   convert: {
-    label:       "המרה ל-TXT",
+    label:       "S06 מתאם קלט",
     scrollToCol: 11,
     filter:      { col: 13, type: "eq", value: "ממתין להמרה ל-TXT" }
   },
 
   classify: {
-    label:       "סיווג AI",
+    label:       "S07 זהות וסיווג",
     scrollToCol: 13,
     filter:      { col: 13, type: "eq", value: "הומר ל-TXT" }
   },
 
   s08: {
-    label:       "אימות ידני S08",
+    label:       "S08 כפולים ותור Claude",
     scrollToCol: 14,
     filter:      {
       col:     13,
@@ -345,19 +348,19 @@ const VIEW_CONFIG = {
   },
 
   s09: {
-    label:       "חילוץ אירועים S09",
+    label:       "S09 חילוץ ליומן",
     scrollToCol: 15,
     filter:      { col: 13, type: "eq", value: "מאושר" }
   },
 
   s10: {
-    label:       "אימות אירועים S10",
+    label:       "S10 שערי יומן ותור Claude",
     scrollToCol: 16,
     filter:      { col: 13, type: "eq", value: "חולץ לגליונות" }
   },
 
   qa: {
-    label:       "S11 QA",
+    label:       "S11 בקרת סטטוסים",
     scrollToCol: 17,
     filter:      null  // [v2.4.0] QA עובד על כל הגליון — אין פילטר שורות
   },
@@ -656,7 +659,7 @@ function _restoreActiveRowAfterSwitch(sheet, originalRow) {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [v2.8.0] Task 128 — runS05Icon — עמודה J — S05 חילוץ מטא-דאטה
+// [v2.8.0] Task 128 — runS05Icon — עמודה J — S05 לוגו וקריאות
 // switchView הוסרה — _removeActiveFilter תמיד, ללא תלות בסמן.
 // הפעלת פילטר metadata עצמו עברה ל"הרחב" (עמודה J + COLUMN_TO_VIEWKEY)
 // ══════════════════════════════════════════════════════════════════
@@ -667,13 +670,13 @@ function runS05Icon() {
     const sheet   = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIEW_SHEET_NAME);
     _removeActiveFilter(sheet);
     const confirm = ui.alert(
-      "S05 — חילוץ מטא-דאטה",
-      "הפעולה תסרוק את כל הגיליון\nותחלץ מטא-דאטה לשורות הממתינות.\n\nהאם להמשיך?",
+      "S05 — לוגו וקריאות",
+      "הפעולה בודקת את כל השורות החדשות בגיליון:\nסוג הקובץ, לוגו, קריאוּת וכפול מדויק.\n\nהאם להמשיך?",
       ui.ButtonSet.YES_NO
     );
     if (confirm === ui.Button.YES) {
       if (typeof extractMetaData === "function") {
-        SpreadsheetApp.getActiveSpreadsheet().toast("מריץ S05 — חילוץ מטא-דאטה...", "MedicalPilot", 3);
+        SpreadsheetApp.getActiveSpreadsheet().toast("מריץ S05 — לוגו וקריאות...", "MedicalPilot", 3);
         extractMetaData();
       } else {
         ui.alert("שגיאה", "הפונקציה extractMetaData לא נמצאה ב-S05_MetaExtract.", ui.ButtonSet.OK);
@@ -685,7 +688,7 @@ function runS05Icon() {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [v2.8.0] Task 128 — runS06Icon — עמודה K — S06 המרת TXT
+// [v2.8.0] Task 128 — runS06Icon — עמודה K — S06 מתאם קלט
 // switchView + originalRow/_restoreActiveRowAfterSwitch (Task 83) הוסרו —
 // אין יותר switchView כאן שדורס activeRow. _removeActiveFilter תמיד.
 // הפעלת פילטר convert עצמו עברה ל"הרחב" (עמודה K + COLUMN_TO_VIEWKEY)
@@ -697,7 +700,7 @@ function runS06Icon() {
     const sheet  = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIEW_SHEET_NAME);
     _removeActiveFilter(sheet);
     const choice = ui.alert(
-      "S06 — המרת TXT",
+      "S06 — מתאם קלט",
       "בחר מצב הרצה:\n\n" +
       "כן  — הרץ על השורה הנוכחית בלבד\n" +
       "לא  — הרץ אצווה על כל הגיליון\n" +
@@ -724,7 +727,7 @@ function runS06Icon() {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [v2.8.0] Task 128 — runS07Icon — עמודה M — S07 סיווג AI
+// [v2.8.0] Task 128 — runS07Icon — עמודה M — S07 זהות וסיווג
 // switchView + originalRow/_restoreActiveRowAfterSwitch (Task 83) הוסרו —
 // אין יותר switchView כאן שדורס activeRow. _removeActiveFilter תמיד.
 // הפעלת פילטר classify עצמו עברה ל"הרחב" (עמודה M + COLUMN_TO_VIEWKEY)
@@ -736,7 +739,7 @@ function runS07Icon() {
     const sheet  = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIEW_SHEET_NAME);
     _removeActiveFilter(sheet);
     const choice = ui.alert(
-      "S07 — סיווג AI",
+      "S07 — זהות וסיווג",
       "בחר מצב הרצה:\n\n" +
       "כן  — הרץ על השורה הנוכחית בלבד\n" +
       "לא  — הרץ אצווה על כל הגיליון\n" +
@@ -776,16 +779,27 @@ function runS08ViewIcon() {
     const ui     = SpreadsheetApp.getUi();
     const sheet  = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIEW_SHEET_NAME);
     _removeActiveFilter(sheet);
-    const confirm = ui.alert(
-      "S08 — אימות ידני",
-      "בוטל כל פילטר פעיל בגיליון.\nהאם לפתוח את מסך הבקרה?",
-      ui.ButtonSet.YES_NO
+    // [Task #293 — שלב ד] "לא" = אצוות שער הכפולים (מ4); "כן" = כמו קודם, ובשורה חדשה "עבר סיווג" — השער עליה
+    const choice = ui.alert(
+      "S08 — כפולים ותור Claude",
+      "בוטל כל פילטר פעיל בגיליון.\n\n" +
+      "כן  — השורה הנוכחית: חלון האימות (בשורה חדשה במצב \"עבר סיווג\" — בדיקת כפולים)\n" +
+      "לא  — בדיקת כפולים לכל השורות החדשות במצב \"עבר סיווג\"\n" +
+      "ביטול — חזור",
+      ui.ButtonSet.YES_NO_CANCEL
     );
-    if (confirm === ui.Button.YES) {
+    if (choice === ui.Button.YES) {
       if (typeof showMainSidebar === "function") {
         showMainSidebar();
       } else {
         ui.alert("שגיאה", "הפונקציה showMainSidebar לא נמצאה.", ui.ButtonSet.OK);
+      }
+    } else if (choice === ui.Button.NO) {
+      if (typeof _s08_gateBatch === "function") {
+        SpreadsheetApp.getActiveSpreadsheet().toast("בודק כפולים...", "S08 — שער כפולים", 3);
+        _s08_gateBatch();
+      } else {
+        ui.alert("שגיאה", "הפונקציה _s08_gateBatch לא נמצאה.", ui.ButtonSet.OK);
       }
     }
   } catch (e) {
@@ -818,8 +832,8 @@ function runS09ViewIcon() {
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIEW_SHEET_NAME);
     _removeActiveFilter(sheet);
     const confirm = ui.alert(
-      "S09 — חילוץ אירועים רפואיים",
-      "בוטל כל פילטר פעיל בגיליון.\nהאם להריץ חילוץ עכשיו?",
+      "S09 — חילוץ ליומן",
+      "בוטל כל פילטר פעיל בגיליון.\n" + _sheetAction_scopeText(sheet, "כל המסמכים במצב \"מאושר\"") + "\n\nהאם להריץ חילוץ עכשיו?",
       ui.ButtonSet.YES_NO
     );
     if (confirm === ui.Button.YES) {
@@ -847,7 +861,7 @@ function runS09ViewIcon() {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// runS10ViewIcon — עמודה P — S10 אימות אירועים (ניהול_מיילים)
+// runS10ViewIcon — עמודה P — S10 שערי יומן ותור Claude (ניהול_מיילים)
 // [v2.7.0] הוסר מ-ICON_MAP — לא מחובר יותר לאייקון בגליון. נשארה
 // פונקציונלית כקוד מת ליתר ביטחון.
 // ══════════════════════════════════════════════════════════════════
@@ -857,7 +871,7 @@ function runS10ViewIcon() {
     const ui      = SpreadsheetApp.getUi();
     switchView("s10");
     const confirm = ui.alert(
-      "S10 — אימות אירועים",
+      "S10 — שערי יומן ותור Claude",
       "עברת למבט אימות אירועים.\nהאם לפתוח את מסך האימות?",
       ui.ButtonSet.YES_NO
     );
@@ -874,7 +888,7 @@ function runS10ViewIcon() {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [v2.8.0] Task 128 — runQAView — עמודה Q(17) — S11 QA
+// [v2.8.0] Task 128 — runQAView — S11 בקרת סטטוסים
 // [v2.3.0] הוזז מעמודה U(21) לעמודה Q(17)
 // [v2.4.0] QA לא מפעיל פילטר שורות — עובד על כל הגליון
 // [v2.8.0] נוסף _removeActiveFilter — ליתר ביטחון, עקבי עם שאר 11
@@ -1187,7 +1201,7 @@ function runS10ViewIconEvents() {
     const ui      = SpreadsheetApp.getUi();
     const sheet   = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
     const confirm = ui.alert(
-      "S10 — אימות אירועים",
+      "S10 — שערי יומן ותור Claude",
       "גליון: " + sheet.getName() + "\n" +
       "האם לפתוח את מסך האימות?",
       ui.ButtonSet.YES_NO
@@ -1215,9 +1229,10 @@ function runS13ViewIconEvents() {
     const ui      = SpreadsheetApp.getUi();
     const sheet   = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
     const confirm = ui.alert(
-      "S13 — חילוץ לגליונות יעד",
+      "S13 — פיצול ליעדים",
       "גליון: " + sheet.getName() + "\n" +
-      "האם להריץ חילוץ שורות מאומתות לגליונות היעד לפי Routing_Category?",
+      _sheetAction_scopeText(sheet, "כל המסמכים שממתינים ביומן") + "\n\n" +
+      "כן — להריץ | לא — לבטל",
       ui.ButtonSet.YES_NO
     );
     if (confirm === ui.Button.YES) {
@@ -1245,7 +1260,7 @@ function runS14ViewIconEvents() {
     const ui      = SpreadsheetApp.getUi();
     const sheet   = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
     const confirm = ui.alert(
-      "S14 — בדיקת כפילויות",
+      "S14 — חזרות בין מסמכים",
       "גליון: " + sheet.getName() + "\n" +
       "האם לסרוק את כל השורות ולסמן כפילויות (Event_Date/Medical_System/Issuer/Routing_Category/Summary)?",
       ui.ButtonSet.YES_NO
@@ -1302,8 +1317,11 @@ function refreshMedicalEventsRows() {
     }
     const numRows = lastRow - firstDataRow + 1;
 
-    // (1) מיון: F → C → A
-    sheet.getRange(firstDataRow, 1, numRows, 12).sort([
+    // [Task #293] הפניות הכפילות (J/K) שומרות מספר שורה — נקראות לפני המיון ומעודכנות אחריו
+    const refs = _refreshEvents_readRefs(sheet, firstDataRow, numRows);
+
+    // (1) מיון: F → C → A. כל 13 העמודות (A-M) — הציטוט מהמסמך (M) חייב לזוז עם השורה שלו
+    sheet.getRange(firstDataRow, 1, numRows, 13).sort([
       { column: 6, ascending: true },
       { column: 3, ascending: true },
       { column: 1, ascending: true }
@@ -1340,6 +1358,7 @@ function refreshMedicalEventsRows() {
     });
 
     sheet.getRange(firstDataRow, 7, numRows, 1).setValues(newSCol);
+    _refreshEvents_writeRefs(sheet, firstDataRow, numRows, refs);
 
     return { sorted: numRows, updated: updated, notFound: notFound };
 
@@ -1347,6 +1366,48 @@ function refreshMedicalEventsRows() {
     Logger.log("[ViewEngine] שגיאה ב-refreshMedicalEventsRows: " + e.toString());
     return { error: e.message };
   }
+}
+
+// [Task #293 / #234] הפניות "כפול מאושר — שורה N" לאורך המיון. לפני: לכל שורה מסומנת — תוכן השורה שלה ותוכן
+// שורת היעד. אחרי: איתור שתיהן לפי התוכן וכתיבת המספר החדש. הפניה שהיעד שלה לא נמצא — נשארת כמו שהייתה.
+function _refreshEvents_rowKeys(sheet, firstDataRow, numRows) {
+  return sheet.getRange(firstDataRow, 1, numRows, 13).getDisplayValues().map(function(r) {
+    return JSON.stringify([r[0], r[1], r[2], r[3], r[4], r[5], r[7], r[8], r[11], r[12]]); // בלי G, J, K
+  });
+}
+
+function _refreshEvents_readRefs(sheet, firstDataRow, numRows) {
+  const marks = sheet.getRange(firstDataRow, 10, numRows, 2).getDisplayValues();
+  if (!marks.some(function(m) { return m[0] || m[1]; })) return [];
+  const keys = _refreshEvents_rowKeys(sheet, firstDataRow, numRows);
+  const refs = [];
+  marks.forEach(function(m, i) {
+    const t = Number(m[1]) - firstDataRow;
+    if (/^כפול מאושר — שורה \d+$/.test(m[0]) && keys[t] !== undefined) {
+      refs.push({ self: keys[i], j: m[0], target: keys[t] });
+    }
+  });
+  return refs;
+}
+
+function _refreshEvents_writeRefs(sheet, firstDataRow, numRows, refs) {
+  if (!refs.length) return;
+  const keys  = _refreshEvents_rowKeys(sheet, firstDataRow, numRows);
+  const range = sheet.getRange(firstDataRow, 10, numRows, 2);
+  const marks = range.getValues();
+  const used  = {};
+  refs.forEach(function(ref) {
+    let self = -1, target = -1;
+    keys.forEach(function(k, i) {
+      if (self === -1 && !used[i] && k === ref.self && String(marks[i][0]) === ref.j) self = i;
+    });
+    if (self === -1) return;
+    used[self] = true;
+    keys.forEach(function(k, i) { if (target === -1 && i !== self && k === ref.target) target = i; });
+    if (target === -1) return;
+    marks[self] = ["כפול מאושר — שורה " + (target + firstDataRow), target + firstDataRow];
+  });
+  range.setValues(marks);
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -2348,7 +2409,7 @@ const SHEET_ICON_ROW            = 2;
 const SHEET_ICON_LABEL_ROW      = 3;
 const SHEET_ICON_MIN_ROW_HEIGHT = 45;
 const SHEET_ICON_GROUPS         = ["א1", "א2", "ב1"];
-const SHEET_STRUCTURE_TRIAL_SHEET = "בדיקות_דם";
+const SHEET_STRUCTURE_TRIAL_SHEET = "ניהול_מיילים";
 
 // קבצים בתיקיית אייקוני_מערכת (1LMQWPaoXisYz8OoeeUee5lW1qNJqrP-K)
 const SHEET_ICON_FILES = {
@@ -2357,7 +2418,7 @@ const SHEET_ICON_FILES = {
   refresh:      "1tI6mulUbssLeMH06jNv4Xs6hE-g_6kry",  // refresh_tasks.png
   verify:       "1YZcEifvHAsBtstAFdtVtqNTODpxuXCkM",  // verifyMedicalData.png
   qa:           "1hw2sA4t4H5-OR0k8crG7wuI5Pkh0-_3G",  // runQAView.png
-  expand:       "1UAfAw8B3zGxTM8YoiSNpMTK8qP9FXHS2",  // runExpandView.png
+  refreshView:  "1wE5IQBiguTtJmNK6PRDpl6M0s0l6nX2k",  // RefreshTaskManager.png — "רענן תצוגה" (החליף את runExpandView.png)
   gmail:        "18nmNMbOSqJRr3eDHOvrhFJ_owXYcwKlV",  // runGmailView.png
   whatsapp:     "1F9_oDyMLHNbgB92NlSx_WTObxuUfYpsD",  // whatsapp.png
   drive:        "1Dka9DOf2ssie28L0oJzkB2YIa95gZRR-",  // runDriveView.png
@@ -2388,18 +2449,18 @@ const SHEET_ICON_CATALOG = {
   REFRESH:       { script: "runRefreshIcon",              file: "refresh",      label: "[ רענן ]",                bg: "#78909C", fg: "#ffffff" },
   VERIFY:        { script: "runVerifyIcon",               file: "verify",       label: "[ אימות ]",               bg: "#7E57C2", fg: "#ffffff" },
   QA:            { script: "runQAIcon",                   file: "qa",           label: "[ QA ]",                  bg: "#43A047", fg: "#ffffff" },
-  EXPAND:        { script: "runExpandView",               file: "expand",       label: "[ ↔ הרחב ]",              bg: "#78909C", fg: "#ffffff" },
+  EXPAND:        { script: "runExpandView",               file: "refreshView",  label: "[ רענן תצוגה ]",          bg: "#78909C", fg: "#ffffff" },
   GMAIL:         { script: "runGmailIcon",                file: "gmail",        label: "[ S03 Gmail ]",           bg: "#4CAF50", fg: "#ffffff" },
   WHATSAPP:      { script: "runWhatsAppIcon",             file: "whatsapp",     label: "[ S03 WhatsApp ]",        bg: "#25D366", fg: "#ffffff" },
   DRIVE:         { script: "runDriveIcon",                file: "drive",        label: "[ S04 Drive ]",           bg: "#4CAF50", fg: "#ffffff" },
-  S05:           { script: "runS05Icon",                  file: "metadata",     label: "[ S05 מטא-דאטה ]",        bg: "#FF9800", fg: "#ffffff" },
-  S06:           { script: "runS06Icon",                  file: "convert",      label: "[ S06 המרת TXT ]",        bg: "#FF9800", fg: "#ffffff" },
-  S07:           { script: "runS07Icon",                  file: "classify",     label: "[ S07 סיווג AI ]",        bg: "#7E57C2", fg: "#ffffff" },
-  S08:           { script: "runS08ViewIcon",              file: "s08",          label: "[ S08 אימות ידני ]",      bg: "#7E57C2", fg: "#ffffff" },
-  S09:           { script: "runS09ViewIcon",              file: "extract",      label: "[ S09 חילוץ ]",           bg: "#7E57C2", fg: "#ffffff" },
+  S05:           { script: "runS05Icon",                  file: "metadata",     label: "[ S05 לוגו וקריאות ]",        bg: "#FF9800", fg: "#ffffff" },
+  S06:           { script: "runS06Icon",                  file: "convert",      label: "[ S06 מתאם קלט ]",        bg: "#FF9800", fg: "#ffffff" },
+  S07:           { script: "runS07Icon",                  file: "classify",     label: "[ S07 זהות וסיווג ]",        bg: "#7E57C2", fg: "#ffffff" },
+  S08:           { script: "runS08ViewIcon",              file: "s08",          label: "[ S08 כפולים ותור Claude ]",      bg: "#7E57C2", fg: "#ffffff" },
+  S09:           { script: "runS09ViewIcon",              file: "extract",      label: "[ S09 חילוץ ליומן ]",           bg: "#7E57C2", fg: "#ffffff" },
   S12:           { script: "runArchiveView",              file: "archive",      label: "[ S12 ארכיון ]",          bg: "#F44336", fg: "#ffffff" },
   INFOGRAPHIC:   { script: "runInfographicAppIconEvents", file: "infographic",  label: "[ אינפוגרפיקה ]",         bg: "#00ACC1", fg: "#ffffff" },
-  S13:           { script: "runS13ViewIconEvents",        file: "s13",          label: "[ S13 חילוץ ]",           bg: "#00ACC1", fg: "#ffffff" },
+  S13:           { script: "runS13ViewIconEvents",        file: "s13",          label: "[ S13 פיצול ליעדים ]",           bg: "#00ACC1", fg: "#ffffff" },
   S15_ENRICH:    { script: "runS15EnrichIcon",            file: "enrich",       label: "[ S15 העשרה ]",           bg: "#FFA000", fg: "#ffffff" },
   SORT_ISSUER:   { script: "runSortLearningExamplesIcon", file: "refresh",      label: "[ מיין לפי מנפיק ]",      bg: "#00FFFF", fg: "#000000" },
   TASK_PRIORITY: { script: "task_ChangePriority",         file: "priority",     label: "[ תעדף משימות ]",         bg: "#00FFFF", fg: "#000000" },
@@ -2427,8 +2488,10 @@ const SHEET_ICON_LEGACY_SCRIPTS = [
 
 // מפת ההצבה — col = עמודה (1 = A). label/bg/fg בהצבה גוברים על הקטלוג.
 // row3Base — צבע רקע לתא בשורה 3 שממנו נוקתה תווית ישנה. noLabels — לא נוגעים בשורה 3.
+// colWidths — רוחב עמודות מקובעות (כדי שיישאר מקום לגלילה). iconNotes — הערת הריחוף בשורת האייקונים = שם האייקון.
 const SHEET_ICON_PLACEMENT = {
-  "ניהול_מיילים": { row3Base: "#37474F", icons: [
+  "ניהול_מיילים": { row3Base: "#37474F", iconNotes: true,
+    colWidths: { 1: 100, 2: 115, 3: 95, 4: 90, 5: 190, 6: 100, 7: 100 }, icons: [
     { col: 1,  icon: "EXPAND" },
     { col: 2,  icon: "WHATSAPP" },
     { col: 3,  icon: "GMAIL" },
@@ -2438,15 +2501,15 @@ const SHEET_ICON_PLACEMENT = {
     { col: 14, icon: "S07" },
     { col: 15, icon: "S08" },
     { col: 17, icon: "S09" },
-    { col: 18, icon: "QA", label: "[ S11 QA ]", bg: "#29B6F6" },
+    { col: 18, icon: "QA", label: "[ S11 בקרת סטטוסים ]", bg: "#29B6F6" },
     { col: 19, icon: "S12" },
     { col: 20, icon: "S01" },
     { col: 21, icon: "S02" }
   ]},
   "יומן_אירועים_רפואי": { row3Base: "#CFE2F3", icons: [
     { col: 1, icon: "REFRESH", label: "[ רענן שורות ]" },
-    { col: 3, icon: "VERIFY",  label: "[ S10 אימות ]" },
-    { col: 4, icon: "QA",      label: "[ S14 QA ]" },
+    { col: 3, icon: "VERIFY",  label: "[ S10 שערי יומן ותור Claude ]" },
+    { col: 4, icon: "QA",      label: "[ S14 חזרות בין מסמכים ]" },
     { col: 5, icon: "INFOGRAPHIC" },
     { col: 6, icon: "S13" },
     { col: 7, icon: "S01" },
@@ -2696,6 +2759,9 @@ function setupSheetStructure(sheetName, blobCache) {
 
     // 2. קיבוע שורות ועמודות לפי SHEET_CONFIG
     sheet.setFrozenRows(cfg.FROZEN_ROWS);
+    Object.keys(placement.colWidths || {}).forEach(function(c) {
+      sheet.setColumnWidth(Number(c), placement.colWidths[c]);
+    });
     sheet.setFrozenColumns(cfg.FROZEN_COLS || 0);
 
     // 3. גובה שורת האייקונים
@@ -2755,6 +2821,15 @@ function setupSheetStructure(sheetName, blobCache) {
         Logger.log(tag + "❌ " + p.icon + " בעמודה " + p.col + " — " + err.message);
       }
     });
+
+    // 6. הערות ריחוף — הישנות (שמות ועמודות קודמים) נמחקות, ולכל אייקון נכתב שמו
+    if (placement.iconNotes) {
+      sheet.getRange(SHEET_ICON_ROW, 1, 1, sheet.getLastColumn()).clearNote();
+      placement.icons.forEach(function(p) {
+        const label = p.label || (SHEET_ICON_CATALOG[p.icon] || {}).label || "";
+        sheet.getRange(SHEET_ICON_ROW, p.col).setNote(label.replace(/[\[\]]/g, "").trim());
+      });
+    }
     SpreadsheetApp.flush();
 
     Logger.log(tag + "✅ הוצבו " + placed + "/" + placement.icons.length +
@@ -2773,6 +2848,36 @@ function _sheetStructure_ownedScripts() {
   Object.keys(SHEET_ICON_CATALOG).forEach(function(k) { owned[SHEET_ICON_CATALOG[k].script] = true; });
   SHEET_ICON_LEGACY_SCRIPTS.forEach(function(s) { owned[s] = true; });
   return owned;
+}
+
+// [Task #257] עדכון התוויות בשורה 3 בלבד, לפי SHEET_ICON_PLACEMENT — בלי למחוק ולהציב אייקונים. הרצה מהעורך, בטוחה
+// להרצה חוזרת.
+function updateSheetIconLabels() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let changed = 0;
+  Object.keys(SHEET_ICON_PLACEMENT).forEach(function(name) {
+    const placement = SHEET_ICON_PLACEMENT[name];
+    const sheet     = ss.getSheetByName(name);
+    if (!sheet) { Logger.log("[Labels] ❌ " + name + " — הגליון לא נמצא"); return; }
+    placement.icons.forEach(function(p) {
+      if (placement.noLabels && !p.forceLabel) return;
+      const label = p.label || SHEET_ICON_CATALOG[p.icon].label;
+      const cell  = sheet.getRange(SHEET_ICON_LABEL_ROW, p.col);
+      const old   = String(cell.getValue() || "");
+      if (old === label) return;
+      cell.setValue(label);
+      changed++;
+      Logger.log("[Labels] " + name + " " + cell.getA1Notation() + ": " + (old || "(ריק)") + " ← " + label);
+    });
+  });
+  Logger.log("[Labels] ✅ הסתיים — עודכנו " + changed + " תוויות");
+}
+
+// מה ירוץ לפי מיקום הסמן: שורת נתונים = המסמך של השורה; שורות 1-4 = אצווה (S09, S13)
+function _sheetAction_scopeText(sheet, batchText) {
+  const row   = sheet.getActiveCell().getRow();
+  const first = SHEET_CONFIG[sheet.getName()].FIRST_DATA_ROW;
+  return row >= first ? "ירוץ: המסמך של שורה " + row + " בלבד." : "⚠️ ירוץ: אצווה — " + batchText + ".";
 }
 
 // ── אייקונים משותפים לפי סוג פעולה — מזהים את הגליון הפעיל ─────────
