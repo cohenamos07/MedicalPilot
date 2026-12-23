@@ -1,23 +1,23 @@
 /**
  * MedicalPilot — S06_ConvertTXT.gs
- * @version 1.8.0 | @updated 20/12/2026 21:15 | @service S06
+ * @version 1.9.0 | @updated 23/12/2026 21:58 | @service S06
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S06_ConvertTXT.gs
- * @description המרת קבצים לפורמט TXT מובנה — 6 מסלולים לפי סוג קובץ.
+ * @description מתאם קלט (שער מ1א) — המרה חינמית לטקסט של שורות "ממתין להמרה ל-TXT", שורה פעילה או אצווה עד
+ *              מגבלת הזמן (_s06_adapterActiveRow / _s06_adapterBatch); קישור הקובץ נכתב ל-X, ספק ← תור Claude.
+ *              מסלול ישן (_processRow / _processBatch, המרה ב-Gemini) — קוד מת עד סוף הפיתוח:
  *              PDF→Visual, DOCX→Direct, GDoc→Doc, IMG→Image, TXT→Text, Sheet→Sheet.
  *              כותב לעמודות M, O, P, Q, S, T, X. שומר קובץ TXT בתיקיית Converted_TXT.
- *              מופעל מהתפריט (שורה / עמודה M לאצווה) ומטריגר לילי.
- *              [Task #293] מתאם קלט (שער מ1א) — המרה חינמית של גוגל לכל סוגי הקבצים, בלי בינה מלאכותית
+ *              מופעל מהאייקון (שורה / אצווה). הטריגר הלילי מנוטרל.
+ *              המתאם — המרה חינמית של גוגל לכל סוגי הקבצים, בלי בינה מלאכותית
  *              (_s06_freeConvert): PDF/תמונה — זיהוי תווים בעברית; Word/Excel — עותק זמני שמועבר לאשפה; מסמך
  *              גוגל/גליון/טקסט — קריאה ישירה. קובץ טקסט: 4 שורות הכותרת במבנה הקיים ("לא זוהה" + מורכבות בקוד)
  *              ואחריהן הטקסט המלא לפי שורות. בדיקת טקסט משובש (_s06_textQuality, סף GARBLE_RATIO 10%).
- *              מצב בדיקה — לא כותב לגליון ולא מחובר לזרימה (חיבור — שלב ד).
  * @impacts     ניהול_מיילים: כותב לעמודות M(13), O(15), P(16), Q(17), S(19), T(20), X(24), U(21).
  *              תלויות: GEMINI_API_KEY, מנהל_משאבים, Drive API, גליון ניהול_מיילים.
- *              [Task #293] מתאם הקלט: Drive API (עותקים זמניים לאשפה), DocumentApp, SpreadsheetApp,
- *              S05_MetaExtract.gs (_s05_systemType); _s06_saveTxt כותב לתיקייה שמתקבלת בלבד.
- * @callers     runS06Icon (ViewEngine עמודה K) | Menu_LAB | Menu_PROD
- *              nightlyConvertBatch (S_Scheduler — טריגר לילי)
- *              מתאם הקלט — QA_Tests.gs (qa293P_run, qa293P_quality, qa293Q) בלבד, עד שלב ד
+ *              מתאם הקלט: Drive API (עותקים זמניים לאשפה), DocumentApp, SpreadsheetApp,
+ *              S05_MetaExtract.gs (_s05_systemType); _s06_saveTxt כותב לתיקיית Converted_TXT.
+ * @callers     runS06Icon (ViewEngine.gs, אייקון "S06 מתאם קלט" בעמודה M בניהול_מיילים): שורה — run_MedicalPilot_V2_6_2,
+ *              אצווה — nightlyConvertBatch. _s06_textQuality — גם S07-S09; _s06_freeConvert — גם S08 (שער הכפולים)
  * @functions   run_MedicalPilot_V2_6_2, _processBatch, _processRow,
  *              execute_Visual_Path, execute_Direct_Path, execute_Doc_Path,
  *              execute_Image_Path, execute_Text_Path, execute_Sheet_Path,
@@ -26,8 +26,10 @@
  *              _extractDriveId_TxtCheck, _writeTxtCheckResults
  *              _callGemini, _safeParseJson, _writeError, _clearErrors
  *              _visualPathFallbackFreeText_S06
- *              S06_ADAPTER (קבוע), _s06_freeConvert, _s06_textQuality, _s06_sheetToText, _s06_buildTxt, _s06_saveTxt
- * @changes     [v1.8.0] Task #293 — מתאם קלט: המרה חינמית של גוגל + בדיקת טקסט משובש (מצב בדיקה, לא מחובר לזרימה)
+ *              S06_ADAPTER (קבוע), _s06_freeConvert, _s06_textQuality, _s06_sheetToText, _s06_buildTxt, _s06_saveTxt,
+ *              S06_RUN (קבוע), _s06_adapterPlan, _s06_txtFolder, _s06_adapterRow, _s06_adapterBatch, _s06_adapterActiveRow,
+ *              s06_diagnostics_ErrorCodeSummary
+ * @changes     [v1.9.0] Task #293 — מתאם הקלט מחובר לייצור במקום ההמרה ב-Gemini
  */
 // ══════════════════════════════════════════════════════════════════
 // פונקציית ליבה — קריאת Gemini דרך מנהל מחלצים
@@ -116,33 +118,23 @@ function _clearErrors(sheet, row) {
 // ══════════════════════════════════════════════════════════════════
 
 function run_MedicalPilot_V2_6_2() {
+  // [Task #293 — שלב ד] מופנה למתאם הקלט (המרה חינמית, בלי בינה מלאכותית). בחירת עמודה M = אצווה;
+  // אחרת — השורה הפעילה. המסלול הישן (_processRow / _processBatch) נשאר כקוד מת עד סוף הפיתוח.
   const sheet       = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("ניהול_מיילים");
   const firstRow    = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
   const activeRange = sheet.getActiveRange();
   const activeRow   = sheet.getActiveCell().getRow();
   const activeCol   = sheet.getActiveCell().getColumn();
 
-  if (activeRange.getNumColumns() >= sheet.getMaxColumns()) {
-    if (activeRow < firstRow) {
-      SpreadsheetApp.getUi().alert("⚠️ שורה מוגנת (1-" + (firstRow - 1) + ") — לא ניתן לעבד.");
-      return;
-    }
-    _clearErrors(sheet, activeRow);
-    _processRow(sheet, activeRow);
+  if (activeCol === 13 && activeRange.getNumColumns() < sheet.getMaxColumns()) {
+    _s06_adapterBatch();
     return;
   }
-
-  if (activeCol === 13) {
-    _processBatch(sheet, 3);
-    return;
-  }
-
   if (activeRow < firstRow) {
     SpreadsheetApp.getUi().alert("⚠️ שורה מוגנת (1-" + (firstRow - 1) + ") — לא ניתן לעבד.");
     return;
   }
-  _clearErrors(sheet, activeRow);
-  _processRow(sheet, activeRow);
+  _s06_adapterActiveRow(sheet, activeRow);
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -669,52 +661,9 @@ function finalize_And_Save_To_Drive(row, sourceFile, data, sysType, size, sheet)
 // ══════════════════════════════════════════════════════════════════
 
 function nightlyConvertBatch() {
-  const now  = new Date();
-  const hour = now.getHours();
-  const min  = now.getMinutes();
-  const time = hour * 60 + min;
-
-  const start = 0 * 60 + 30;
-  const end   = 7 * 60 + 30;
-
-  if (time < start || time > end) {
-    Logger.log("מחוץ לחלון הזמן — " + hour + ":" + min + " — דולג");
-    return;
-  }
-
-  Logger.log("=== nightlyConvertBatch התחיל — " + hour + ":" + min + " ===");
-
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("ניהול_מיילים");
-  if (!sheet) { Logger.log("גליון לא נמצא"); return; }
-
-  const firstRow = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
-  const lastRow  = sheet.getLastRow();
-  let processed  = 0;
-
-  for (let i = firstRow; i <= lastRow && processed < 2; i++) {
-    const fileId = sheet.getRange(i, 1).getValue();
-    if (!fileId) continue;
-
-    const existingLink = sheet.getRange(i, 24).getValue();
-    if (existingLink && existingLink.toString().trim() !== "") continue;
-
-    const errorCode = sheet.getRange(i, 19).getValue();
-    if (errorCode) {
-      sheet.getRange(i, 19).clearContent();
-      sheet.getRange(i, 20).clearContent();
-    }
-
-    try {
-      _processRow(sheet, i);
-      processed++;
-      SpreadsheetApp.flush();
-      Utilities.sleep(8000);
-    } catch (e) {
-      Logger.log("שגיאה שורה " + i + ": " + e.message);
-    }
-  }
-
-  Logger.log("=== הושלמו " + processed + " שורות ===");
+  // [Task #293 — שלב ד] מופנה לאצוות מתאם הקלט (שורות "ממתין להמרה ל-TXT" בלבד). הטריגר הלילי מנוטרל;
+  // עיבוד לילה לצנרת החדשה — רכיב נפרד בשלב ד. האייקון של S06 ("לא" = אצווה) קורא לפונקציה הזו.
+  _s06_adapterBatch();
 }
 
 function createNightlyTrigger() {
@@ -1059,4 +1008,125 @@ function _s06_saveTxt(folder, sourceName, content) {
   const baseName  = String(sourceName || "file").replace(/\.[^/.]+$/, "");
   const timeStamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "HHmm");
   return folder.createFile(baseName + "_" + timeStamp + ".txt", content, MimeType.PLAIN_TEXT);
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293 — שלב ד] מתאם הקלט (שער מ1א) בייצור — מריץ לשורות במצב "ממתין להמרה ל-TXT" (אחרי שער מ1).
+// המרה חינמית (_s06_freeConvert) → קובץ טקסט בתיקיית Converted_TXT → קישור בעמודה X → M לפי מודל הסטטוסים:
+//   הצלחה → "הומר ל-TXT" | טקסט משובש → "ממתין ל-Claude" (S="GARBLED", הקובץ נשמר לעיון) |
+//   סוג לא נתמך → "לא נתמך" | כשל המרה → "ממתין ל-Claude" (S="CONVERT").
+// נקודות הכניסה run_MedicalPilot_V2_6_2 ו-nightlyConvertBatch מופנות לכאן; המסלול הישן (_processRow /
+// _processBatch — המרה בבינה מלאכותית) נשאר כקוד מת עד סוף הפיתוח.
+// ══════════════════════════════════════════════════════════════════
+const S06_RUN = {
+  STATUS_IN:  "ממתין להמרה ל-TXT",
+  TXT_FOLDER: "Converted_TXT",
+  MAX_MS:     270000
+};
+
+// תוכנית כתיבה לפי תוצאת ההמרה — פונקציה טהורה. t: undefined = לא לגעת בעמודה T (הערות שער מ1 נשמרות)
+function _s06_adapterPlan(conv) {
+  const plan = { m: "", o: conv.fileType || "", p: conv.sizeFormatted || "", q: conv.complexity || "", s: "", t: undefined, save: false };
+  if (conv.error) {
+    if (conv.error.indexOf("UNSUPPORTED") === 0) {
+      plan.m = "לא נתמך";
+      plan.s = "UNSUPPORTED";
+    } else {
+      plan.m = "ממתין ל-Claude";
+      plan.s = "CONVERT";
+    }
+    plan.t = "המרה חינמית נכשלה: " + conv.error.substring(0, 150);
+    return plan;
+  }
+  plan.save = true;
+  if (conv.garbled) {
+    plan.m = "ממתין ל-Claude";
+    plan.s = "GARBLED";
+    plan.t = "טקסט משובש — " + Math.round(conv.garbleRatio * 100) + "% מהמילים מערבבות ספרה ואות";
+  } else {
+    plan.m = "הומר ל-TXT";
+  }
+  return plan;
+}
+
+function _s06_txtFolder() {
+  const folders = DriveApp.getFoldersByName(S06_RUN.TXT_FOLDER);
+  return folders.hasNext() ? folders.next() : DriveApp.createFolder(S06_RUN.TXT_FOLDER);
+}
+
+// שורה אחת: המרה → שמירה → כתיבה. מחזיר { plan, conv }
+function _s06_adapterRow(sheet, row, folder) {
+  const fileId = (sheet.getRange(row, 1).getValue() || "").toString().trim();
+  const conv   = _s06_freeConvert(fileId);
+  const plan   = _s06_adapterPlan(conv);
+  if (plan.save) {
+    const txtFile = _s06_saveTxt(folder, conv.name, _s06_buildTxt(conv));
+    sheet.getRange(row, 24).setValue(txtFile.getUrl());
+  }
+  sheet.getRange(row, 15).setValue(plan.o);
+  sheet.getRange(row, 16).setValue(plan.p);
+  sheet.getRange(row, 17).setValue(plan.q);
+  sheet.getRange(row, 13).setValue(plan.m);
+  sheet.getRange(row, 19).setValue(plan.s);
+  if (plan.t !== undefined) sheet.getRange(row, 20).setValue(plan.t);
+  return { plan: plan, conv: conv };
+}
+
+// אצווה: כל השורות במצב "ממתין להמרה ל-TXT", עד מגבלת הזמן (הרצה חוזרת ממשיכה מהשורה הבאה)
+function _s06_adapterBatch() {
+  const t0 = Date.now();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName("ניהול_מיילים");
+  if (!sheet) return;
+  const firstRow = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
+  const lastRow  = sheet.getLastRow();
+  if (lastRow < firstRow) return;
+
+  const data = sheet.getRange(firstRow, 1, lastRow - firstRow + 1, 13).getValues();
+  const rows = [];
+  data.forEach(function (r, i) {
+    if ((r[0] || "").toString().trim() && (r[12] || "").toString().trim() === S06_RUN.STATUS_IN) rows.push(i + firstRow);
+  });
+  if (rows.length === 0) {
+    ss.toast("אין שורות במצב \"" + S06_RUN.STATUS_IN + "\"", "S06 — מתאם קלט", 5);
+    return;
+  }
+
+  const folder = _s06_txtFolder();
+  const counts = {};
+  let done = 0, stoppedAt = 0;
+  for (let k = 0; k < rows.length; k++) {
+    if (Date.now() - t0 > S06_RUN.MAX_MS) { stoppedAt = rows[k]; break; }
+    try {
+      const r = _s06_adapterRow(sheet, rows[k], folder);
+      counts[r.plan.m] = (counts[r.plan.m] || 0) + 1;
+      Logger.log("[S06] שורה " + rows[k] + " | " + r.plan.m + " | " + r.conv.method + " | " + r.conv.words + " מילים | " + r.conv.ms + "ms");
+    } catch (e) {
+      sheet.getRange(rows[k], 19).setValue("CONVERT");
+      sheet.getRange(rows[k], 20).setValue("שגיאת מתאם: " + e.message.substring(0, 150));
+      counts["שגיאה"] = (counts["שגיאה"] || 0) + 1;
+    }
+    done++;
+    SpreadsheetApp.flush();
+  }
+  const summary = Object.keys(counts).map(function (m) { return m + ": " + counts[m]; }).join(" | ");
+  Logger.log("[S06] מתאם קלט — עובדו " + done + " מתוך " + rows.length + " | " + summary +
+             (stoppedAt ? " | ⏸ נעצר לפני שורה " + stoppedAt + " — להריץ שוב" : ""));
+  ss.toast("עובדו " + done + " מתוך " + rows.length + (summary ? " | " + summary : "") +
+           (stoppedAt ? " | נעצר — להריץ שוב" : ""), "S06 — מתאם קלט", 8);
+}
+
+// שורה פעילה — רק שורה במצב "ממתין להמרה ל-TXT"
+function _s06_adapterActiveRow(sheet, row) {
+  const m = (sheet.getRange(row, 13).getValue() || "").toString().trim();
+  if (m !== S06_RUN.STATUS_IN) {
+    SpreadsheetApp.getUi().alert("S06 — מתאם קלט",
+      "שורה " + row + ": סטטוס M = \"" + (m || "ריק") + "\".\nS06 ממיר רק שורות במצב \"" + S06_RUN.STATUS_IN + "\" (אחרי S05).",
+      SpreadsheetApp.getUi().ButtonSet.OK);
+    return;
+  }
+  const r = _s06_adapterRow(sheet, row, _s06_txtFolder());
+  sheet.getRange(row, 13).activate();
+  SpreadsheetApp.getActiveSpreadsheet().toast("שורה " + row + ": " + r.plan.m + " (" + r.conv.method + ", " + r.conv.words + " מילים)",
+    "S06 — מתאם קלט", 6);
 }
