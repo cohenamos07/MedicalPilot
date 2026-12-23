@@ -1,30 +1,34 @@
 /**
  * MedicalPilot — S05_MetaExtract.gs
- * @version 2.7.0 | @updated 20/12/2026 21:15 | @service S05
+ * @version 2.8.0 | @updated 23/12/2026 21:58 | @service S05
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S05_MetaExtract.gs
- * @description חילוץ מטא-דאטה מקבצי Drive — סוג, גודל וסטטוס pipeline.
- *              [Task #293] שער מ1 — לוגו וקריאוּת (_s05_gateDecision): סוג קובץ, גודל, קריאוּת (קיים, לא ריק, לא
+ * @description שער מ1 של ניהול_מיילים (extractMetaData) — לכל שורה חדשה: סוג, גודל, החלטת השער וסטטוס pipeline.
+ *              שער מ1 — לוגו וקריאוּת (_s05_gateDecision): סוג קובץ, גודל, קריאוּת (קיים, לא ריק, לא
  *              פגום; הצפנת PDF — הערה בלבד), גדול מ-15MB, לוגו (ודאי / בספק; GIF = ודאי), כפול מדויק לפי טביעה.
- *              פונקציה טהורה במצב בדיקה — לא כותבת לגליון ולא מחוברת לזרימה (חיבור — שלב ד).
- * @impacts כותב לעמודות M(13), O(15), P(16), S(19), T(20).
+ *              _s05_planRow הופכת את ההחלטה לתוכנית כתיבה, _s05_applyPlan כותבת. לוגו ודאי — הקובץ לאשפה והשורה
+ *              נשארת כיומן מחיקות; כפול מדויק — מסומן למחיקה מבוקרת ב-S08, לא נמחק כאן.
+ * @impacts כותב לעמודות M(13), O(15), P(16), S(19), T(20); בלוגו / כפול מדויק גם R(18) ו-AA(27).
  *          דולג על שורות שכבר הומרו ויש להן TXT_URL (עמודה X).
  *          [v2.6.0] כותב רק לשורות שעדיין בשלב של S05 (M ריק / "ממתין להמרה ל-TXT" /
  *          "לא נתמך") — כל סטטוס מתקדם יותר נשאר כמו שהוא (S05_OWN_STATUSES).
- *          [v2.5.0] אינו כותב יותר לעמודה R (Duplicate_Flag) — ראה @changes.
  *          תלויות: Drive API, גליון ניהול_מיילים, COLUMN_MAP.gs.
- *          מופעל מהתפריט — אינו חלק מזרימת עיבוד אוטומטי.
- *          [Task #293] שער מ1: קריאה בלבד — Drive API (md5Checksum, imageMediaMetadata) ותוכן ה-PDF.
- * @callers Menu_PROD.gs, Menu_LAB.gs
- *          שער מ1 — QA_Tests.gs (qa293N) בלבד, עד שלב ד; _s05_systemType — גם S06 (מתאם הקלט)
+ *          מופעל מהאייקון — אינו חלק מזרימת עיבוד אוטומטי.
+ *          קריאה: Drive API (md5Checksum, imageMediaMetadata) ותוכן ה-PDF.
+ * @callers runS05Icon (ViewEngine.gs, אייקון "S05 לוגו וקריאות" בעמודה E בניהול_מיילים)
+ *          _s05_systemType — גם S06 (מתאם הקלט); _s05_bytesToLatin — גם S10 (שער י4)
  * @functions extractMetaData, extractMetaData_LAB, clearMetaData_LAB
  *            S05_OWN_STATUSES (קבוע)
- *            S05_GATE (קבוע), _s05_systemType, _s05_bytesToLatin, _s05_gateDecision
- * @changes [v2.7.0] Task #293 — שער מ1: לוגו, קריאוּת וכפול מדויק לפי טביעה (מצב בדיקה, לא מחובר לזרימה)
+ *            S05_GATE (קבוע), _s05_systemType, _s05_bytesToLatin, _s05_gateDecision,
+ *            _s05_knownHashes, _s05_md5, _s05_planRow, _s05_applyPlan
+ * @changes [v2.8.0] Task #293 — שער מ1 מחובר לייצור
  */
 // [Task #233] הסטטוסים שבתחום של S05 בלבד — S05 כותב לעמודה M רק אם הערך הנוכחי ביניהם
 const S05_OWN_STATUSES = ["", "ממתין להמרה ל-TXT", "לא נתמך"];
 
 function extractMetaData() {
+  // [Task #293 — שלב ד] שער מ1 בייצור: לכל שורה בשלב של S05 (S05_OWN_STATUSES) — החלטת השער
+  // (_s05_gateDecision) → תוכנית כתיבה (_s05_planRow) → כתיבה. לוגו ודאי — הקובץ לאשפה, השורה נשארת
+  // כיומן מחיקות; כפול מדויק — מסומן למחיקה מבוקרת ב-S08 (R "מאושר למחיקה"), לא נמחק כאן.
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName("ניהול_מיילים");
   if (!sheet) return;
@@ -33,85 +37,136 @@ function extractMetaData() {
   const lastRow = sheet.getLastRow();
   if (lastRow < firstRow) return;
 
-  const allData = sheet.getRange(firstRow, 1, lastRow - firstRow + 1, 26).getValues();
-  let processed = 0;
-  let skipped = 0;
-  let errors = 0;
-
+  const allData = sheet.getRange(firstRow, 1, lastRow - firstRow + 1, 27).getValues();
+  const candidates = [];
   for (let i = 0; i < allData.length; i++) {
+    const fileId   = (allData[i][0] || "").toString().trim();
+    const currentM = (allData[i][12] || "").toString().trim();
+    // [Task #233] S05 נוגע רק בשורות שעדיין בשלב שלו — כל סטטוס מתקדם יותר נשאר כמו שהוא
+    if (fileId && S05_OWN_STATUSES.indexOf(currentM) !== -1) candidates.push(i);
+  }
+  if (candidates.length === 0) {
+    ss.toast("אין שורות בשלב של S05 (M ריק / ממתין להמרה ל-TXT / לא נתמך)", "S05 — שער מ1", 5);
+    return;
+  }
+
+  const known = _s05_knownHashes(allData, candidates);
+  let processed = 0, errors = 0;
+  const counts = {};
+
+  candidates.forEach(function (i) {
     const rowNum = i + firstRow;
-    const fileId = allData[i][0];
-    if (!fileId) continue;
-
+    const fileId = (allData[i][0] || "").toString().trim();
     try {
-      const currentM = (allData[i][12] || "").toString().trim();
-      const linkX    = (allData[i][23] || "").toString().trim();
-
-      // [Task #233] S05 נוגע רק בשורות שעדיין בשלב שלו (ריק / ממתין להמרה / לא נתמך).
-      // כל סטטוס אחר ("הומר ל-TXT", "עבר סיווג", "מאושר", "חולץ ליומן אירועים רפואי",
-      // "מאושר למחיקה" וכו') — דילוג, כדי לא לדרוס שלב מתקדם יותר בשרשרת.
-      if (S05_OWN_STATUSES.indexOf(currentM) === -1) {
-        skipped++;
-        continue;
+      const gate = _s05_gateDecision(fileId, known.logo, known.file);
+      const plan = _s05_planRow(gate, (allData[i][23] || "").toString().trim(), allData, firstRow);
+      _s05_applyPlan(sheet, rowNum, plan);
+      if (gate.md5 && plan.m !== "לוגו — נמחק" && plan.m !== "כפול מדויק" && !known.file[gate.md5]) {
+        known.file[gate.md5] = { row: rowNum, fileId: fileId };
       }
-
-      const file     = DriveApp.getFileById(fileId);
-      const mimeType = file.getMimeType();
-      const sizeKB   = Math.round(file.getSize() / 1024);
-      const sizeFormatted = sizeKB + " KB";
-
-      let systemType = "לא נתמך";
-      const mime = mimeType.toLowerCase();
-
-      if (mime === "application/pdf") {
-        systemType = "SYSTEM_PDF";
-      } else if (mime === "image/jpeg" || mime === "image/png" || mime.includes("image/")) {
-        systemType = "SYSTEM_IMG";
-      } else if (mime === "application/vnd.google-apps.document") {
-        systemType = "SYSTEM_GDOC";
-      } else if (
-        mime === "application/vnd.google-apps.spreadsheet" ||
-        mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
-        mime === "application/vnd.ms-excel"
-      ) {
-        systemType = "SYSTEM_SHEET";
-      } else if (
-        mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
-        mime === "application/msword"
-      ) {
-        systemType = "SYSTEM_DOCX";
-      } else if (mime === "text/plain" || mime === "text/csv" || mime.includes("text/")) {
-        systemType = "SYSTEM_TXT";
-      }
-
-      let statusM = "";
-      if (linkX !== "") {
-        statusM = "הומר ל-TXT";
-      } else if (systemType === "לא נתמך") {
-        statusM = "לא נתמך";
-      } else {
-        statusM = "ממתין להמרה ל-TXT";
-      }
-
-      sheet.getRange(rowNum, 15).setValue(systemType);
-      sheet.getRange(rowNum, 16).setValue(sizeFormatted);
-      sheet.getRange(rowNum, 13).setValue(statusM);
-      sheet.getRange(rowNum, 19).clearContent();
-      sheet.getRange(rowNum, 20).clearContent();
+      counts[plan.m] = (counts[plan.m] || 0) + 1;
       processed++;
-
     } catch (e) {
       sheet.getRange(rowNum, 19).setValue("ACCESS");
       sheet.getRange(rowNum, 20).setValue("שגיאת גישה: " + e.message.substring(0, 80));
       errors++;
     }
-  }
+  });
 
   sheet.getRange(2, 13).activate();
-  ss.toast(
-    "עובדו: " + processed + " | דולגו: " + skipped + " | שגיאות: " + errors,
-    "S05 MetaExtract v2.5", 5
-  );
+  const summary = Object.keys(counts).map(function (k) { return k + ": " + counts[k]; }).join(" | ");
+  Logger.log("[S05] שער מ1 — עובדו: " + processed + " | שגיאות: " + errors + " | " + summary);
+  ss.toast("עובדו: " + processed + " | שגיאות: " + errors + (summary ? " | " + summary : ""), "S05 — שער מ1", 8);
+}
+
+// טביעות ידועות לשער מ1: לוגואים שכבר נמחקו (מעמודה T — "md5:...") וקבצים שכבר בגליון (כל שורה שאינה
+// מועמדת, אינה לוגו ואינה כפול מדויק). מחושב מחדש בכל הרצה — בלי עמודה נוספת (החלטת עמוס 21/12).
+function _s05_knownHashes(allData, candidates) {
+  const out = { logo: {}, file: {} };
+  const isCandidate = {};
+  candidates.forEach(function (i) { isCandidate[i] = true; });
+  for (let i = 0; i < allData.length; i++) {
+    const fileId = (allData[i][0] || "").toString().trim();
+    const m      = (allData[i][12] || "").toString().trim();
+    if (m === "לוגו — נמחק") {
+      const h = (allData[i][19] || "").toString().match(/md5:([0-9a-f]{32})/);
+      if (h) out.logo[h[1]] = true;
+      continue;
+    }
+    if (!fileId || isCandidate[i] || m === "כפול מדויק") continue;
+    const md5 = _s05_md5(fileId);
+    if (md5 && !out.file[md5]) out.file[md5] = { row: i + SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW, fileId: fileId };
+  }
+  return out;
+}
+
+function _s05_md5(fileId) {
+  try {
+    return Drive.Files.get(fileId).md5Checksum || "";
+  } catch (e) {
+    return "";
+  }
+}
+
+// תוכנית כתיבה לשורה לפי החלטת השער ומודל הסטטוסים (21/12/2026) — פונקציה טהורה, לא כותבת.
+// מחזיר { m, o, p, r, s, t, aa, trash } — undefined = לא לגעת בעמודה; "" = לנקות.
+function _s05_planRow(gate, linkX, allData, firstRow) {
+  const plan = { m: "", o: gate.fileType || "", p: gate.sizeFormatted || "", r: undefined, s: "", t: "", aa: undefined, trash: false };
+  const reasons = gate.reasons.join(" | ");
+  switch (gate.verdict) {
+    case "תקין":
+      plan.m = linkX ? "הומר ל-TXT" : "ממתין להמרה ל-TXT";
+      plan.t = reasons;  // הערות בלבד (גדול מ-15MB, הצפנת הרשאות)
+      break;
+    case "לא קריא":
+      if (gate.fileType === "לא נתמך") {
+        plan.m = "לא נתמך";
+        plan.s = "UNSUPPORTED";
+      } else {
+        plan.m = "ממתין ל-Claude";
+        plan.s = "UNREADABLE";
+      }
+      plan.t = reasons;
+      break;
+    case "לוגו ודאי":
+      plan.m = "לוגו — נמחק";
+      plan.r = "לוגו מאושר";
+      plan.s = "LOGO";
+      plan.t = reasons + (gate.md5 ? " | md5:" + gate.md5 : "");
+      plan.trash = true;
+      break;
+    case "לוגו בספק":
+      plan.m = "ממתין ל-Claude";
+      plan.r = "חשוד כלוגו";
+      plan.t = reasons;
+      break;
+    case "כפול מדויק": {
+      const src = allData[gate.duplicateOf - firstRow] || [];
+      plan.m  = "כפול מדויק";
+      plan.r  = "מאושר למחיקה — כפול מדויק של שורה " + gate.duplicateOf;
+      plan.aa = (src[0] || "").toString().trim();  // AA = File_ID של שורת המקור (המוסכמה של S08)
+      plan.t  = reasons;
+      break;
+    }
+    default:
+      plan.m = "ממתין ל-Claude";
+      plan.t = "החלטת שער לא מוכרת: " + gate.verdict + (reasons ? " | " + reasons : "");
+  }
+  return plan;
+}
+
+function _s05_applyPlan(sheet, rowNum, plan) {
+  if (plan.trash) {
+    const fileId = (sheet.getRange(rowNum, 1).getValue() || "").toString().trim();
+    DriveApp.getFileById(fileId).setTrashed(true);
+  }
+  sheet.getRange(rowNum, 15).setValue(plan.o);
+  sheet.getRange(rowNum, 16).setValue(plan.p);
+  sheet.getRange(rowNum, 13).setValue(plan.m);
+  if (plan.r !== undefined) sheet.getRange(rowNum, 18).setValue(plan.r);
+  sheet.getRange(rowNum, 19).setValue(plan.s);
+  sheet.getRange(rowNum, 20).setValue(plan.t);
+  if (plan.aa !== undefined) sheet.getRange(rowNum, 27).setValue(plan.aa);
 }
 
 function extractMetaData_LAB() {
