@@ -1,16 +1,18 @@
 /**
  * MedicalPilot — S08_Validate.gs
  * @file        S08_Validate.gs
- * @version 1.1.0 | @updated 20/12/2026 21:15 | @service S08
+ * @version 1.2.0 | @updated 23/12/2026 21:58 | @service S08
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S08_Validate.gs
- * @description אימות ידני ולמידה של מסמכים רפואיים — פותח Dialog לעריכה ואישור.
+ * @description שער מ4 (כפולים) לשורות "עבר סיווג", וחלון האימות: תור Claude (אישור / תיקון ערכים), למידה ומחיקה
+ *              מבוקרת. שורה תקינה ← "מאושר" (כניסה ל-S09); כפול / גרסה ← "ממתין ל-Claude".
  *              תלויות: S08_Sidebar.html, COLUMN_MAP.gs (SHEET_CONFIG), Drive API.
  *              COLUMN_MAP._medDate_normalizeDate (Task #178, v1.0.33).
- *              [Task #293] שער מ4 — כפולים לפי תוכן (_s08_contentDupGate): פונקציה טהורה במצב בדיקה, לא כותבת
- *              לגליון ולא מחוברת לזרימה (חיבור — שלב ד). וטו תאריך / מזהה שונה; מזהה נפוץ (כמו ת"ז) לא נחשב;
+ *              שער מ4 — כפולים לפי תוכן (_s08_contentDupGate, מופעל מ-_s08_gateRow): שורה או אצווה.
+ *              וטו תאריך / מזהה שונה; מזהה נפוץ (כמו ת"ז) לא נחשב;
  *              השוואת טקסטי מתאם הקלט (S06) לפי מספרים, מילים ורצף שורות → "כפול" או "גרסה".
- * @callers     runS08ViewIcon (ViewEngine עמודה N) | Menu_PROD
- *              _s08_contentDupGate — QA_Tests.gs (qa293Q_dups) בלבד, עד שלב ד
+ *              מסמך שיש לו אירועים ביומן — לא נמחק (_s08_eventCounts), גם במחיקה המרוכזת.
+ * @callers     runS08ViewIcon (ViewEngine.gs, אייקון "S08 כפולים ותור Claude" בעמודה O בניהול_מיילים) | S08_Sidebar.html
+ *              _s08_gateIdentity, _s08_eventCounts — גם S09
  * @functions   showMainSidebar, _s08_getRowData, s08_loadRowData,
  *              s08_loadRowByNumber, s08_highlightActiveRow,
  *              s08_findDuplicateInSheet, s08_findLearningDuplicate,
@@ -23,8 +25,12 @@
  *              s08_previewApprovedForDeletion, s08_cancelLogoEmptyFlag,
  *              s08_cancelCorruptedTextFlag, s08_confirmLogoEmptyFlag,
  *              s08_resetCorruptedTextForReconvert,
- *              S08_DUP (קבוע), _s08_identCommon, _s08_identInText, _s08_tokenSets, _s08_jaccard, _s08_contentDupGate
- * @changes     [v1.1.0] Task #293 — שער מ4: כפולים לפי תוכן (מצב בדיקה, לא מחובר לזרימה)
+ *              S08_DUP (קבוע), _s08_identCommon, _s08_identInText, _s08_tokenSets, _s08_jaccard, _s08_contentDupGate,
+ *              S08_RUN (קבוע), _s08_gateIdentity, _s08_isGateRow, _s08_identCommonInSheet, _s08_rowDate, _s08_rowIdentifier,
+ *              _s08_compareText, _s08_sameDateRows, _s08_dupPlan, _s08_dupCheck, _s08_gateRow, _s08_gateBatch,
+ *              _s08_gateActiveRow, _s08_isNewPathRow, _s08_formatDateForDisplay,
+ *              S08_QUEUE (קבוע), _s08_isQueueRow, _s08_validDate, _s08_queuePlan, s08_resolveQueue, _s08_eventCounts
+ * @changes     [v1.2.0] Task #293 (+ #306) — שער מ4 בייצור, תור Claude והגנת אירועים במחיקה
  */
 
 // ══════════════════════════════════════════════════════════════════
@@ -47,7 +53,14 @@ function showMainSidebar() {
     return;
   }
 
-  // [#293] שורה מהמסלול החדש (אין TXT, יש תעודת זהות ב-Z) — נפתחת בלי תנאי ה-TXT והסטטוס
+  // [Task #293 — שלב ד] שורה חדשה במצב "עבר סיווג" — עוד לא עברה את שער הכפולים (מ4): מריצים אותו במקום החלון
+  if (row >= SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW &&
+      _s08_isGateRow(sheet.getRange(row, 1, 1, 27).getValues()[0])) {
+    _s08_gateActiveRow(sheet, row);
+    return;
+  }
+
+  // [#293] שורה מהמסלול החדש (ראו _s08_isNewPathRow) — נפתחת בלי תנאי ה-TXT והסטטוס
   // של המסלול הישן. בחלון מותרים בה רק מחיקה וביטול חשד כפילות (החסימה בצד השרת).
   const isNewPath = _s08_isNewPathRow(sheet, row);
 
@@ -98,14 +111,15 @@ function showMainSidebar() {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [#293] זיהוי שורה מהמסלול החדש — אין קישור TXT (X ריק) ויש תעודת זהות (Z מלא).
-// שורות ישנות שקיבלו תעודת זהות (origin "S06_TXT") — יש להן X, ולכן אינן נתפסות.
+// [#293] זיהוי שורה מהמסלול החדש — עברה את שערים מ2-מ3 (gate בתעודת הזהות, Z), או
+// שחולצה לפני חיבור השערים (X ריק ו-Z מלא — שורות 90-108), או שממתינה בתור Claude (גם לפני שיש לה Z).
+// שורות ישנות שקיבלו תעודת זהות (origin "S06_TXT") — יש להן X ואין gate, ולכן אינן נתפסות.
 // ══════════════════════════════════════════════════════════════════
 
 function _s08_isNewPathRow(sheet, row) {
   const txtUrl   = (sheet.getRange(row, 24).getValue() || "").toString().trim();
   const identity = (sheet.getRange(row, 26).getValue() || "").toString().trim();
-  return !txtUrl && identity !== "";
+  return _s08_isQueueRow(sheet, row) || _s08_gateIdentity(identity) !== null || (!txtUrl && identity !== "");
 }
 // ══════════════════════════════════════════════════════════════════
 // שליפת נתוני שורה
@@ -115,6 +129,9 @@ function _s08_getRowData(sheet, row) {
   const fileId    = (sheet.getRange(row, 1).getValue()  || "").toString().trim();
   const sourceUrl = (sheet.getRange(row, 23).getValue() || "").toString().trim() ||
                     (fileId ? "https://drive.google.com/file/d/" + fileId + "/view" : "");
+  // [Task #293 רכיב 3] "חשוד כלוגו" אינו חשד כפילות — מוצג בכרטיס תור Claude ולא בהשוואת מסמכים
+  const flagR  = (sheet.getRange(row, 18).getValue() || "").toString().trim();
+  const isLogo = flagR.indexOf(S08_QUEUE.LOGO_FLAG) === 0 && flagR.indexOf("חשוד כלוגו/ריק") !== 0;
 
   return {
     row:            row,
@@ -126,7 +143,11 @@ function _s08_getRowData(sheet, row) {
     pipelineStatus: sheet.getRange(row, 13).getValue() || "",
     fileSize:       sheet.getRange(row, 16).getValue() || "",
     complexity:     sheet.getRange(row, 17).getValue() || "",
-   duplicateFlag:  sheet.getRange(row, 18).getValue() || "",
+    duplicateFlag:  isLogo ? "" : flagR,
+    // [Task #293 רכיב 3] נתוני תור Claude — לכרטיס הסיבה בחלון
+    isQueue:        _s08_isQueueRow(sheet, row),
+    queueCode:      isLogo ? "LOGO_DOUBT" : (sheet.getRange(row, 19).getValue() || "").toString().trim(),
+    queueDetail:    (sheet.getRange(row, 20).getValue() || "").toString().trim(),
     // [v1.0.26] Task 155(ב) — qaStatus (U, 21) היה חסר לגמרי; ה-Sidebar
     // לא ידע שקיים חשד E25/E31 על השורה. נדרש להצגת qa-warning-card.
     qaStatus:       sheet.getRange(row, 21).getValue() || "",
@@ -164,7 +185,7 @@ function s08_loadRowData() {
 // ניווט דינמי — טעינת שורה לפי מספר
 // ══════════════════════════════════════════════════════════════════
 
-function s08_loadRowByNumber(rowNum, skipDirection, includeDuplicates) {
+function s08_loadRowByNumber(rowNum, skipDirection, includeDuplicates, queueOnly) {
   try {
     const ss    = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ss.getSheetByName("ניהול_מיילים");
@@ -178,6 +199,19 @@ function s08_loadRowByNumber(rowNum, skipDirection, includeDuplicates) {
 
     let targetRow = rowNum;
 
+    // [Task #293 רכיב 3] queueOnly (תיבת "רק תור Claude") — הבא/הקודם עוצרים רק בשורות "ממתין ל-Claude"
+    const queueNav = queueOnly === true && (skipDirection === 1 || skipDirection === -1);
+    if (queueNav) {
+      const statuses = sheet.getRange(1, 13, lastRow, 1).getValues();
+      while (targetRow >= 2 && targetRow <= lastRow &&
+             (statuses[targetRow - 1][0] || "").toString().trim() !== S08_RUN.STATUS_DOUBT) {
+        targetRow += skipDirection;
+      }
+      if (targetRow < 2 || targetRow > lastRow) {
+        return { error: true, msg: "אין עוד שורות \"" + S08_RUN.STATUS_DOUBT + "\" בכיוון זה" };
+      }
+    }
+
     // [v1.0.13] Task 111 — בניווט Prev/Next (skipDirection=1 או -1 בלבד)
     // מדלגים על שורות שR שלהן מתחיל ב"כפול מאושר" (זיהוי S07 מבוסס תוכן) —
     // אין טעם באימות ידני לזוג כפול. קפיצה ידנית (jumpToRow, ללא skipDirection)
@@ -185,7 +219,7 @@ function s08_loadRowByNumber(rowNum, skipDirection, includeDuplicates) {
     // [Task 166] includeDuplicates=true (checkbox "כלול כפולים" בסיידבר)
     // מבטל את הדילוג האוטומטי — כל שורה נטענת, כולל "כפול מאושר".
     // ברירת מחדל (undefined/false) שומרת על ההתנהגות המקורית (Task 111).
-    if ((skipDirection === 1 || skipDirection === -1) && !includeDuplicates) {
+    if (!queueNav && (skipDirection === 1 || skipDirection === -1) && !includeDuplicates) {
       while (targetRow >= 2 && targetRow <= lastRow) {
         const rText = (sheet.getRange(targetRow, 18).getValue() || "").toString().trim();
         if (rText.indexOf("כפול מאושר") !== 0) break;
@@ -455,15 +489,19 @@ function s08_cancelDuplicateFlag(currentRow, dupRow) {
     sheet.getRange(currentRow, 22).setValue(dismissText);
     sheet.getRange(dupRow, 22).setValue(dismissText);
 
-    // [#293] שורה מהמסלול החדש שסומנה "ממתין ל-Claude" בגלל חשד כפילות — לא נכתבו לה שורות
-    // ליומן. איפוס M ו-T מחזיר אותה לתנאי הכניסה של S09 (M ריק); שער הכפולים ב-S09 מדלג
-    // על זוג ששתי שורותיו מסומנות ב-V כ"נבדק ידנית — לא רלוונטי (כפול)".
+    // [#293] שורה חדשה שסומנה "ממתין ל-Claude" בגלל חשד כפילות — לא נכתבו לה שורות ליומן.
+    // עברה את השערים (gate ב-Z) → M="מאושר" (תנאי הכניסה של S09) וניקוי S, T;
+    // שורה מהמסלול החדש בלי gate → M ריק, כדי שתעבור את השערים מההתחלה (S05).
     let resetMsg = "";
     if (_s08_isNewPathRow(sheet, currentRow) &&
         (sheet.getRange(currentRow, 13).getValue() || "").toString().trim() === "ממתין ל-Claude") {
-      sheet.getRange(currentRow, 13).setValue("");
+      const passedGates = _s08_gateIdentity(sheet.getRange(currentRow, 26).getValue()) !== null;
+      sheet.getRange(currentRow, 13).setValue(passedGates ? S08_RUN.STATUS_OK : "");
+      sheet.getRange(currentRow, 19).setValue("");
       sheet.getRange(currentRow, 20).setValue("");
-      resetMsg = " | שורה " + currentRow + " הוחזרה לחילוץ — יש להריץ עליה את S09";
+      resetMsg = passedGates
+        ? " | שורה " + currentRow + " אושרה לחילוץ (S09)"
+        : " | שורה " + currentRow + " הוחזרה לתחילת הצנרת — יש להריץ עליה את S05";
     }
 
     Logger.log("[S08] Task 124/155 — בוטל חשד כפילות בין שורה " + currentRow + " לשורה " + dupRow + " (R+עמודה27 נוקו, V סומנה בשתיהן)." + resetMsg);
@@ -622,8 +660,8 @@ function s08_resetCorruptedTextForReconvert(row) {
 
 // [#293] הודעת חסימה לשורה מהמסלול החדש — אישור / עדכון / למידה כאן כותבים M="מאושר",
 // שמחזיר את השורה לחילוץ הישן (שורות כפולות ביומן), ולמידה לגליון שהמסלול החדש לא קורא.
-const S08_NEWPATH_BLOCK_MSG = "⛔ שורה מהמסלול החדש — אישור, עדכון ולמידה בחלון זה יחזירו אותה לחילוץ הישן. " +
-                              "אימות שורות האירוע — בחלון האימות של יומן_אירועים_רפואי. בשורה חשודה ככפול: מחיקה או ביטול חשד בלבד.";
+const S08_NEWPATH_BLOCK_MSG = "⛔ שורה מהצנרת החדשה — הפעולה לא זמינה כאן. בשורה \"ממתין ל-Claude\": \"אישור\" או \"עדכון + למידה\"; " +
+                              "שורה שכבר עברה את השערים אינה דורשת אישור. אימות אירועים — בחלון של יומן_אירועים_רפואי.";
 
 function s08_approve(row) {
   try {
@@ -787,6 +825,16 @@ function s08_delete(row, deleteWhich) {
                       (targetFileId ? "https://drive.google.com/file/d/" + targetFileId + "/view" : "");
     const txtUrl    = sheet.getRange(targetRow, 24).getValue();
 
+    // [Task #306] שורה שיש לה אירועים ביומן לא נמחקת — האירועים היו נשארים בלי מסמך מקור
+    const eventCount = targetFileId ? (_s08_eventCounts(ss)[targetFileId] || 0) : 0;
+    if (eventCount > 0) {
+      return {
+        success: false,
+        msg: "⛔ שורה " + targetRow + " לא נמחקה — יש לה " + eventCount + " שורות ביומן_אירועים_רפואי. " +
+             "בזוג כפול יש למחוק את השורה שאין לה אירועים."
+      };
+    }
+
     const sourceTrash = _s08_trashDriveFile(sourceUrl);
     const txtTrash    = _s08_trashDriveFile(txtUrl);
     if (!sourceTrash.success || !txtTrash.success) {
@@ -888,16 +936,21 @@ function s08_previewApprovedForDeletion() {
 
     const numRows = lastRow - firstRow + 1;
     const rValues = sheet.getRange(firstRow, 18, numRows, 1).getValues();
+    const aValues = sheet.getRange(firstRow, 1, numRows, 1).getValues();
+    const eventCounts = _s08_eventCounts(ss); // [Task #306]
 
     const rows = [];
+    let blocked = 0;
     for (let i = 0; i < numRows; i++) {
       const rText = (rValues[i][0] || "").toString().trim();
       if (rText.indexOf("מאושר למחיקה") === 0) {
-        rows.push({ row: firstRow + i, reason: rText });
+        const n = eventCounts[(aValues[i][0] || "").toString().trim()] || 0;
+        if (n > 0) blocked++;
+        rows.push({ row: firstRow + i, reason: rText + (n > 0 ? " | ⛔ לא תימחק: " + n + " שורות ביומן" : "") });
       }
     }
 
-    return { success: true, msg: rows.length + " שורות מסומנות למחיקה", rows: rows };
+    return { success: true, msg: rows.length + " שורות מסומנות למחיקה" + (blocked ? " (" + blocked + " לא יימחקו — יש להן אירועים ביומן)" : ""), rows: rows };
   } catch (e) {
     Logger.log("[S08] שגיאת s08_previewApprovedForDeletion: " + e.message);
     return { success: false, msg: "❌ שגיאה: " + e.message, rows: [] };
@@ -948,11 +1001,21 @@ function s08_deleteApproved() {
       SpreadsheetApp.flush();
     }
 
+    const eventCounts = _s08_eventCounts(ss); // [Task #306] שורה עם אירועים ביומן לא נמחקת
     let deletedCount = 0;
     let failedRows = [];
+    let blockedRows = [];
     rowsToDelete.forEach(function(row) {
       try {
-        const sourceUrl = sheet.getRange(row, 23).getValue();
+        const fileId = (sheet.getRange(row, 1).getValue() || "").toString().trim();
+        if (fileId && eventCounts[fileId]) {
+          Logger.log("[S08] s08_deleteApproved — דולגה שורה " + row + ": " + eventCounts[fileId] + " שורות ביומן_אירועים_רפואי");
+          blockedRows.push(row);
+          return;
+        }
+        // [Task #306] W ריק בשורות חדשות — הקישור נבנה מ-File_ID (A), כמו ב-s08_delete; אחרת המקור נשאר בתיקיית הקליטה
+        const sourceUrl = (sheet.getRange(row, 23).getValue() || "").toString().trim() ||
+                          (fileId ? "https://drive.google.com/file/d/" + fileId + "/view" : "");
         const txtUrl    = sheet.getRange(row, 24).getValue();
         const sourceTrash = _s08_trashDriveFile(sourceUrl);
         const txtTrash    = _s08_trashDriveFile(txtUrl);
@@ -973,13 +1036,15 @@ function s08_deleteApproved() {
     s08_fixReferencesAfterDelete();
     SpreadsheetApp.flush();
 
+    const blockedMsg = blockedRows.length ? " | ⛔ לא נמחקו (יש אירועים ביומן): שורות " + blockedRows.join(", ") : "";
     return {
-      success: failedRows.length === 0,
-      msg: failedRows.length === 0
+      success: failedRows.length === 0 && blockedRows.length === 0,
+      msg: (failedRows.length === 0
         ? "🗑️ נמחקו " + deletedCount + " שורות מאושרות"
-        : "⚠️ נמחקו " + deletedCount + " שורות. שורות שלא נמחקו בגלל כשל Drive: " + failedRows.join(", "),
+        : "⚠️ נמחקו " + deletedCount + " שורות. שורות שלא נמחקו בגלל כשל Drive: " + failedRows.join(", ")) + blockedMsg,
       deleted: deletedCount,
       failed: failedRows,
+      blocked: blockedRows,
       nextRow: Math.min(firstRow, sheet.getLastRow())
     };
   } catch (e) {
@@ -1045,7 +1110,24 @@ function s08_fixReferencesAfterDelete() {
       const rText   = (rVals[i][0]     || "").toString().trim();
       const col27Id = (col27Vals[i][0] || "").toString().trim();
       if (!fileId || !rText || !col27Id) continue;
-      if (fileIdRowMap[col27Id]) continue; // היעד עדיין קיים — לא יתום
+      const newDup = S08_QUEUE.DUP_FLAG_RE.test(rText) && _s08_isQueueRow(sheet, row); // חשד משער מ4
+      if (fileIdRowMap[col27Id]) {
+        // היעד עדיין קיים — לא יתום. [Task #306] בחשד משער מ4 — עדכון מספר השורה בטקסט, אם זזה
+        const target = fileIdRowMap[col27Id];
+        const fresh  = rText.replace(/\d+$/, String(target));
+        if (newDup && typeof target === "number" && fresh !== rText) sheet.getRange(row, 18).setValue(fresh);
+        continue;
+      }
+      if (newDup) {
+        // [Task #306] השורה השנייה בזוג נמחקה — החשד מתבטל, והשורה חוזרת לשער הכפולים מול שאר השורות
+        sheet.getRange(row, 18).clearContent();
+        sheet.getRange(row, 27).setValue("");
+        sheet.getRange(row, 19).setValue("");
+        sheet.getRange(row, 20).setValue("");
+        sheet.getRange(row, 13).setValue(S08_RUN.STATUS_IN);
+        Logger.log("[S08] s08_fixReferencesAfterDelete — שורה " + row + ": השורה השנייה בזוג נמחקה → \"" + S08_RUN.STATUS_IN + "\"");
+        continue;
+      }
 
       if (!orphansByDeadTarget[col27Id]) orphansByDeadTarget[col27Id] = [];
       orphansByDeadTarget[col27Id].push({ row: row, fileId: fileId, captureRaw: captureVals[i][0] });
@@ -1240,4 +1322,348 @@ function _s08_contentDupGate(cand, others) {
     }
   });
   return res;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293 — שלב ד] שער מ4 בייצור — מריץ לשורות "עבר סיווג" שעברו את שערים מ2-מ3 (יש gate בתעודת הזהות, Z).
+// שורות ישנות (תעודת זהות בלי gate) — לא נכללות. וטו תאריך קודם: רק שורות מאותו תאריך (K) נקראות להשוואה.
+// טקסט להשוואה: קובץ מתאם הקלט (X); בשורה ישנה (רשימת מילים) או בלי X — המרה חינמית זמנית, בלי שמירה.
+// → M לפי מודל הסטטוסים:
+//   אין כפול → "מאושר" | כפול → "ממתין ל-Claude", R "חשוד ככפול — שורה N" |
+//   גרסה → "ממתין ל-Claude", R "גרסה של שורה N" | אין טקסט תקין להשוואה → "ממתין ל-Claude", S "S08_NOTEXT".
+// לא מוחק דבר. AA = File_ID של השורה השנייה (המוסכמה של חלון S08).
+// ══════════════════════════════════════════════════════════════════
+const S08_RUN = {
+  STATUS_IN:     "עבר סיווג",
+  STATUS_OK:     "מאושר",
+  STATUS_DOUBT:  "ממתין ל-Claude",
+  SKIP_STATUSES: ["לוגו — נמחק", "כפול מדויק"],
+  DISMISS_TEXT:  "נבדק ידנית — לא רלוונטי (כפול)",
+  MAX_MS:        240000
+};
+
+// תעודת הזהות (Z) של שורה שעברה את שערים מ2-מ3 — או null (Z ריק / לא תקין / שורה ישנה בלי gate)
+function _s08_gateIdentity(raw) {
+  const s = (raw || "").toString().trim();
+  if (!s) return null;
+  try {
+    const id = JSON.parse(s);
+    return id && id.gate ? id : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// שורה שהשער מטפל בה (r — ערכי A-AA של השורה)
+function _s08_isGateRow(r) {
+  return (r[0] || "").toString().trim() !== "" &&
+         (r[12] || "").toString().trim() === S08_RUN.STATUS_IN &&
+         _s08_gateIdentity(r[25]) !== null;
+}
+
+function _s08_rowDate(v, tz) {
+  return v instanceof Date ? Utilities.formatDate(v, tz, "dd/MM/yyyy") : _s09n_normalizeDate(v);
+}
+
+// שדה identifier מתעודת הזהות — גם בשורות ישנות
+function _s08_rowIdentifier(raw) {
+  try { return String(JSON.parse(raw).identifier || "").trim(); } catch (e) { return ""; }
+}
+
+// מזהה נפוץ (למשל ת"ז המטופל) — ערך זהה ב-Z של IDENT_COMMON שורות אחרות ומעלה. נספר על כל הגליון, בלי לקרוא קבצים:
+// _s08_identCommon סופר רק את הטקסטים שנקראו, וכאן נקראים רק אלה של אותו תאריך.
+function _s08_identCommonInSheet(ident, data, self) {
+  const dig = String(ident || "").replace(/\D/g, "");
+  if (dig.length < S08_DUP.MIN_IDENT_DIGITS) return false;
+  let n = 0;
+  data.forEach(function (r, i) {
+    if (i === self) return;
+    let id = null;
+    try { id = JSON.parse(r[25]); } catch (e) { return; }
+    const vals = (Array.isArray(id.key_values) ? id.key_values : []).concat([id.identifier || ""]);
+    if (vals.some(function (v) { return String(v).replace(/\D/g, "") === dig; })) n++;
+  });
+  return n >= S08_DUP.IDENT_COMMON;
+}
+
+// טקסט להשוואה — { text, textOk, source }. cache לפי File_ID (לכל ההרצה)
+function _s08_compareText(r, cache) {
+  const fileId = (r[0] || "").toString().trim();
+  if (cache[fileId]) return cache[fileId];
+  const out = { text: "", textOk: false, source: "" };
+  const url = (r[23] || "").toString().trim();
+  if (url) {
+    try {
+      const content = _fetchTextFromUrl_S07(url);
+      const m = content.match(/\nטקסט מלא \([^)]*\):\n/);
+      if (m) { out.text = content.substring(m.index + m[0].length); out.source = "קובץ מתאם"; }
+    } catch (e) {
+      Logger.log("[S08] ⚠️ קובץ הטקסט של " + fileId + " לא נקרא: " + e.message);
+    }
+  }
+  if (!out.text.trim()) {
+    const conv = _s06_freeConvert(fileId);
+    out.text   = conv.error ? "" : conv.text;
+    out.source = conv.error ? "המרה נכשלה: " + conv.error.substring(0, 80) : "המרה זמנית";
+  }
+  out.textOk = !!out.text.trim() && _s06_textQuality(out.text).ratio <= S06_ADAPTER.GARBLE_RATIO;
+  cache[fileId] = out;
+  return out;
+}
+
+// אינדקסים של שורות להשוואה: אותו תאריך, בלי לוגו / כפול מדויק, בלי זוג שהחשד בו בוטל ידנית,
+// ובלי שורה שכבר סומנה מול השורה הזו. שורה מאוחרת שעוד ממתינה לשער — תשווה את עצמה אחר כך.
+function _s08_sameDateRows(data, i, tz) {
+  const date = _s08_rowDate(data[i][10], tz);
+  if (!date) return [];
+  const fileId    = (data[i][0] || "").toString().trim();
+  const dismissed = (data[i][21] || "").toString().indexOf(S08_RUN.DISMISS_TEXT) !== -1;
+  const out = [];
+  data.forEach(function (r, j) {
+    if (j === i || !(r[0] || "").toString().trim()) return;
+    if (S08_RUN.SKIP_STATUSES.indexOf((r[12] || "").toString().trim()) !== -1) return;
+    if (_s08_rowDate(r[10], tz) !== date) return;
+    if (dismissed && (r[21] || "").toString().indexOf(S08_RUN.DISMISS_TEXT) !== -1) return;
+    if (fileId && (r[26] || "").toString().trim() === fileId) return;
+    if (j > i && _s08_isGateRow(r)) return;
+    out.push(j);
+  });
+  return out;
+}
+
+// תוכנית כתיבה — פונקציה טהורה. undefined = לא לגעת בעמודה.
+// dup מ-_s08_contentDupGate; dupFileId — File_ID של השורה שנמצאה; unread — מספרי שורות שאין להן טקסט תקין להשוואה
+function _s08_dupPlan(date, dup, dupFileId, unread) {
+  if (!date) {
+    return { m: S08_RUN.STATUS_DOUBT, r: undefined, aa: undefined, s: "S08_NODATE", t: "אין תאריך מסמך (K) — לא ניתן לבדוק כפולים" };
+  }
+  if (dup.kind) {
+    const isDup = dup.kind === "כפול";
+    return {
+      m:  S08_RUN.STATUS_DOUBT,
+      r:  (isDup ? "חשוד ככפול — שורה " : "גרסה של שורה ") + dup.dupOf,
+      aa: dupFileId,
+      s:  isDup ? "S08_DUP" : "S08_VERSION",
+      t:  dup.reason
+    };
+  }
+  if (unread.length > 0) {
+    return { m: S08_RUN.STATUS_DOUBT, r: undefined, aa: undefined, s: "S08_NOTEXT",
+             t: "אותו תאריך (" + date + "), אין טקסט תקין להשוואה — שורות " + unread.join(", ") };
+  }
+  return { m: S08_RUN.STATUS_OK, r: undefined, aa: undefined, s: "", t: undefined };
+}
+
+// בדיקת שורה אחת — קורא בלבד, לא כותב. מחזיר { plan, same, dup }
+function _s08_dupCheck(data, i, firstRow, tz, cache) {
+  const toItem = function (j) {
+    const txt   = _s08_compareText(data[j], cache);
+    const ident = _s08_rowIdentifier(data[j][25]);
+    return { row: j + firstRow, date: _s08_rowDate(data[j][10], tz), identifier: ident,
+             text: txt.text, textOk: txt.textOk, identCommon: _s08_identCommonInSheet(ident, data, j) };
+  };
+  const date = _s08_rowDate(data[i][10], tz);
+  const same = _s08_sameDateRows(data, i, tz);
+  let dup = { dupOf: "", kind: "", score: 0, reason: "" };
+  let unread = [];
+  if (same.length > 0) {
+    const cand   = toItem(i);
+    const others = same.map(toItem);
+    dup    = _s08_contentDupGate(cand, others);
+    unread = [cand].concat(others).filter(function (o) { return !o.textOk; }).map(function (o) { return o.row; });
+  }
+  const dupFileId = dup.dupOf === "" ? "" : (data[dup.dupOf - firstRow][0] || "").toString().trim();
+  return { plan: _s08_dupPlan(date, dup, dupFileId, unread), dup: dup,
+           same: same.map(function (j) { return j + firstRow; }) };
+}
+
+// שורה אחת: בדיקה → כתיבה. מעדכן גם את data, כדי שהשורות הבאות באצווה יראו את התוצאה
+function _s08_gateRow(sheet, data, i, firstRow, tz, cache) {
+  const row  = i + firstRow;
+  const res  = _s08_dupCheck(data, i, firstRow, tz, cache);
+  const plan = res.plan;
+  if (plan.r !== undefined)  { sheet.getRange(row, 18).setValue(plan.r);  data[i][17] = plan.r; }
+  if (plan.aa !== undefined) { sheet.getRange(row, 27).setValue(plan.aa); data[i][26] = plan.aa; }
+  if (plan.t !== undefined)  sheet.getRange(row, 20).setValue(plan.t);
+  sheet.getRange(row, 19).setValue(plan.s);
+  sheet.getRange(row, 13).setValue(plan.m);
+  data[i][12] = plan.m;
+  Logger.log("[S08] שער מ4 | שורה " + row + " | " + plan.m + (plan.r ? " | " + plan.r : "") +
+             " | הושוותה מול: " + (res.same.join(", ") || "אין שורות באותו תאריך") + (plan.t ? " | " + plan.t : ""));
+  return res;
+}
+
+function _s08_gateBatch() {
+  const t0 = Date.now();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName("ניהול_מיילים");
+  if (!sheet) return;
+  const firstRow = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
+  const lastRow  = sheet.getLastRow();
+  if (lastRow < firstRow) return;
+
+  const data = sheet.getRange(firstRow, 1, lastRow - firstRow + 1, 27).getValues();
+  const idx = [];
+  data.forEach(function (r, i) { if (_s08_isGateRow(r)) idx.push(i); });
+  if (idx.length === 0) {
+    ss.toast("אין שורות חדשות במצב \"" + S08_RUN.STATUS_IN + "\"", "S08 — שער כפולים", 5);
+    return;
+  }
+
+  const tz = ss.getSpreadsheetTimeZone();
+  const cache = {};
+  const counts = {};
+  let done = 0, stoppedAt = 0;
+  for (let k = 0; k < idx.length; k++) {
+    if (Date.now() - t0 > S08_RUN.MAX_MS) { stoppedAt = idx[k] + firstRow; break; }
+    const res = _s08_gateRow(sheet, data, idx[k], firstRow, tz, cache);
+    counts[res.plan.m] = (counts[res.plan.m] || 0) + 1;
+    done++;
+    SpreadsheetApp.flush();
+  }
+  const summary = Object.keys(counts).map(function (m) { return m + ": " + counts[m]; }).join(" | ");
+  Logger.log("[S08] שער מ4 — עובדו " + done + " מתוך " + idx.length + " | " + summary +
+             (stoppedAt ? " | ⏸ נעצר לפני שורה " + stoppedAt + " — להריץ שוב" : ""));
+  ss.toast("עובדו " + done + " מתוך " + idx.length + (summary ? " | " + summary : "") +
+           (stoppedAt ? " | נעצר — להריץ שוב" : ""), "S08 — שער כפולים", 8);
+}
+
+// שורה פעילה — נקרא מ-showMainSidebar רק אחרי שנבדק שהשורה שייכת לשער
+function _s08_gateActiveRow(sheet, row) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const firstRow = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
+  const data = sheet.getRange(firstRow, 1, sheet.getLastRow() - firstRow + 1, 27).getValues();
+  const res = _s08_gateRow(sheet, data, row - firstRow, firstRow, ss.getSpreadsheetTimeZone(), {});
+  sheet.getRange(row, 13).activate();
+  ss.toast("שורה " + row + ": " + res.plan.m + (res.plan.r ? " | " + res.plan.r : ""), "S08 — שער כפולים", 8);
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293 רכיב 3 + #306] תור "ממתין ל-Claude" — הכרעה בחלון S08 לכל שורה בספק מהשערים מ1-מ4.
+// עמוס + Claude בודקים את המסמך, מתקנים את השדות בחלון ומאשרים (או מוחקים / מבטלים חשד כפילות).
+// השורה ממשיכה לשלב הבא בצנרת:
+//   רפואי → "עבר סיווג" (שער הכפולים ירוץ עליה) | לא רפואי → "סווג — לא רפואי" |
+//   שער הכפולים כבר רץ ולא היה טקסט להשוואה (S08_NOTEXT), או חילוץ בלי אירועים (EMPTY) → "מאושר" |
+//   חשוד כלוגו שאושר כמסמך → המרה מיידית במתאם הקלט (S06), כדי ש-S05 לא יסמן אותו שוב.
+// ══════════════════════════════════════════════════════════════════
+const S08_QUEUE = {
+  STATUS_NONMED: "סווג — לא רפואי",
+  TOPICS:        ["רפואי", "חשבונאי", "ביטוחי", "משפטי", "אחר"],
+  RETRY_CODES:   ["S08_NOTEXT", "EMPTY"],
+  DUP_CODES:     ["S08_DUP", "S08_VERSION"],
+  DUP_FLAG_RE:   /^(חשוד ככפול — שורה |גרסה של שורה )\d+$/,
+  LOGO_FLAG:     "חשוד כלוגו"
+};
+
+function _s08_isQueueRow(sheet, row) {
+  return (sheet.getRange(row, 13).getValue() || "").toString().trim() === S08_RUN.STATUS_DOUBT;
+}
+
+// תאריך תקין בפורמט DD/MM/YYYY (קיים בלוח השנה, משנת 1950, לא עתידי) — או "" אם לא תקין
+function _s08_validDate(value) {
+  const s = _s09n_normalizeDate(value);
+  const m = s.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) return "";
+  const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  if (d.getDate() !== Number(m[1]) || d.getMonth() !== Number(m[2]) - 1) return "";
+  if (Number(m[3]) < S07_GATE.MIN_YEAR || d.getTime() > Date.now()) return "";
+  return s;
+}
+
+// הכרעה — פונקציה טהורה. cur: { code (S), flag (R), date (K) }, f: { title, issuer, date, topic }
+// מחזיר { error } | { convert: true } | { m, date }
+function _s08_queuePlan(cur, f) {
+  if (S08_QUEUE.DUP_FLAG_RE.test(cur.flag)) {
+    return { error: "⚠️ השורה חשודה ככפול או כגרסה — יש לבטל את החשד או למחוק. האישור לא בוצע." };
+  }
+  if (cur.flag.indexOf(S08_QUEUE.LOGO_FLAG) === 0) return { convert: true };
+  if (cur.code === "UNREADABLE") {
+    return { error: "⛔ הקובץ לא קריא — אין מה לאשר. אפשר למחוק את השורה, ולקלוט את המסמך מחדש." };
+  }
+  if (!f.title)  return { error: "⚠️ חסרה כותרת מסמך — האישור לא בוצע." };
+  if (!f.issuer) return { error: "⚠️ חסר מנפיק — האישור לא בוצע." };
+  if (S08_QUEUE.TOPICS.indexOf(f.topic) === -1) return { error: "⚠️ יש לבחור קטגוריה — האישור לא בוצע." };
+  const date = _s08_validDate(f.date);
+  if (f.date && !date) return { error: "⚠️ תאריך לא תקין (נדרש DD/MM/YYYY, לא עתידי) — האישור לא בוצע." };
+  if (f.topic !== "רפואי") return { m: S08_QUEUE.STATUS_NONMED, date: date };
+  if (!date) return { error: "⚠️ במסמך רפואי חובה תאריך — האישור לא בוצע." };
+  // אותו תאריך שכבר נבדק בשער הכפולים → "מאושר"; תאריך שתוקן → בדיקת כפולים מחדש
+  const retry = S08_QUEUE.RETRY_CODES.indexOf(cur.code) !== -1 && date === cur.date;
+  return { m: retry ? S08_RUN.STATUS_OK : S08_RUN.STATUS_IN, date: date };
+}
+
+// נקראת מהחלון — "אישור" (learn=false) או "עדכון + למידה" (learn=true) בשורה "ממתין ל-Claude"
+function s08_resolveQueue(row, title, issuer, date, category, note, learn) {
+  try {
+    const ss    = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName("ניהול_מיילים");
+    if (!sheet || row < SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW || row > sheet.getLastRow()) {
+      return { success: false, msg: "❌ השורה אינה זמינה" };
+    }
+    if (!_s08_isQueueRow(sheet, row)) {
+      return { success: false, msg: "⚠️ שורה " + row + " כבר לא במצב \"" + S08_RUN.STATUS_DOUBT + "\" — יש לטעון אותה מחדש." };
+    }
+    const str = function (v) { return (v === undefined || v === null ? "" : v).toString().trim(); };
+    const cur = {
+      code: str(sheet.getRange(row, 19).getValue()),
+      flag: str(sheet.getRange(row, 18).getValue()),
+      date: _s08_rowDate(sheet.getRange(row, 11).getValue(), ss.getSpreadsheetTimeZone())
+    };
+    const f    = { title: str(title), issuer: str(issuer), date: str(date), topic: str(category) };
+    const plan = _s08_queuePlan(cur, f);
+    if (plan.error) return { success: false, msg: plan.error };
+
+    if (plan.convert) {
+      sheet.getRange(row, 18).clearContent();
+      sheet.getRange(row, 20).setValue("");
+      const r = _s06_adapterRow(sheet, row, _s06_txtFolder());
+      Logger.log("[S08] תור Claude — שורה " + row + ": אושרה כמסמך (לא לוגו), הומרה → " + r.plan.m);
+      return { success: true, msg: "✅ שורה " + row + " אושרה כמסמך והומרה לטקסט — סטטוס: " + r.plan.m };
+    }
+
+    // תעודת הזהות: הערכים שאושרו, ושאר השדות (סוג, רופא, מזהה, ערכים, gate) כמו שהיו
+    let old = {};
+    try { old = JSON.parse(str(sheet.getRange(row, 26).getValue()) || "{}") || {}; } catch (e) { old = {}; }
+    const identity = Object.assign({ family: "", issuer_kind: "", doctor: "", identifier: "", key_values: [] }, old, {
+      topic: f.topic, title: f.title, issuer: f.issuer, date: plan.date
+    });
+    identity.gate = Object.assign({ reasons: [] }, old.gate || {}, {
+      verdict:    "אושר ידנית",
+      doubtCode:  cur.code,
+      approvedAt: Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), "dd/MM/yyyy HH:mm")
+    });
+    _s09n_writeIdentity(sheet, row, identity);
+    sheet.getRange(row, 19).setValue("");
+    sheet.getRange(row, 20).setValue("");
+    sheet.getRange(row, 21).setValue(learn ? "נשלח ללמידה" : "✅ אושר ידנית");
+    sheet.getRange(row, 13).setValue(plan.m);
+
+    let learnMsg = "";
+    if (learn) {
+      const lr = _s08_saveToLearning(sheet, row, f.title, f.issuer, f.topic, plan.date, str(note));
+      learnMsg = !lr.success ? " | " + lr.msg
+               : lr.isDuplicate ? " | דוגמת למידה דומה כבר קיימת (שורה " + lr.dupRow + ") — לא נוספה"
+               : " | נוספה דוגמת למידה";
+    }
+    Logger.log("[S08] תור Claude — שורה " + row + " אושרה → " + plan.m + " | ספק: " + (cur.code || "—") + learnMsg);
+    return { success: true, msg: "✅ שורה " + row + " → \"" + plan.m + "\"" + learnMsg };
+  } catch (e) {
+    Logger.log("[S08] שגיאה ב-s08_resolveQueue: " + e.message);
+    return { success: false, msg: "❌ שגיאה: " + e.message };
+  }
+}
+
+// [Task #306] מספר שורות ביומן_אירועים_רפואי לכל File_ID (עמודה L) — שורה עם אירועים לא נמחקת
+function _s08_eventCounts(ss) {
+  const counts = {};
+  const events = ss.getSheetByName("יומן_אירועים_רפואי");
+  if (!events) throw new Error("גליון יומן_אירועים_רפואי לא נמצא — לא ניתן לבדוק אירועים לפני מחיקה");
+  const first = SHEET_CONFIG["יומן_אירועים_רפואי"].FIRST_DATA_ROW;
+  const last  = events.getLastRow();
+  if (last < first) return counts;
+  events.getRange(first, 12, last - first + 1, 1).getValues().forEach(function (r) {
+    const id = (r[0] || "").toString().trim();
+    if (id) counts[id] = (counts[id] || 0) + 1;
+  });
+  return counts;
 }
