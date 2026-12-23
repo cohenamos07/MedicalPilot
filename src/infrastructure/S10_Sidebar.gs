@@ -1,10 +1,12 @@
 <!--
   MedicalPilot — S10_Sidebar.html
-  @version 1.4.0 | @updated 01/12/2026 11:15 | @service S10
+  @version 1.5.0 | @updated 23/12/2026 21:58 | @service S10
   @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S10_Sidebar.html
   @description ממשק Dialog לאימות ידני של אירועים רפואיים שחולצו על ידי S09.
                מציג אירוע מחולץ (יומן_אירועים_רפואי בלבד, ברמת תת-אירוע)
-               לעריכה ואישור לפני שמירה כדוגמת למידה.
+               לעריכה ואישור לפני שמירה כדוגמת למידה. בשורת תור Claude — סיבת הספק
+               והציטוט מהמסמך; חוסרים אפשריים — הוספת שורה לפריט חסר או סגירה; ניווט
+               "רק תור Claude".
   @impacts כפתורים: אישור, עדכון ולמידה, למידה יזומה, מחיקה, עדכון קודי
            אירוע (כפתור נפרד, כותב למיפוי_קודים בלבד — Task #209).
            תלוי ב: S10_Validate.gs — כל הלוגיקה מתבצעת שם.
@@ -15,8 +17,14 @@
              prevSibling, goNextSibling, navigateToSibling, prevRow,
              nextRow, jumpToRow, navigateTo, closeDialog, doApprove,
              doUpdate, doLearn, doDelete, runDelete, doSaveEventCode,
-             checkEventTypeCode, handleResult, handleError
-  @changes [v1.4.0] Task #289 + #244 — סוג אירוע שאינו בקטלוג לא ננעל; הערת למידה מתנקה בטעינת שורה
+             checkEventTypeCode, handleResult, handleError, renderQueueInfo,
+             doAddMissingRow, doCloseMissing, buildEventCodeCatalog,
+             buildEventFamilyList, buildCodeDatalists, addNewFamily,
+             addNewCodeInFamily, buildPreviewUrl, extractDriveId,
+             checkIframeLoaded, showFallback, initDragDrop, pasteToField,
+             flashField, setStatus, showWarning, clearWarning, closeAsk,
+             disableBtns, escapeHtml
+  @changes [v1.5.0] Task #293 — סיבת ספק, ציטוט, חוסרים וניווט בתור Claude
 -->
 <!DOCTYPE html>
 <html lang="he" dir="rtl">
@@ -451,6 +459,10 @@
         onkeydown="if(event.key==='Enter') jumpToRow()">
       <button class="nav-btn" id="btnNext" onclick="nextRow()">▼</button>
       <button class="nav-go-btn" onclick="jumpToRow()">עבור</button>
+      <label style="display:flex; align-items:center; gap:3px; font-size:10px; font-weight:600; cursor:pointer; white-space:nowrap;"
+        title="כשמסומן — ▲ / ▼ עוצרים רק בשורות שממתינות להכרעה (ממתין ל-Claude)">
+        <input type="checkbox" id="chkQueueOnly" style="width:12px; height:12px; margin:0;"> רק תור Claude
+      </label>
     </div>
 
   </div>
@@ -467,6 +479,9 @@
       <div class="meta-badge"><span>ID:</span> <span id="fileId">—</span></div>
       <div class="meta-badge"><span>גליון:</span> <span id="sheetName">—</span></div>
     </div>
+
+    <!-- [Task #293 רכיב 5] סיבת הספק, ציטוט וחוסרים אפשריים במסמך — נבנה ב-renderQueueInfo -->
+    <div id="queueInfo"></div>
 
     <div class="section-title">נתוני אירוע — לאימות ועריכה</div>
 
@@ -608,7 +623,7 @@
     document.getElementById('headerTitle').textContent =
       (payload.icon || '') + ' S10 — ' + (payload.sheetName || '');
     document.getElementById('headerStatus').textContent =
-      'גליון: ' + (payload.sheetName || '');
+      'סטטוס: ' + (payload.status || 'ריק');
     document.getElementById('headerMeta').textContent =
       'שורה ' + ROW + ' / ' + MAX_ROW;
 
@@ -625,6 +640,8 @@
     // זיהוי
     document.getElementById('fileId').textContent   = payload.fileId   || '—';
     document.getElementById('sheetName').textContent = payload.sheetName || '—';
+
+    renderQueueInfo(payload); // [Task #293 רכיב 5]
 
     // [Task #209] datalists הצעה — לפני buildFields, כדי שה-list יהיה קיים
     buildCodeDatalists();
@@ -649,6 +666,75 @@
 
     setStatus('idle', 'שורה ' + ROW + ' — מוכן לאימות');
     disableBtns(false);
+  }
+
+  // ════ [Task #293 רכיב 5] תור Claude — סיבת הספק, הציטוט מהמסמך וחוסרים אפשריים ════
+  function escapeHtml(str) {
+    var div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+  }
+
+  function renderQueueInfo(payload) {
+    var html = '';
+    var card = 'border-radius:6px; padding:7px 10px; margin-bottom:6px; font-size:11px; line-height:1.5;';
+    if (payload.isQueue) {
+      html += '<div style="' + card + ' background:#fce4ec; border:1px solid #f06292; border-right:4px solid #c2185b;">' +
+        '<b style="color:#c2185b;">⏳ ממתין להכרעה — בדוק מול המסמך</b><br>' + escapeHtml(payload.queueReason || 'לא צוינה סיבה') + '</div>';
+    }
+    if (payload.citation) {
+      html += '<div style="' + card + ' background:#f5f5f5; border:1px solid #ddd;"><b>ציטוט מהמסמך:</b> ' + escapeHtml(payload.citation) + '</div>';
+    }
+    if (payload.missing && payload.missing.length) {
+      html += '<div style="' + card + ' background:#fff8e1; border:1px solid #ffca28; border-right:4px solid #f57f17;">' +
+        '<b style="color:#e65100;">🔎 פריטים שאולי חסרים מהמסמך הזה (' + payload.missing.length + '):</b>' +
+        '<div style="max-height:70px; overflow-y:auto;">' + payload.missing.map(escapeHtml).join('<br>') + '</div>' +
+        '<div style="display:flex; gap:6px; margin-top:5px;">' +
+        '<button type="button" class="action-btn" style="flex:1; background:#1565c0; color:#fff;" onclick="doAddMissingRow()">➕ הוסף שורה לפריט חסר</button>' +
+        '<button type="button" class="action-btn" style="flex:1; background:#757575; color:#fff;" onclick="doCloseMissing()">✔ החוסרים טופלו</button>' +
+        '</div></div>';
+    }
+    document.getElementById('queueInfo').innerHTML = html;
+  }
+
+  function doAddMissingRow() {
+    if (isDirty()) { setStatus('error', '⚠️ יש שינויים שלא נשמרו — יש לשמור או לעבור שורה לפני הוספת שורה חדשה'); return; }
+    askConfirm({
+      title:   'הוספת שורה לפריט חסר',
+      text:    'תיפתח שורה חדשה בסוף היומן, למסמך הזה.\nאחרי מילוי השדות יש ללחוץ "עדכון ולמידה". לביטול השורה — "מחיקה".',
+      okLabel: '➕ הוספה',
+      onOk:    function() {
+        setStatus('info', 'מוסיף שורה...');
+        disableBtns(true);
+        google.script.run
+          .withSuccessHandler(function(payload) {
+            disableBtns(false);
+            if (!payload || payload.error) { setStatus('error', (payload && payload.msg) || 'שגיאה'); return; }
+            initUI(payload);
+            setStatus('success', 'נוספה שורה ' + payload.row + ' — יש למלא את השדות ולשמור ב"עדכון ולמידה"');
+          })
+          .withFailureHandler(handleError)
+          .s10_addMissingRow(ROW);
+      }
+    });
+  }
+
+  function doCloseMissing() {
+    askConfirm({
+      title:   'סגירת רשימת החוסרים',
+      text:    'הרשימה של המסמך הזה תימחק. לא נמחקות שורות מהיומן.',
+      okLabel: '✔ סגירה',
+      onOk:    function() {
+        disableBtns(true);
+        google.script.run
+          .withSuccessHandler(function(res) {
+            handleResult(res);
+            if (res && res.success) navigateTo(ROW, true, res.msg);
+          })
+          .withFailureHandler(handleError)
+          .s10_closeMissing(ROW);
+      }
+    });
   }
 
   // ════ [Task #209] datalists הצעה ממיפוי_קודים ════
@@ -1083,8 +1169,8 @@
   }
 
   // ════ ניווט מסמכים ════
-  function prevRow()  { if (ROW > 2)       navigateTo(ROW - 1); }
-  function nextRow()  { if (ROW < MAX_ROW) navigateTo(ROW + 1); }
+  function prevRow()  { if (ROW > 2)       navigateTo(ROW - 1, false, '', -1); }
+  function nextRow()  { if (ROW < MAX_ROW) navigateTo(ROW + 1, false, '', 1); }
 
   function jumpToRow() {
     var val = parseInt(document.getElementById('rowJump').value, 10);
@@ -1093,10 +1179,10 @@
   }
 
   // [Task #221/#243] force — דילוג על בדיקת שינוי (אחרי מחיקה או אחרי אישור בחלונית);
-  // doneMsg — הודעה להצגה אחרי הטעינה
-  function navigateTo(row, force, doneMsg) {
+  // doneMsg — הודעה להצגה אחרי הטעינה; direction — [Task #293 רכיב 5] כיוון, לדילוג בתוך תור Claude
+  function navigateTo(row, force, doneMsg, direction) {
     if (!force && isDirty()) {
-      askLeaveDirty('לשורה ' + row, function() { navigateTo(row, true, doneMsg); });
+      askLeaveDirty('לשורה ' + row, function() { navigateTo(row, true, doneMsg, direction); });
       return;
     }
     setStatus('info', 'טוען שורה ' + row + '...');
@@ -1109,13 +1195,13 @@
           return;
         }
         initUI(payload);
-        if (doneMsg) setStatus('success', doneMsg + ' — מוצגת שורה ' + row);
+        if (doneMsg) setStatus('success', doneMsg + ' — מוצגת שורה ' + payload.row);
       })
       .withFailureHandler(function(e) {
         disableBtns(false);
         setStatus('error', 'שגיאה: ' + (e.message || e));
       })
-      .s10_loadRowByNumber(row);
+      .s10_loadRowByNumber(row, direction || 0, document.getElementById('chkQueueOnly').checked);
   }
 
   // ════ כפתורי פעולה ════
