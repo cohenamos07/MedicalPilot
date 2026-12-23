@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — COLUMN_MAP.gs
- * @version 2.28.1 | @updated 14/12/2026 20:44 | @service COLUMN_MAP
+ * @version 2.28.2 | @updated 23/12/2026 21:30 | @service COLUMN_MAP
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/COLUMN_MAP.gs
  * @description מאגר עמודות מרכזי — Single Source of Truth לכל גיליוני המערכת: SHEET_CONFIG (שורות כותרת,
  *          שורת נתונים ראשונה, קבוצה, עמודות מקובעות), SHEETS_MAP (שם, מספר, אזור, כותבים, קוראים, ערכים
@@ -27,7 +27,7 @@
  *            insertEditorGitLinesColumns, printSheetMap, printColumnDetail,
  *            restoreHeaders, checkWritePermissions, buildSheetFromMap,
  *            buildDevSyncSheet, _promptSheetName, _colToLetter, _letterToCol, _medDate_normalizeDate
- * @changes     [v2.28.1] Task #299 — קישורי הפצה R-U, ערכי Mobile, 5 עמודות מקובעות בפרופיל_מטופלים_מטפלים
+ * @changes     [v2.28.2] Task #293 — 7 עמודות מקובעות (A-G) בניהול_מיילים
  */
 // ══════════════════════════════════════════════════════════════════
 // תיעוד — מבנה עמודות גליון ניהול_מיילים
@@ -41,7 +41,7 @@ S05      — כותב רק לעמודות M, O, P, R, S, T
 S06      — כותב רק לעמודות M, O, P, Q, S, T, X, Y, Z
 S07      — כותב רק לעמודות I, J, K, L, M, N, Q, R, S, T
 S08      — כותב רק לעמודות I, J, K, L, M, U
-S09      — כותב רק לגליונות היעד (יומן_אירועים_רפואי וכו')
+S09      — כותב ליומן_אירועים_רפואי; במסלול החדש (Task #293) גם לעמודות I, J, K, L, M, R, S, T, Z, AA
 S10      — כותב רק לגליון דוגמאות_למידה_S10 (Task 185; הגליון הישן הוסר ב-Task #277)
 QA       — כותב רק לעמודה U
 כל שירות — בהצלחה מנקה S ו-T. בכישלון כותב קוד ב-S ופירוט ב-T
@@ -62,7 +62,7 @@ const SHEET_CONFIG = {
     HEADER_ROW:     4,  // שורת כותרות
     FIRST_DATA_ROW: 5,  // שורת נתונים ראשונה — כל לולאה מתחילה כאן
     GROUP:          "א1",
-    FROZEN_COLS:    1
+    FROZEN_COLS:    7
   },
   "יומן_אירועים_רפואי": {
     FROZEN_ROWS:    4,  // שורות 1-4 מוקפאות — לא לגעת בקוד
@@ -176,16 +176,16 @@ const SHEETS_MAP = {
     { col: 6,  name: "Source_Author",     zone: "Source Metadata",  writers: ["S03","S04"],                            readers: [],                          values: "טקסט חופשי",                                                                           notes: "שולח מייל / עמוס ידני" },
     { col: 7,  name: "Source_Date",       zone: "Source Metadata",  writers: ["S03","S04"],                            readers: [],                          values: "תאריך",                                                                                notes: "תאריך מייל / תאריך עדכון קובץ" },
     { col: 8,  name: "Attachment_Name",   zone: "Source Metadata",  writers: ["S03","S04"],                            readers: ["QA"],                      values: "שם קובץ",                                                                              notes: "שם הקובץ הפיזי כולל סיומת" },
-    { col: 9,  name: "Doc_Title",         zone: "Content Metadata", writers: ["S07","S08"],                            readers: [],                          values: "טקסט חופשי",                                                                           notes: "כותרת המסמך האמיתית" },
-    { col: 10, name: "Doc_Issuer",        zone: "Content Metadata", writers: ["S07","S08"],                            readers: [],                          values: "טקסט חופשי",                                                                           notes: "מנפיק המסמך" },
-    { col: 11, name: "Doc_Date",          zone: "Content Metadata", writers: ["S07","S08"],                            readers: [],                          values: "תאריך",                                                                                notes: "תאריך המסמך עצמו" },
-    { col: 12, name: "Doc_Category",      zone: "Content Metadata", writers: ["S07","S08"],                            readers: [],                          values: "רפואי|חשבונאי|משפטי|ביטוחי|אחר",                                                       notes: "קטגוריה" },
-    { col: 13, name: "Pipeline_Status",   zone: "סטטוסים",          writers: ["S05","S06","S07","S08","S09"],          readers: ["S06","QA"],                values: "ממתין להמרה ל-TXT|הומר ל-TXT|עבר סיווג|ממתין לאימות|מאושר|חולץ ליומן אירועים",         notes: "סטטוס הרשומה ב-pipeline" },
+    { col: 9,  name: "Doc_Title",         zone: "Content Metadata", writers: ["S07","S08","S09"],                      readers: [],                          values: "טקסט חופשי",                                                                           notes: "כותרת המסמך האמיתית" },
+    { col: 10, name: "Doc_Issuer",        zone: "Content Metadata", writers: ["S07","S08","S09"],                      readers: [],                          values: "טקסט חופשי",                                                                           notes: "מנפיק המסמך" },
+    { col: 11, name: "Doc_Date",          zone: "Content Metadata", writers: ["S07","S08","S09"],                      readers: [],                          values: "תאריך",                                                                                notes: "תאריך המסמך עצמו" },
+    { col: 12, name: "Doc_Category",      zone: "Content Metadata", writers: ["S07","S08","S09"],                      readers: [],                          values: "רפואי|חשבונאי|משפטי|ביטוחי|אחר",                                                       notes: "קטגוריה" },
+    { col: 13, name: "Pipeline_Status",   zone: "סטטוסים",          writers: ["S05","S06","S07","S08","S09"],          readers: ["S06","QA"],                values: "ממתין להמרה ל-TXT|הומר ל-TXT|עבר סיווג|ממתין לאימות|מאושר|חולץ ליומן אירועים|חולץ ליומן אירועים רפואי|ממתין ל-Claude|סווג — לא רפואי",         notes: "סטטוס הרשומה ב-pipeline. [Task #293] מסלול S09 החדש: ריק/ממתין להמרה ל-TXT → חולץ ליומן אירועים רפואי | ממתין ל-Claude (כפול חשוד / אין אירועים) | סווג — לא רפואי" },
     { col: 14, name: "Extraction_Status", zone: "סטטוסים",          writers: ["S07"],                                  readers: [],                          values: "ממתין|חולץ חלקי|חולץ מלא",                                                             notes: "סטטוס חילוץ תוכן" },
     { col: 15, name: "File_Type",         zone: "טכני",             writers: ["S05","S06"],                            readers: ["QA"],                      values: "SYSTEM_PDF|SYSTEM_IMG|SYSTEM_GDOC|SYSTEM_DOCX|SYSTEM_TXT|SYSTEM_SHEET",          notes: "סוג קובץ לפי MIME" },
     { col: 16, name: "File_Size",         zone: "טכני",             writers: ["S05","S06"],                            readers: ["QA"],                      values: "XX KB|XX MB",                                                                          notes: "גודל קובץ" },
     { col: 17, name: "Complexity",        zone: "טכני",             writers: ["S06","S07"],                            readers: ["S07"],                     values: "פשוט|בינוני|מורכב",                                                                    notes: "מורכבות המסמך" },
-    { col: 18, name: "Duplicate_Flag",    zone: "טכני",             writers: ["S05","S07"],                            readers: ["QA","S07","S08"],          values: "חשוד ככפול — שורה X|כפול מאושר — שורה X|חשוד כלוגו|לוגו מאושר",              notes: "זיהוי ואימות כפולים" },
+    { col: 18, name: "Duplicate_Flag",    zone: "טכני",             writers: ["S05","S07","S09"],                      readers: ["QA","S07","S08"],          values: "חשוד ככפול — שורה X|כפול מאושר — שורה X|חשוד כלוגו|לוגו מאושר",              notes: "זיהוי ואימות כפולים" },
     { col: 19, name: "Error_Code",        zone: "שגיאות",           writers: ["S03","S04","S05","S06","S07","S09"],    readers: ["QA"],                      values: "429|503|NO_ID|ACCESS|EMPTY|UNSUPPORTED|PARSE|UNKNOWN|SKIP",                       notes: "קוד שגיאה קצר — מנוקה בהצלחה" },
     { col: 20, name: "Error_Detail",      zone: "שגיאות",           writers: ["S03","S04","S05","S06","S07","S09"],    readers: ["QA"],                      values: "טקסט חופשי",                                                                           notes: "פירוט שגיאה — מנוקה בהצלחה" },
     { col: 21, name: "QA_Status",         zone: "בדיקות",           writers: ["QA","S08"],                             readers: [],                          values: "✅ תקין|⚠️ + פירוט|✅ אושר ידנית|נשלח ללמידה",                                   notes: "תוצאת בדיקת QA / אימות ידני S08" },
@@ -193,8 +193,8 @@ const SHEETS_MAP = {
     { col: 23, name: "Source_URL",        zone: "לינקים",           writers: ["S03","S04"],                            readers: ["S06","QA","S08","S09"],    values: "https://drive.google.com/...",                                                          notes: "קישור לקובץ המקורי ב-Drive" },
     { col: 24, name: "TXT_URL",           zone: "לינקים",           writers: ["S06"],                                  readers: ["S05","S07","QA","S08","S09"], values: "https://drive.google.com/...",                                                       notes: "קישור לקובץ TXT שנוצר" },
     { col: 25, name: "Temp_URL",          zone: "לינקים",           writers: ["S06"],                                  readers: [],                          values: "https://drive.google.com/...",                                                          notes: "קישור זמני במהלך המרה" },
-    { col: 26, name: "Raw_Text",          zone: "טקסט גולמי",       writers: ["S06","S07"],                            readers: [],                          values: "טקסט מלא",                                                                             notes: "הטקסט המלא — עמודה אחרונה, רחבה מאוד" },
-    { col: 27, name: "Duplicate_Target_FileID", zone: "טכני",       writers: ["S07"],                                  readers: ["S07","S08","S11"],         values: "Drive ID",                                                                             notes: "רפרנס פיזי לשורת-התאום בזיהוי כפילות (Task 129/130) — מחליף getNote() על עמודה R. ריק = אין חשד כפילות פעיל." }
+    { col: 26, name: "Raw_Text",          zone: "טקסט גולמי",       writers: ["S06","S07","S09"],                      readers: [],                          values: "טקסט מלא",                                                                             notes: "הטקסט המלא — עמודה אחרונה, רחבה מאוד. [Task #293] במסלול S09 החדש: תעודת זהות המסמך (JSON — נושא, משפחה, כותרת, מנפיק, תאריך, מזהה, ערכים) לשער הכפולים" },
+    { col: 27, name: "Duplicate_Target_FileID", zone: "טכני",       writers: ["S07","S09"],                            readers: ["S07","S08","S11"],         values: "Drive ID",                                                                             notes: "רפרנס פיזי לשורת-התאום בזיהוי כפילות (Task 129/130) — מחליף getNote() על עמודה R. ריק = אין חשד כפילות פעיל." }
   ],
 
   // [Task 198] טאב ארכיון — מבנה עמודות זהה ל-ניהול_מיילים (27 עמודות),
@@ -1002,4 +1002,4 @@ function _medDate_normalizeDate(dateStr) {
   }
 
   return text;
-}                                                             
+}
