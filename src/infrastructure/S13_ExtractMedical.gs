@@ -1,8 +1,8 @@
 /**
  * @file        S13_ExtractMedical.gs
- * @version     1.15.1 | @updated 12/12/2026 20:40 | @service S13
+ * @version     1.16.0 | @updated 23/12/2026 20:35 | @service S13
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S13_ExtractMedical.gs
- * @description שירות חילוץ עמוק. קורא שורות מאומתות (Validation_Status="מאומת", Extraction_Status ריק)
+ * @description שירות חילוץ עמוק. קורא שורות מוכנות (Validation_Status="מאומת" או "עבר בדיקות", Extraction_Status ריק)
  *              מיומן_אירועים_רפואי, מקבץ לפי File_ID — קריאת Gemini אחת לכל מסמך — ומפצל ל-5 גליונות
  *              היעד לפי Routing_Category (S13_TARGET_SHEETS). מבוסס קודם על תוכן שורות היומן; בניסיון חוזר
  *              (תשובה חלקית / ריקה) נשלח המסמך המקורי (PDF / תמונה עד 15MB), וטקסט ה-TXT של S06 רק אם המקור
@@ -23,7 +23,12 @@
  *              שורות המסמך הנוכחי). מערכת שאומתה ב-S10 גוברת על SYS00 / קוד לא תקין מ-Gemini (לא ב-A9).
  *              תשובת Gemini — responseMimeType JSON; מערך ישיר נעטף ל-{results} (wrapResults ב-_s13_callGemini).
  *              הגנה מהרצה כפולה: LockService (tryLock 3 שניות) ב-runS13.
- * @impacts     יומן_אירועים_רפואי: קריאה (A-L, File_ID בעמודה L), כתיבה — Extraction_Status (I) בלבד.
+ *              רק מה שכתוב במסמך: סיכום השורה + הציטוט (E + M) הם הראיה לסטטוס קליני, צד ומצב איבר, מינון, סיבה
+ *              ותאריך התחלה. ציוד רפואי, מרשם שבוטל ופריט "לא בוצע" — נשארים ביומן בלבד.
+ *              אצווה (_s13_runBatch) עוצרת לפני מגבלת הזמן (S13_BATCH_MAX_MS); הרצה חוזרת ממשיכה מהמסמך הבא.
+ *              ניסיון חוזר משלים רק שורות שחסרות בתשובה הראשונה.
+ * @impacts     יומן_אירועים_רפואי: קריאה (A-M, File_ID בעמודה L), כתיבה — Extraction_Status (I) בלבד:
+ *              "חולץ" / "ציוד" / "לא נכתב". ניהול_מיילים: צריכת הטוקנים נוספת לתעודת הזהות (Z, שדה s13).
  *              כתיבה (שורות חדשות בלבד, בכתיבה מרוכזת, לא דורס): יומן_מצב_רפואי (32 עמודות — S_Row ו-
  *              Secondary_Organs נשארים ריקים), בדיקות_דם (19), בדיקות_גנטיות (17), תרופות_קבועות,
  *              הנחיות_רפואיות_ומשימות.
@@ -40,8 +45,11 @@
  *              _s13_fetchTxtContent | _s13_buildPrompt | _s13_normalizeDate |
  *              _s13_callGemini | _s13_buildRowValues | _s13_writeExtractedRow |
  *              _s13_processGroup | _s13_loadCatalog | _s13_validateCode | _s13_toNumber |
- *              _s13_fetchOriginalPart | _s13_genTendency | _s13_loadVerifiedExamples
- * @changes     [v1.15.1] Task #292 (+ #280) — ניקוי כותרת; תיעוד wrapResults (מערך ישיר מ-Gemini, 07/12/2026)
+ *              _s13_fetchOriginalPart | _s13_genTendency | _s13_loadVerifiedExamples | _s13_runBatch |
+ *              _s13_parseJson | _s13_saveUsage | _s13_notPerformed | _s13_itemStatus | _s13_isSupply |
+ *              _s13_strengthOf | _s13_drugDosage | _s13_drugFrequency | _s13_dateInEvidence |
+ *              _s13_reasonInEvidence | _s13_sideCode | _s13_organStateCode | _s13_measureKey | _s13_existingMeasures
+ * @changes     [v1.16.0] Task #293 (+ #298, #222) — רק מה שכתוב במסמך, אצווה עם עצירת זמן, טוקנים
  */
 const S13_SOURCE_SHEET = "יומן_אירועים_רפואי";
 
@@ -117,15 +125,18 @@ function runS13() {
 // בדיקת תנאי סף לשורה בודדת ביומן_אירועים_רפואי
 // ══════════════════════════════════════════════════════════════════
 
+// [Task #293 רכיב 5] סטטוסים שמותר לחלץ: "מאומת" (אדם / Claude) ו"עבר בדיקות" (שערי היומן, S09)
+const S13_READY_STATUSES = ["מאומת", "עבר בדיקות"];
+
 function _s13_checkRow(sheet, row) {
   const validationStatus  = sheet.getRange(row, 8).getValue(); // H = Validation_Status
   const extractionStatus  = sheet.getRange(row, 9).getValue(); // I = Extraction_Status
 
-  if (validationStatus !== "מאומת") {
+  if (S13_READY_STATUSES.indexOf(validationStatus) === -1) {
     return {
       valid: false,
       reason: "🟡 שורה " + row + " עדיין לא אומתה\n\n" +
-        "עמודה H (Validation_Status) ריקה. כרגע לא ניתן לחלץ שורה שלא אומתה — " +
+        "עמודה H (Validation_Status) = \"" + (validationStatus || "ריק") + "\". לא ניתן לחלץ שורה שלא אומתה — " +
         "יש לאשר קודם (כפתור [S10 אימות])."
     };
   }
@@ -151,7 +162,7 @@ function _s13_getEligibleGroups(sheet) {
   if (lastRow < firstDataRow) return [];
 
   const numRows = lastRow - firstDataRow + 1;
-  const data = sheet.getRange(firstDataRow, 1, numRows, 12).getValues(); // A:L
+  const data = sheet.getRange(firstDataRow, 1, numRows, 13).getValues(); // A:M
 
   const groupsByFileId = {};
 
@@ -166,8 +177,9 @@ function _s13_getEligibleGroups(sheet) {
     const validationStatus   = rowData[7];
     const extractionStatus   = rowData[8];
     const fileId              = rowData[11]; // L = File_ID (הועבר מ-G)
+    const citation            = rowData[12]; // M = Source_Citation ([Task #293] ראיה — מה כתוב במסמך)
 
-    if (validationStatus !== "מאומת" || extractionStatus) return;
+    if (S13_READY_STATUSES.indexOf(validationStatus) === -1 || extractionStatus) return;
     if (!fileId) return;
 
     if (!groupsByFileId[fileId]) {
@@ -181,6 +193,8 @@ function _s13_getEligibleGroups(sheet) {
       medicalSystem:   medicalSystem,
       issuer:          issuer,
       summary:         summary,
+      citation:        citation,
+      validated:       validationStatus === "מאומת", // אדם / Claude אישרו; אחרת — עבר בדיקות קוד בלבד
       routingCategory: routingCategory
     });
   });
@@ -212,8 +226,13 @@ Logger.log("[S13] עיבוד שורה בודדת — File_ID: " + fileId + " | "
   // [Task #281] ההודעה מציגה בנפרד שורות מקור שחולצו ושורות יעד שנכתבו בפועל
   SpreadsheetApp.getUi().alert(
     result.success
-      ? ("✅ הושלם — חולצו " + result.written + " שורות מקור | נכתבו " + result.targetRows + " שורות לגליונות היעד" + (result.failed ? (" | נכשלו: " + result.failed) : ""))
-      : ("❌ החילוץ נכשל — 0 שורות נכתבו. בדוק Logger לפירוט.")
+      ? ("✅ הושלם — חולצו " + result.written + " שורות מקור | נכתבו " + result.targetRows + " שורות לגליונות היעד" + (result.failed ? (" | נכשלו: " + result.failed) : "") +
+         (result.supplies ? (" | ציוד רפואי (לא נכתב): " + result.supplies) : "") +
+         (result.duplicates ? (" | מדידות שכבר קיימות (לא נכתבו): " + result.duplicates) : "") +
+         (result.skipped ? (" | בוטל / לא בוצע (לא נכתב): " + result.skipped) : ""))
+      : result.retry
+        ? "⏸ עומס זמני ב-Gemini — לא נכתב דבר. להריץ שוב בעוד דקה."
+        : ("❌ החילוץ נכשל — 0 שורות נכתבו. בדוק Logger לפירוט.")
   );
 }
 
@@ -221,26 +240,48 @@ Logger.log("[S13] עיבוד שורה בודדת — File_ID: " + fileId + " | "
 // עיבוד אצווה — כל הקבוצות הזכאיות בגליון
 // ══════════════════════════════════════════════════════════════════
 
+// [Task #293] עצירה לפני מגבלת 6 הדקות של גוגל. מסמך שהתחיל — מסתיים; הרצה חוזרת ממשיכה מהמסמך הבא,
+// כי שורה שחולצה כבר מסומנת בעמודה I
+const S13_BATCH_MAX_MS = 210000;
+
 function _s13_processBatch(ss, sheet) {
-  const groups = _s13_getEligibleGroups(sheet);
-  Logger.log("[S13] אצווה — נמצאו " + groups.length + " קבוצות (File_ID) זכאיות לחילוץ");
-
-  let totalWritten = 0;
-  let totalTarget  = 0; // [Task #281] שורות יעד שנכתבו בפועל
-  let totalFailed  = 0;
-
-  groups.forEach(function(group) {
-    Logger.log("[S13] File_ID: " + group.fileId + " | " + group.rows.length + " שורות");
-    const result = _s13_processGroup(ss, sheet, group);
-    totalWritten += result.written;
-    totalTarget  += result.targetRows;
-    totalFailed  += result.failed;
-  });
-
+  const b = _s13_runBatch(ss, sheet);
+  if (b.total === 0) {
+    SpreadsheetApp.getUi().alert("אין שורות שממתינות לחילוץ ביומן.");
+    return;
+  }
   SpreadsheetApp.getUi().alert(
-    "✅ אצווה הושלמה — " + groups.length + " קבוצות (File_ID) | " +
-    "חולצו: " + totalWritten + " שורות מקור | נכתבו: " + totalTarget + " שורות יעד | נכשלו: " + totalFailed
+    (b.remaining ? "⏸ האצווה נעצרה — נשארו " + b.remaining + " מסמכים. " + (b.retry ? "עומס זמני ב-Gemini, להריץ שוב בעוד דקה." : "להריץ שוב להמשך.")
+                 : "✅ האצווה הושלמה") + "\n\n" +
+    "מסמכים: " + b.done + " מתוך " + b.total + "\n" +
+    "שורות מקור שחולצו: " + b.written + " | שורות יעד: " + b.targetRows + " | נכשלו: " + b.failed +
+    (b.supplies ? "\nציוד רפואי (לא נכתב): " + b.supplies : "") +
+    (b.duplicates ? "\nמדידות שכבר קיימות (לא נכתבו): " + b.duplicates : "") +
+    (b.skipped ? "\nבוטל / לא בוצע (לא נכתב): " + b.skipped : "")
   );
+}
+
+// ליבת האצווה — בלי הודעות מסך (מתאימה גם להרצה מתוזמנת). הקטלוג נטען פעם אחת לכל ההרצה
+function _s13_runBatch(ss, sheet) {
+  const t0     = Date.now();
+  const groups = _s13_getEligibleGroups(sheet);
+  const out    = { total: groups.length, done: 0, remaining: 0, retry: false,
+                   written: 0, targetRows: 0, failed: 0, supplies: 0, duplicates: 0, skipped: 0 };
+  Logger.log("[S13] אצווה — נמצאו " + groups.length + " קבוצות (File_ID) זכאיות לחילוץ");
+  const catalog = groups.length ? _s13_loadCatalog() : null;
+
+  for (let k = 0; k < groups.length; k++) {
+    if (k > 0 && Date.now() - t0 > S13_BATCH_MAX_MS) break;
+    Logger.log("[S13] File_ID: " + groups[k].fileId + " | " + groups[k].rows.length + " שורות");
+    const result = _s13_processGroup(ss, sheet, groups[k], catalog);
+    SpreadsheetApp.flush();
+    if (result.retry) { out.retry = true; break; }
+    out.done++;
+    ["written", "targetRows", "failed", "supplies", "duplicates", "skipped"].forEach(function(key) { out[key] += result[key]; });
+  }
+  out.remaining = out.total - out.done;
+  Logger.log("[S13] אצווה — " + JSON.stringify(out) + " | " + Math.round((Date.now() - t0) / 1000) + " שניות");
+  return out;
 }
 // ══════════════════════════════════════════════════════════════════
 // [Task #188] קונפיגורציית Gemini — זהה ל-S09 (תיקוני #180)
@@ -491,8 +532,11 @@ function _s13_buildPrompt(group, fallbackTxt, catalog) {
     rowsBlock += "Event_Date: " + r.eventDate + "\n";
     rowsBlock += "Event_Type: " + r.eventType + "\n";
     // [Task #271 ב1] המערכת אומתה ידנית ב-S10 — מחייבת (היה: "ייתכן שגוי")
-    rowsBlock += "Medical_System (אומת ידנית — מחייב; שנה רק אם הפריט שייך בבירור למערכת אחרת, " +
-      "למשל איבר ממערכת אחרת או מחלה של קרוב משפחה): " + r.medicalSystem + "\n";
+    // [Task #293] שורה שעברה בדיקות קוד בלבד — ברירת מחדל, לא "אומת ידנית"
+    rowsBlock += (r.validated
+      ? "Medical_System (אומת ידנית — מחייב; שנה רק אם הפריט שייך בבירור למערכת אחרת, " +
+        "למשל איבר ממערכת אחרת או מחלה של קרוב משפחה): "
+      : "Medical_System (הוצע בחילוץ — ברירת מחדל; לכל פריט בחר את המערכת של האיבר שלו): ") + r.medicalSystem + "\n";
     rowsBlock += "Issuer: " + r.issuer + "\n";
     rowsBlock += "Summary: " + r.summary + "\n";
     rowsBlock += "סכימת JSON נדרשת לשורה זו: " + _s13_getSchemaBlock(r.routingCategory) + "\n";
@@ -539,7 +583,8 @@ function _s13_buildPrompt(group, fallbackTxt, catalog) {
       "מקטלוג הצד, לפי הכותרת, האבחנה ושם הניתוח. אם הטקסט סותר את עצמו לגבי הצד (למשל \"אונה " +
       "שמאל\" בכותרת ו\"האונה הימנית\" בגוף) — השאר Organ_Side_Code ריק. LAT0 רק לאיבר ללא צדדים שנותח " +
       "כולו (למשל קיבה, ערמונית). איבר עם אונות/צדדים (תריס, ריאה, כבד, כליה) — הצד של מה שנותח (למשל " +
-      "כריתת אונה שמאל של התריס → LAT2). אם הצד לא מופיע בשום מקום — השאר ריק, לא LAT0.\n" +
+      "כריתת אונה שמאל של התריס → LAT2). אם הצד לא מופיע בשום מקום — השאר ריק, לא LAT0. בכל סוגי השורות: אל תעתיק " +
+      "צד או מצב איבר מהדוגמאות המאומתות — רק מה שכתוב במסמך הזה.\n" +
       // [Task #262] שורות רגישות/אלרגיה — קוד אירוע A7, חומר גורם ותגובה
       "(7) שורה שמתארת רגישות, אלרגיה או תופעת לוואי לחומר או לתרופה: Event_Code מסדרת A7 בלבד " +
       "(A7A = אלרגיה — תגובה חיסונית כמו פריחה, נפיחות, קוצר נשימה; A7B = רגישות או אי-סבילות; " +
@@ -562,7 +607,10 @@ function _s13_buildPrompt(group, fallbackTxt, catalog) {
       "שהטקסט סותר את עצמו לגבי הצד — ריק. Organ_State_Code = OST2 לאיבר שהוסר במלואו (\"מצב לאחר כריתת...\"), " +
       "OST1 לאיבר שהוסר חלקית, אחרת ריק. Severity_Code ו-Certainty_Code — לכל ממצא בנפרד. ממצא שמתואר כ\"שינויים " +
       "צפויים לאחר ניתוח\" — ציין זאת ב-Severity_Status. אל תמציא ממצא שאינו בשורה, אל תאחד שני ממצאים לפריט " +
-      "אחד, ואל תוסיף ממצאים תקינים שאינם מופיעים בשורה. כללים (5) ו-(11) חלים על כל פריט בנפרד.\n" +
+      "אחד, ואל תוסיף ממצאים תקינים שאינם מופיעים בשורה. כללים (5) ו-(11) חלים על כל פריט בנפרד. מדידה עם ערך " +
+      "שכתובה בשורה (למשל לחץ תוך-עיני 14 mmHg, חדות ראייה 6/7.5) — פריט משלה, פריט אחד לכל סוג מדידה, והערכים של " +
+      "שני הצדדים כתובים בו ב-Primary_Diagnosis כפי שבשורה. ערך שכתוב לצד אבחנה (למשל HbA1c 6.4 לצד סוכרת) נשאר " +
+      "ב-Primary_Diagnosis של אותה אבחנה. אזכור של מעקב אחר מחלה שיש לה שורה נפרדת במסמך — לא פריט נוסף.\n" +
       // [Task #281] מונח קצר, גודל וגורם לכל ממצא — לכרטיס האינפוגרפי
       "(13) בכל פריט ב-Findings מלא גם: Finding_Term = מונח רפואי בינלאומי קצר באנגלית או קיצור מקובל, עד 3 " +
       "מילים, שמזהה את סוג הממצא (למשל hematoma, nodules, HH, Ca++, osteopenia, degenerative, myelolipoma, " +
@@ -592,7 +640,8 @@ function _s13_buildPrompt(group, fallbackTxt, catalog) {
       "(15) שורה עם Event_Code מסדרת A8 (אבחנה, מחלת רקע) — Item_Status = המצב הקליני של האבחנה לפי המסמך: " +
       "פעיל (מחלה פעילה, בטיפול או במעקב פעיל), כרוני (מחלה כרונית מתמשכת או מאוזנת, למשל סוכרת מאוזנת), " +
       "בהפוגה (למשל סרטן אחרי טיפול ללא עדות למחלה), חלף (מחלה שנרפאה או הסתיימה), נשלל (אבחנה שנשללה " +
-      "במפורש). אם המסמך לא מאפשר לקבוע — ריק; אל תנחש. Family_Relation ריק.\n" +
+      "במפורש). אם המסמך לא מאפשר לקבוע — ריק; אל תנחש. בהפוגה / חלף / נשלל — רק אם המסמך הזה אומר זאת במפורש; " +
+      "ניתוח שבוצע אינו הוכחה להפוגה, ואל תעתיק סטטוס מהדוגמאות המאומתות. Family_Relation ריק.\n" +
        "\n--- קטלוג Organ_Code (קוד=איבר) ---\n" + listOf(catalog.organ, function(o) { return o.desc; }) +
       "\n--- קטלוג Event_Code (קוד=סוג אירוע) ---\n" + listOf(catalog.eventCode, function(o) { return o.desc; }) +
       "\n--- קטלוג Specialty_Code ---\n" + listOf(catalog.specialty, function(o) { return o.raw; }) +
@@ -651,11 +700,23 @@ function _s13_buildPrompt(group, fallbackTxt, catalog) {
       "ו-Task_Description = טקסט ההנחיה המאוחד כפי שמופיע בשורה — אל תפצל אותה להנחיה נפרדת לכל המלצה.\n";
   }
 
+  // [Task #293] שורות תרופה — רק מה שכתוב במסמך: בלי סיבת טיפול ובלי תאריך התחלה שהוסקו
+  const hasDrug = group.rows.some(function(r) { return r.routingCategory === "מרשם תרופה"; });
+  if (hasDrug) {
+    prompt +=
+      "(16) שורה עם Routing_Category \"מרשם תרופה\": Dosage = החוזק ואחריו הכמות למנה, כפי שבמסמך (למשל " +
+      "\"20 MG, 1 tab\"); אם הכמות עצמה היא המינון (למשל \"12 units\", \"1 mg\") — היא בלבד. Frequency = כפי שכתוב " +
+      "במסמך, בלי פירוש. Treatment_Reason — רק אם סיבת הטיפול בתרופה הזו כתובה במסמך; לעולם אל תסיק אותה מסוג " +
+      "התרופה או מאבחנות אחרות — אחרת ריק. Start_Date / End_Date — רק תאריך שכתוב במסמך כתחילת הטיפול או כסופו; " +
+      "תאריך המסמך (Event_Date) אינו תאריך התחלה — אחרת ריק. Active_Ingredient = החומר הפעיל; לציוד רפואי " +
+      "(חיישן, מחט, מקלון בדיקה, דוקרן) — ריק.\n";
+  }
+
   prompt += rowsBlock;
 
   if (fallbackTxt) {
     prompt += "\n--- טקסט מסמך מלא (הקשר נוסף, רק אם שדה חסר מהשורות לעיל) ---\n" +
-      fallbackTxt.substring(0, 15000) + "\n";
+      fallbackTxt.substring(0, 60000) + "\n";
   }
 
   prompt +=
@@ -713,6 +774,39 @@ function _s13_fetchOriginalPart(fileId) {
 // ══════════════════════════════════════════════════════════════════
 
 let _s13_lastFailReason = "";
+let _s13_usage = { calls: 0, tokensIn: 0, tokensOut: 0, tokensThink: 0 }; // מאופס בתחילת כל מסמך
+
+// [Task #293] פענוח JSON עמיד: סוגר עודף ({...}} או ]}} באמצע) וטקסט אחרי סוף האובייקט לא פוסלים תשובה תקינה.
+// תשובה קטועה (סוגריים שלא נסגרו) — שגיאה, כמו קודם
+function _s13_parseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    const start = text.search(/[{\[]/);
+    if (start === -1) throw err;
+    const stack = [];
+    let out = "", inString = false, escaped = false;
+    for (let i = start; i < text.length; i++) {
+      const c = text[i];
+      if (inString) {
+        out += c;
+        if (escaped) escaped = false;
+        else if (c === "\\") escaped = true;
+        else if (c === '"') inString = false;
+        continue;
+      }
+      if (c === '"') inString = true;
+      else if (c === "{" || c === "[") stack.push(c === "{" ? "}" : "]");
+      else if (c === "}" || c === "]") {
+        if (stack[stack.length - 1] !== c) continue; // סוגר עודף
+        stack.pop();
+      }
+      out += c;
+      if (stack.length === 0) return JSON.parse(out);
+    }
+    throw err;
+  }
+}
 
 function _s13_callGemini(prompt, originalPart) {
   let raw = null;
@@ -750,6 +844,13 @@ function _s13_callGemini(prompt, originalPart) {
 
     const json      = JSON.parse(bodyText);
     const candidate = json.candidates && json.candidates[0];
+
+    // [Task #222] צריכת הטוקנים — מצטברת על כל הקריאות של המסמך
+    const usage = json.usageMetadata || {};
+    _s13_usage.calls++;
+    _s13_usage.tokensIn    += usage.promptTokenCount     || 0;
+    _s13_usage.tokensOut   += usage.candidatesTokenCount || 0;
+    _s13_usage.tokensThink += usage.thoughtsTokenCount   || 0;
 
     if (!candidate) {
       _s13_lastFailReason = "NO_CANDIDATE";
@@ -791,25 +892,11 @@ function _s13_callGemini(prompt, originalPart) {
     const wrapResults = function(obj) { return Array.isArray(obj) ? { results: obj } : obj; };
 
     try {
-      return wrapResults(JSON.parse(raw));
+      return wrapResults(_s13_parseJson(raw));
     } catch (parseErr) {
-      const firstBrace = raw.indexOf("{");
-      const lastBrace   = raw.lastIndexOf("}");
-      if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-        try {
-          return wrapResults(JSON.parse(raw.substring(firstBrace, lastBrace + 1)));
-        } catch (innerErr) {
-          _s13_lastFailReason = "JSON_PARSE";
-          logParseContext(innerErr, raw.substring(firstBrace, lastBrace + 1));
-          Logger.log("[S13] חילוץ תת-מחרוזת JSON נכשל גם הוא — raw (1000 תווים ראשונים): " +
-            raw.substring(0, 1000));
-          return null;
-        }
-      }
       _s13_lastFailReason = "JSON_PARSE";
       logParseContext(parseErr, raw);
-      Logger.log("[S13] JSON.parse נכשל ולא נמצאו סוגריים מסולסלים תואמים — raw " +
-        "(1000 תווים ראשונים): " + raw.substring(0, 1000));
+      Logger.log("[S13] פענוח JSON נכשל — raw (1000 תווים ראשונים): " + raw.substring(0, 1000));
       return null;
     }
 
@@ -820,6 +907,124 @@ function _s13_callGemini(prompt, originalPart) {
     return null;
   }
 }
+// ══════════════════════════════════════════════════════════════════
+// [Task #293] רק מה שכתוב במסמך — בדיקות קוד על תשובת Gemini לפני הכתיבה.
+// evidence = סיכום השורה ביומן + הציטוט מהמסמך (עמודות E + M).
+// ══════════════════════════════════════════════════════════════════
+
+// מילים שמעידות במפורש על מצב קליני שאינו פעיל — בלעדיהן הסטטוס נכתב ריק
+const S13_STATUS_EVIDENCE = {
+  "בהפוגה": /הפוגה|רמיסיה|remission|\bNED\b|no evidence of (disease|recurrence)|(ללא|אין) (עדות|סימני|סימן)/i,
+  "חלף":    /חלף|חלפ|נרפא|החלי[םמ]|הסתיי|לשעבר|בעבר|\bresolved\b|\bpast\b|\bformer\b|history of|\bs\/p\b|status post|(מצב|סטטוס) לאחר/i,
+  "נשלל":   /נשלל|שלילת|ללא|אין |לא נמצא|ruled out|\bno\b|negative/i
+};
+
+const S13_SUPPLY_RE   = /\b(sensor|needles?|lancets?|strips?|syringes?|glucometer)\b|חיישן|מחט|דוקרנ?|מקלונ|סטיק|מזרק|מד סוכר/i;
+const S13_STRENGTH_RE = /(?:\d+(?:\.\d+)?\s?\/\s?)?\d+(?:\.\d+)?\s?(?:MCG|MG|IU|G)(?:\s?\/\s?\d+(?:\.\d+)?\s?(?:MCG|MG|IU|ML))?(?![A-Z])/gi;
+
+function _s13_itemStatus(status, evidence) {
+  const need = S13_STATUS_EVIDENCE[status];
+  return (!need || need.test(evidence || "")) ? status : "";
+}
+
+// צד ומצב איבר — רק אם המסמך מזכיר אותם באחת משורותיו (הדוגמאות המאומתות גרמו להעתקת צד ממסמכים אחרים); אחרת
+// ריק. כשהמסמך המקורי צורף לקריאה (ctx.hasDocument) שורות היומן הן ראיה חלקית, ולכן הבדיקה לא מופעלת
+const S13_SIDE_EVIDENCE = {
+  "LAT1": /ימין|ימנ|[Rr]ight|RIGHT|\bR[Tt]\b|\bRE\b|\bOD\b/,
+  "LAT2": /שמאל|[Ll]eft|LEFT|\bL[Tt]\b|\bLE\b|\bOS\b/
+};
+const S13_REMOVED_STATES   = ["OST1", "OST2"];
+const S13_REMOVED_EVIDENCE = /כרית|כרות|הוסר|הסרת|הוצא|העדר|היעדר|חסר|קטוע|קטיע|לאחר|שרוול|טבעת|post|status|s\/p|ectomy|remov|resect|absent|amput|sleeve|banding/i;
+
+function _s13_sideCode(option, ctx) {
+  const need = option && !ctx.hasDocument ? S13_SIDE_EVIDENCE[option.code] : null;
+  return (need && !need.test(ctx.docEvidence || "")) ? null : option;
+}
+
+function _s13_organStateCode(option, ctx) {
+  if (!option || ctx.hasDocument || S13_REMOVED_STATES.indexOf(option.code) === -1) return option;
+  return S13_REMOVED_EVIDENCE.test(ctx.docEvidence || "") ? option : null;
+}
+
+// מרשם שבוטל, או פריט שכל תוכנו "לא בוצע" — נשאר ביומן בלבד, לא נשלח ל-Gemini ולא נכתב לגליון יעד
+function _s13_notPerformed(r) {
+  const summary = (r.summary || "").toString().trim();
+  if (/^לא בוצע[.\s]*$/.test(summary)) return true;
+  return r.routingCategory === "מרשם תרופה" &&
+    /סטטוס\s*:?\s*בוטל|מרשם\s+(ש)?בוטל|\bcancell?ed\b/i.test(summary + " " + (r.citation || ""));
+}
+
+// ציוד רפואי שנרשם במסמך כמרשם (חיישן, מחט, מקלון, דוקרן) — בלי חומר פעיל
+function _s13_isSupply(fields, evidence) {
+  return !(fields.Active_Ingredient || "").toString().trim() &&
+    S13_SUPPLY_RE.test((fields.Drug_Name || "") + " " + (evidence || ""));
+}
+
+// חוזק יחיד מתוך טקסט ("... TAB 20MG 30 20MG" → "20 MG"); כמה חוזקים שונים → ריק (לא מנחשים)
+function _s13_strengthOf(text) {
+  const found = (text || "").toString().match(S13_STRENGTH_RE) || [];
+  if (!found.length) return "";
+  const digits = found.map(function(f) { return (f.match(/\d+(?:\.\d+)?/g) || []).join("/"); });
+  if (digits.some(function(d) { return d !== digits[0]; })) return "";
+  return found[found.length - 1].replace(/(\d)\s*([A-Za-z])/g, "$1 $2").trim();
+}
+
+// מינון: אם אין בו יחידת חוזק ("1 tab") — מוסיפים את החוזק מהשם או מהיומן ("20 MG, 1 tab")
+function _s13_drugDosage(dosage, drugName, evidence) {
+  const d = (dosage || "").toString().trim();
+  if (/\d\s?(MCG|MG|IU|G|GR|UNITS?)(?![A-Z])|מ["״]?ג|מק["״]?ג|מיליגרם|מיקרוגרם|יחידות|%/i.test(d)) return d;
+  const strength = _s13_strengthOf(drugName) || _s13_strengthOf(evidence);
+  if (!strength) return d;
+  return d ? strength + ", " + d : strength;
+}
+
+// תדירות בנוסח "Times per" של כללית: "2 Day" = פעמיים ביום, "0 Day" = לא צוין. כל נוסח אחר — ללא שינוי.
+// קודם מסיום סיכום היומן (הנוסח המקורי), אחר כך מתשובת Gemini
+function _s13_drugFrequency(frequency, summary) {
+  const f = (frequency || "").toString().trim();
+  const m = (summary || "").toString().match(/(?:^|\s)(\d+)\s+(Day|Week|Month)\s*$/i) || f.match(/^(\d+)\s*(Day|Week|Month)$/i);
+  if (!m) return f;
+  const n = parseInt(m[1], 10);
+  if (n === 0) return "לא צוין";
+  const unit = { day: "ביום", week: "בשבוע", month: "בחודש" }[m[2].toLowerCase()];
+  return (n === 1 ? "פעם" : n === 2 ? "פעמיים" : n + " פעמים") + " " + unit;
+}
+
+// תאריך מתשובת Gemini — רק אם הוא (או החודש והשנה שלו) כתוב בראיה; אחרת ריק
+function _s13_dateInEvidence(dateStr, evidence) {
+  const norm = _s13_normalizeDate(dateStr);
+  const m = String(norm || "").match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!m) return "";
+  const d = "0?" + Number(m[1]), mo = "0?" + Number(m[2]), y = "(?:" + m[3] + "|" + m[3].slice(2) + ")", sep = "[./\\-]";
+  const full  = new RegExp("(^|\\D)" + d + sep + mo + sep + y + "(\\D|$)");
+  const month = new RegExp("(^|[^\\d./\\-])" + mo + sep + m[3] + "(\\D|$)");
+  return (full.test(evidence || "") || (Number(m[1]) === 1 && month.test(evidence || ""))) ? norm : "";
+}
+
+// סיבת טיפול — רק אם לפחות מילה אחת ממנה (3 תווים ומעלה) כתובה בראיה; אחרת ריק
+function _s13_reasonInEvidence(reason, evidence) {
+  const r  = (reason || "").toString().trim();
+  const ev = (evidence || "").toString().toLowerCase();
+  const words = r.toLowerCase().split(/[^A-Za-zא-ת0-9]+/).filter(function(w) { return w.length >= 3; });
+  return words.some(function(w) { return ev.indexOf(w) !== -1; }) ? r : "";
+}
+
+// מפתחות המדידות שכבר בגליון (תאריך | שם | ערך מספרי) — כדי לא לכתוב אותה מדידה פעמיים
+function _s13_measureKey(date, name, valueNum, tz) {
+  const d = date instanceof Date ? Utilities.formatDate(date, tz, "dd/MM/yyyy") : String(_s13_normalizeDate(date) || "").trim();
+  return d + "|" + String(name || "").trim().toLowerCase() + "|" + String(valueNum);
+}
+
+function _s13_existingMeasures(sheet, tz) {
+  const keys = {};
+  const last = sheet.getLastRow();
+  if (last < 5) return keys;
+  sheet.getRange(5, 1, last - 4, 15).getValues().forEach(function(r) { // A = Test_Date, B = Test_Name, O = Value_Num
+    if (r[14] !== "") keys[_s13_measureKey(r[0], r[1], r[14], tz)] = true;
+  });
+  return keys;
+}
+
 // ══════════════════════════════════════════════════════════════════
 // בניית מערך הערכים לשורה בגליון היעד, לפי סדר העמודות המדויק
 // ב-COLUMN_MAP.gs (SHEETS_MAP) לכל אחד מ-5 הגליונות.
@@ -840,13 +1045,19 @@ function _s13_buildRowValues(routingCategory, fields, ctx) {
       // ממלא אותם מהקטלוג (בוטל "דם תמיד SYS06"). Specimen מחוץ לרשימה → "אחר".
       const specimenRaw = (fields.Specimen || "").toString().trim();
       const specimen    = S13_LAB_SPECIMENS.indexOf(specimenRaw) !== -1 ? specimenRaw : "אחר";
+      // [Task #293] מדד חיוני בלי טווח ובלי הערכה במסמך — הסטטוס ריק (לא מסיקים "תקין")
+      const hasRange    = [fields.Ref_Low, fields.Ref_High, fields.Normal_Range].some(function(v) {
+        return v !== null && v !== undefined && v.toString().trim() !== "";
+      });
+      const assessed    = /תקין|תקינ|גבוה|נמוך|חריג|normal|high|low|elevated/i.test(ctx.evidence || "");
+      const labStatus   = (specimen === "מדידה" && !hasRange && !assessed) ? "" : (fields.Status || "");
       return [
         _s13_normalizeDate(ctx.eventDate),
         fields.Test_Name || "",
         fields.Category || "",
         fields.Value || "",
         fields.Normal_Range || "",
-        fields.Status || "",
+        labStatus,
         fields.Doctor_Note || "",
         sourceUrl,
         ctx.fileId,
@@ -900,10 +1111,11 @@ function _s13_buildRowValues(routingCategory, fields, ctx) {
       return [
         fields.Drug_Name || "",
         fields.Active_Ingredient || "",
-        fields.Dosage || "",
-        fields.Frequency || "",
-        fields.Treatment_Reason || "",
-        _s13_normalizeDate(fields.Start_Date) || "",
+        // [Task #293] מינון עם החוזק, תדירות מתורגמת, סיבה ותאריך התחלה — רק אם כתובים במסמך
+        _s13_drugDosage(fields.Dosage, fields.Drug_Name, ctx.evidence),
+        _s13_drugFrequency(fields.Frequency, ctx.summary),
+        _s13_reasonInEvidence(fields.Treatment_Reason, ctx.evidence),
+        _s13_dateInEvidence(fields.Start_Date, ctx.evidence),
         _s13_normalizeDate(fields.End_Date) || "",
         fields.Status || "פעיל",
         ctx.issuer || "",
@@ -979,8 +1191,8 @@ function _s13_buildRowValues(routingCategory, fields, ctx) {
       const certainty = _s13_validateCode(cat.certainty, noSeverity ? "CRT4" : fields.Certainty_Code);
       // [Task #224] מצב וצד איבר — רק קוד שקיים בקטלוג (אחרת ריק)
       // [Task #279] לא רק בשורת ניתוח — גם בכל ממצא של מצב רפואי (מצב וצד לכל ממצא)
-      const organState = isFamily ? null : _s13_validateCode(cat.organState, fields.Organ_State_Code);
-      const organSide  = isFamily ? null : _s13_validateCode(cat.organSide,  fields.Organ_Side_Code);
+      const organState = isFamily ? null : _s13_organStateCode(_s13_validateCode(cat.organState, fields.Organ_State_Code), ctx);
+      const organSide  = isFamily ? null : _s13_sideCode(_s13_validateCode(cat.organSide,  fields.Organ_Side_Code), ctx);
       // [Task #262] חומר גורם ותגובה — רק בשורת רגישות (קוד אירוע A7 מאומת מול הקטלוג),
       // וקוד החומר רק אם קיים בקטלוג התרופות (אחרת ריק — שם החומר נשאר ב-Primary_Diagnosis)
       // [Task #271 ב1] קוד החומר מותר גם בשורת חיסון (A9C); התגובה — רק ברגישות
@@ -991,7 +1203,9 @@ function _s13_buildRowValues(routingCategory, fields, ctx) {
       const itemStatusRaw = (fields.Item_Status || "").toString().trim();
       // [Task #282] סטטוס גם בשורת אבחנה A8 (מצב קליני)
       const isDiagnosis   = !!eventCode && eventCode.code.indexOf(S13_DIAGNOSIS_EVENT_CODE_PREFIX) === 0;
-      const itemStatus    = ((isHistory || isDiagnosis) && S13_ITEM_STATUSES.indexOf(itemStatusRaw) !== -1) ? itemStatusRaw : "";
+      // [Task #293] אבחנה (A8): "בהפוגה" / "חלף" / "נשלל" — רק אם המסמך אומר זאת, אחרת ריק
+      const itemStatusOk  = ((isHistory || isDiagnosis) && S13_ITEM_STATUSES.indexOf(itemStatusRaw) !== -1) ? itemStatusRaw : "";
+      const itemStatus    = isDiagnosis ? _s13_itemStatus(itemStatusOk, ctx.evidence) : itemStatusOk;
       const relationRaw   = (fields.Family_Relation || "").toString().trim();
       const relation      = (isFamily && S13_FAMILY_RELATIONS.indexOf(relationRaw) !== -1) ? relationRaw : "";
       return [
@@ -1066,7 +1280,7 @@ function _s13_genTendency(value) {
 // [Task #264] בדיקה גנטית — אותו מסלול: שורה לכל תכונה ב-Results
 // ══════════════════════════════════════════════════════════════════
 
-// [Task #281] מחזירה את מספר שורות היעד שנכתבו בפועל (0 = כישלון)
+// [Task #281] מחזירה את מספר שורות היעד שנכתבו בפועל (0 = כישלון, אלא אם ctx.supply / ctx.duplicates)
 function _s13_writeExtractedRow(ss, routingCategory, fields, ctx) {
   const targetSheetName = S13_TARGET_SHEETS[routingCategory] || S13_TARGET_SHEETS["כללי"];
   const sheet = ss.getSheetByName(targetSheetName);
@@ -1076,10 +1290,17 @@ function _s13_writeExtractedRow(ss, routingCategory, fields, ctx) {
     return 0;
   }
 
+  // [Task #293] ציוד רפואי — נשאר ביומן האירועים בלבד, לא נכתב לתרופות
+  if (routingCategory === "מרשם תרופה" && _s13_isSupply(fields, ctx.evidence)) {
+    ctx.supply = true;
+    Logger.log("[S13] ציוד רפואי — לא נכתב ל-" + targetSheetName + ": " + (fields.Drug_Name || ctx.summary));
+    return 0;
+  }
+
   if (routingCategory === "בדיקת דם" || routingCategory === "בדיקה גנטית") {
     const isGen = routingCategory === "בדיקה גנטית";
     const items = Array.isArray(fields.Results) ? fields.Results : [fields];
-    const listRows = items.filter(function(it) {
+    let listRows = items.filter(function(it) {
       if (!it) return false;
       return isGen
         ? ((it.Finding || "").toString().trim() || (it.Gene_Symbol || "").toString().trim())
@@ -1090,6 +1311,18 @@ function _s13_writeExtractedRow(ss, routingCategory, fields, ctx) {
     if (listRows.length === 0) {
       Logger.log("[S13] אין " + (isGen ? "תכונות גנטיות" : "תוצאות מעבדה") + " לכתיבה | File_ID: " + ctx.fileId);
       return 0;
+    }
+    // [Task #293] מדידה (לחץ דם, משקל...) שכבר קיימת בגליון — אותו תאריך, שם וערך — לא נכתבת שוב
+    if (!isGen && listRows.some(function(r) { return r[13] === "מדידה"; })) {
+      const tz       = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
+      const existing = _s13_existingMeasures(sheet, tz);
+      const before   = listRows.length;
+      listRows = listRows.filter(function(r) {
+        return !(r[13] === "מדידה" && r[14] !== "" && existing[_s13_measureKey(r[0], r[1], r[14], tz)]);
+      });
+      ctx.duplicates = before - listRows.length;
+      if (ctx.duplicates) Logger.log("[S13] " + ctx.duplicates + " מדידות כבר קיימות ב-" + targetSheetName + " — לא נכתבו שוב");
+      if (listRows.length === 0) return 0;
     }
     sheet.getRange(sheet.getLastRow() + 1, 1, listRows.length, listRows[0].length).setValues(listRows);
     Logger.log("[S13] נכתבו " + listRows.length + (isGen ? " תכונות" : " תוצאות") + " ל-" + targetSheetName + " | File_ID: " + ctx.fileId);
@@ -1123,106 +1356,168 @@ function _s13_writeExtractedRow(ss, routingCategory, fields, ctx) {
 // ══════════════════════════════════════════════════════════════════
 // עיבוד קבוצה מלאה: פרומפט → Gemini → (fallback ל-TXT אם חלקי) →
 // כתיבה לגליונות היעד → סימון Extraction_Status="חולץ" על כל שורה
-// שטופלה בהצלחה. מחזירה {success, written, failed, targetRows}.
+// שטופלה בהצלחה. מחזירה {success, retry, written, failed, targetRows, supplies, duplicates, skipped}.
 // [Task #281] written = שורות מקור שחולצו | targetRows = שורות יעד שנכתבו בפועל
 // ══════════════════════════════════════════════════════════════════
 
-function _s13_processGroup(ss, sourceSheet, group) {
-  // [Task #220 שלב ב] קטלוג מיפוי_קודים — נטען פעם אחת לכל מסמך (File_ID)
-  const catalog = _s13_loadCatalog();
+function _s13_processGroup(ss, sourceSheet, group, sharedCatalog) {
+  const t0 = Date.now();
+  _s13_usage = { calls: 0, tokensIn: 0, tokensOut: 0, tokensThink: 0 };
+  const out = { success: false, retry: false, written: 0, failed: 0, targetRows: 0, supplies: 0, duplicates: 0, skipped: 0 };
+
+  // [Task #293] מרשם שבוטל / "לא בוצע" — מסומן ביומן ולא נשלח ל-Gemini
+  const rows = group.rows.filter(function(r) {
+    if (!_s13_notPerformed(r)) return true;
+    sourceSheet.getRange(r.row, 9).setValue("לא נכתב"); // I = Extraction_Status
+    Logger.log("[S13] שורה " + r.row + " — בוטל / לא בוצע, לא נכתב ליעד: " + r.summary);
+    out.skipped++;
+    return false;
+  });
+  if (rows.length === 0) { out.success = true; return out; }
+  group = { fileId: group.fileId, rows: rows };
+
+  // [Task #220 שלב ב] קטלוג מיפוי_קודים — פעם אחת לכל מסמך, או משותף לכל האצווה (_s13_runBatch)
+  const catalog = sharedCatalog || _s13_loadCatalog();
   // [Task #230] דוגמאות מאומתות (S16) — בלי שורות המסמך הנוכחי
   if (catalog) catalog.examples = _s13_loadVerifiedExamples(ss, group.fileId);
+
+  // תוצאות תקינות בלבד: rowIndex שקיים בקבוצה, ושדות (גם אם הוחזרו בלי העטיפה fields)
+  const validResults = function(response) {
+    const list = response && Array.isArray(response.results) ? response.results : [];
+    return list.filter(function(r) { return r && group.rows[r.rowIndex] !== undefined; }).map(function(r) {
+      return { rowIndex: Number(r.rowIndex), fields: r.fields || r };
+    }).filter(function(r) { // פריט ריק לא נכתב כשורה ריקה — נחשב חסר
+      return Object.keys(r.fields).some(function(k) { return k !== "rowIndex" && r.fields[k] !== "" && r.fields[k] !== null; });
+    });
+  };
+  const missingRows = function(results) {
+    const have = {};
+    results.forEach(function(r) { have[r.rowIndex] = true; });
+    return group.rows.map(function(r, idx) { return idx; }).filter(function(idx) { return !have[idx]; });
+  };
+  const readText = function() {
+    const txtUrl = _s13_fetchTxtUrlByFileId(group.fileId);
+    return txtUrl ? _s13_fetchTxtContent(txtUrl) : null;
+  };
+  const busy = function() { return /^HTTP_(429|503)$/.test(_s13_lastFailReason); };
 
   // [Task #264] בדיקה גנטית ובדיקת דם (רשימת תוצאות) — המסמך עצמו הוא מקור
   // הנתונים (פאנל, המלצה לכל תכונה, גן, טווחים), ולא רק סיכום שורת היומן.
   // לכן המסמך המקורי מצורף כבר בקריאה הראשונה. שאר הסוגים — ללא שינוי.
+  // [Task #293] מקור שלא ניתן לצרף (Word, מסמך גוגל, מעל 15MB) — טקסט ההמרה כבר בקריאה הראשונה
   const needsDocument = group.rows.some(function(r) {
     return r.routingCategory === "בדיקה גנטית" || r.routingCategory === "בדיקת דם";
   });
   let originalPart = needsDocument ? _s13_fetchOriginalPart(group.fileId) : null;
-
-  let prompt;
+  let hasDocument  = !!originalPart;
   let response;
 
   if (originalPart) {
-    prompt   = _s13_buildPrompt(group, "המסמך המקורי מצורף לבקשה זו כקובץ — הוא המקור העיקרי: חלץ ממנו את כל השדות שבסכימה, גם אם אינם מופיעים בשורות לעיל.", catalog);
-    response = _s13_callGemini(prompt, originalPart);
+    response = _s13_callGemini(_s13_buildPrompt(group, "המסמך המקורי מצורף לבקשה זו כקובץ — הוא המקור העיקרי: חלץ ממנו את כל השדות שבסכימה, גם אם אינם מופיעים בשורות לעיל.", catalog), originalPart);
     Logger.log("[S13] File_ID " + group.fileId + " — קריאה ראשונה עם המסמך המקורי (רשימת תוצאות)");
   } else {
-    prompt   = _s13_buildPrompt(group, null, catalog);
-    response = _s13_callGemini(prompt);
+    const text  = needsDocument ? readText() : null;
+    hasDocument = !!text;
+    response = _s13_callGemini(_s13_buildPrompt(group, text, catalog));
   }
+  if (!response && busy()) { out.retry = true; return out; }
 
-  let results = response && response.results;
-  const incomplete = !results || results.length < group.rows.length;
+  let results = validResults(response);
+  const missing = missingRows(results);
 
   // חלופה א' — נופל להקשר המסמך המלא רק אם התשובה חלקית/ריקה.
   // [Task #268] קודם המסמך המקורי (PDF/תמונה) מצורף כקובץ; טקסט ה-TXT רק אם
   // המקור לא זמין (פורמט לא נתמך, קובץ מעל 15MB או כשל קריאה) — כמו ב-S09.
-  // [Task #264] אם המקור כבר נקרא בקריאה הראשונה — אותו קובץ משמש שוב (ללא קריאה נוספת מ-Drive).
-  if (incomplete) {
-    Logger.log("[S13] File_ID " + group.fileId + " — תשובה חלקית/ריקה (סיבה: " +
+  // [Task #298] הניסיון החוזר משלים רק את השורות החסרות — תוצאות הקריאה הראשונה לא נדרסות
+  if (missing.length) {
+    Logger.log("[S13] File_ID " + group.fileId + " — חסרות " + missing.length + " מתוך " + group.rows.length + " שורות (סיבה: " +
       (_s13_lastFailReason || "תוצאות חסרות") + "), מנסה שוב עם המסמך המקורי (או TXT כגיבוי)");
 
     originalPart = originalPart || _s13_fetchOriginalPart(group.fileId);
-
-    if (originalPart) {
-      prompt   = _s13_buildPrompt(group, "המסמך המקורי מצורף לבקשה זו כקובץ — חפש בו את הפרט החסר.", catalog);
-      response = _s13_callGemini(prompt, originalPart);
-      results  = response && response.results;
-      Logger.log("[S13] File_ID " + group.fileId + " — ניסיון חוזר עם המסמך המקורי");
-    } else {
-      const txtUrl     = _s13_fetchTxtUrlByFileId(group.fileId);
-      const fallbackTxt = txtUrl ? _s13_fetchTxtContent(txtUrl) : null;
-
-      if (fallbackTxt) {
-        prompt   = _s13_buildPrompt(group, fallbackTxt, catalog);
-        response = _s13_callGemini(prompt);
-        results  = response && response.results;
-        Logger.log("[S13] File_ID " + group.fileId + " — ניסיון חוזר עם TXT (גיבוי)");
-      }
+    const text = originalPart ? null : readText();
+    if (originalPart || text) {
+      response = _s13_callGemini(_s13_buildPrompt(group, originalPart
+        ? "המסמך המקורי מצורף לבקשה זו כקובץ — חפש בו את הפרט החסר." : text, catalog), originalPart);
+      Logger.log("[S13] File_ID " + group.fileId + " — ניסיון חוזר עם " + (originalPart ? "המסמך המקורי" : "TXT (גיבוי)"));
+      const added = validResults(response).filter(function(r) { return missing.indexOf(r.rowIndex) !== -1; });
+      added.forEach(function(r) { r.hasDocument = true; });
+      results = results.concat(added);
     }
   }
 
-  if (!results || results.length === 0) {
+  if (results.length === 0) {
+    out.retry  = busy();
+    out.failed = group.rows.length;
     Logger.log("[S13] File_ID " + group.fileId + " — כשל מלא, אין תוצאות לכתיבה (סיבה: " +
       (_s13_lastFailReason || "לא ידועה") + ")");
-    return { success: false, written: 0, failed: group.rows.length, targetRows: 0 };
+    return out;
   }
 
-  let written    = 0;
-  let failed     = 0;
-  let targetRows = 0;
+  const docEvidence = group.rows.map(function(r) { return (r.summary || "") + " " + (r.citation || ""); }).join(" ");
 
-  results.forEach(function(result) {
-    const idx = result.rowIndex;
-    const eventRow = group.rows[idx];
-    if (!eventRow) {
-      Logger.log("[S13] File_ID " + group.fileId + " — rowIndex " + idx + " בתשובת Gemini לא תואם לשום שורה בקבוצה");
-      failed++;
-      return;
-    }
+  // כל התוצאות של שורת יומן אחת נכתבות יחד, ואז השורה מסומנת פעם אחת
+  group.rows.forEach(function(eventRow, idx) {
+    const mine = results.filter(function(r) { return r.rowIndex === idx; });
+    let rowsWritten = 0, supply = false, existing = 0;
 
-    const ctx = {
-      fileId:        group.fileId,
-      issuer:        eventRow.issuer,
-      eventDate:     eventRow.eventDate,
-      eventType:     eventRow.eventType,
-      medicalSystem: eventRow.medicalSystem,
-      catalog:       catalog
-    };
+    mine.forEach(function(result) {
+      const ctx = {
+        fileId:        group.fileId,
+        issuer:        eventRow.issuer,
+        eventDate:     eventRow.eventDate,
+        eventType:     eventRow.eventType,
+        medicalSystem: eventRow.medicalSystem,
+        summary:       (eventRow.summary || "").toString(),
+        evidence:      (eventRow.summary || "") + " " + (eventRow.citation || ""), // [Task #293] מה כתוב במסמך
+        docEvidence:   docEvidence,
+        hasDocument:   hasDocument || !!result.hasDocument,
+        catalog:       catalog
+      };
+      rowsWritten += _s13_writeExtractedRow(ss, eventRow.routingCategory, result.fields, ctx);
+      supply       = supply || !!ctx.supply;
+      existing    += ctx.duplicates || 0;
+    });
 
-    const rowsWritten = _s13_writeExtractedRow(ss, eventRow.routingCategory, result.fields || {}, ctx);
+    out.duplicates += existing;
+    if (supply) out.supplies++;
 
-    if (rowsWritten > 0) {
-      sourceSheet.getRange(eventRow.row, 9).setValue("חולץ"); // I = Extraction_Status
-      written++;
-      targetRows += rowsWritten;
+    if (rowsWritten > 0 || supply || existing) {
+      sourceSheet.getRange(eventRow.row, 9).setValue(supply && !rowsWritten ? "ציוד" : "חולץ"); // I = Extraction_Status
+      out.written++;
+      out.targetRows += rowsWritten;
     } else {
-      failed++;
+      out.failed++;
+      Logger.log("[S13] שורה " + eventRow.row + " — " + (mine.length ? "לא נכתבה אף שורת יעד" : "אין תוצאה") + ", נשארת ממתינה: " + eventRow.summary);
     }
   });
 
-  Logger.log("[S13] File_ID " + group.fileId + " הושלם — חולצו: " + written + " | שורות יעד: " + targetRows + " | נכשלו: " + failed);
-  return { success: written > 0, written: written, failed: failed, targetRows: targetRows };
+  out.success = out.written > 0;
+  _s13_saveUsage(ss, group.fileId, Math.round((Date.now() - t0) / 1000));
+  Logger.log("[S13] File_ID " + group.fileId + " הושלם — חולצו: " + out.written + " | שורות יעד: " + out.targetRows + " | נכשלו: " + out.failed +
+    " | ציוד: " + out.supplies + " | מדידות קיימות: " + out.duplicates + " | לא נכתב: " + out.skipped);
+  return out;
+}
+
+// [Task #222] צריכת הטוקנים של S13 — בתעודת הזהות של המסמך (ניהול_מיילים, עמודה Z, שדה s13), ליד זו של S07 ו-S09.
+// שורה ישנה בלי תעודת זהות — ביומן ההרצה בלבד. כשל ברישום לא מפיל את החילוץ
+function _s13_saveUsage(ss, fileId, seconds) {
+  const usage = Object.assign({ seconds: seconds }, _s13_usage);
+  Logger.log("[S13] טוקנים | File_ID " + fileId + " | " + JSON.stringify(usage));
+  try {
+    const sheet = ss.getSheetByName("ניהול_מיילים");
+    const first = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
+    const ids   = sheet.getRange(first, 1, sheet.getLastRow() - first + 1, 1).getValues();
+    for (let i = 0; i < ids.length; i++) {
+      if ((ids[i][0] || "").toString().trim() !== fileId) continue;
+      const cell = sheet.getRange(first + i, 26); // Z = תעודת זהות
+      const raw  = (cell.getValue() || "").toString().trim();
+      if (!raw) return;
+      const identity = JSON.parse(raw);
+      identity.s13 = usage;
+      cell.setValue(JSON.stringify(identity));
+      return;
+    }
+  } catch (e) {
+    Logger.log("[S13] ⚠️ רישום הטוקנים נכשל: " + e.message);
+  }
 }
