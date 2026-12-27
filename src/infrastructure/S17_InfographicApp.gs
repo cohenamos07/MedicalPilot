@@ -1,6 +1,6 @@
 /**
  * @file        S17_InfographicApp.gs
- * @version 1.12.0 | @updated 14/12/2026 20:44 | @service S17
+ * @version 1.13.0 | @updated 27/12/2026 21:39 | @service S17
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S17_InfographicApp.gs
  * @description יישום האינפוגרפיקה לרופא (Task #260) — צד השרת. בונה את נתוני התצוגה מהקודים בלבד (לא
  *              מקריאת המסמך) ומגיש את App_Infographic.html בשתי דרכים: יישום ווב (doGet, גישה "רק אני")
@@ -14,9 +14,14 @@
  *                בירושה LOINC ← פאנל ← מערכת (בלוק שיוך_איברים); שם קצר וטווח ייחוס לפי מין המטופל מבלוק
  *                טווחי_ייחוס (s17_readRefRanges — מאתר את הבלוק לפי התווית בשורה 3), רק לנקודה בלי טווח
  *                מהמסמך. מסמך שנמצא רק במעבדה / בגנטיקה — requested="lab" / "gen".
- *              מצב נוכחי (s17_buildNow) — תרופות מאוחדות לפי חומר פעיל (INN מקטלוג ATC), הנחיות (קוד,
- *                יעד, תאריך יעד, פתוחה/בוצעה), מספר המסמכים שנבדקו (s17_countSourceDocs).
- *              גנטיקה (s17_buildGen) — שורה לכל תכונה (מאוחדת לפי Trait_Code), נטייה 0-3, ACMG.
+ *              מצב נוכחי (s17_buildNow) — תרופות מאוחדות לפי חומר פעיל (INN מקטלוג ATC): המסמך האחרון קובע לפי
+ *                Doc_Date (s17_docDates), המינון מהמסמך האחרון שיש בו מינון (s17_medDose), "הופסק" ותאריך "נכון ל-";
+ *                הנחיות (קוד, יעד, תאריך יעד, פתוחה/בוצעה) — יעד שזהה לתאריך המסמך נחשב בלי יעד, נוסח קבוע לא מוצג,
+ *                הנחיה זהה פעם אחת; מספר המסמכים שנבדקו (s17_countSourceDocs).
+ *              גנטיקה (s17_buildGen) — שורה לכל תכונה (מאוחדת לפי Trait_Code; שורה בלי קוד לא מוצגת), נטייה 0-3, ACMG.
+ *              בעיות רפואיות — שם אחיד לפי מילון שמות נרדפים (S17_PROBLEM_SYNONYMS); ממצא שאינו בעיה והסבר כללי
+ *                ממכתב ייעוץ גנטי מסומנים ולא נכנסים לרשימת הבעיות.
+ *              תמונות איברים (s17_loadOrganPack) — קובץ organ_pack.json מהדרייב, להגדלת איבר בלשונית היסטוריה.
  *              פרופיל (s17_buildProfile) — הרשומה הראשונה מסוג מטופל בפרופיל_מטופלים_מטפלים: מין, שנת
  *                לידה, גיל, הדגמה.
  *              "רענן אינפוגרפיקה" (s17_refreshInfographic) — הרענון המשותף (s17_refreshCore): בניית הנתונים
@@ -33,7 +38,8 @@
  *                ייצוא ידני של קובץ HTML עצמאי: s17_exportSnapshotForDoctor.
  * @impacts     קריאה: יומן_מצב_רפואי, בדיקות_דם, תרופות_קבועות, הנחיות_רפואיות_ומשימות, בדיקות_גנטיות,
  *              פרופיל_מטופלים_מטפלים (עמודות לפי כותרות שורה 4, נתונים משורה 5); יומן_אירועים_רפואי —
- *              File_ID; מיפוי_קודים — לפי מספרי עמודה קבועים: איברים A, אירוע E, התמחות J, חומרה O,
+ *              File_ID; ניהול_מיילים — File_ID, Doc_Date; organ_pack.json (תיקיית תמונות_איברים);
+ *              מיפוי_קודים — לפי מספרי עמודה קבועים: איברים A, אירוע E, התמחות J, חומרה O,
  *              ודאות Y, מצב איבר AD, צד AI, תרופות BA, מאפייני מעבדה BG, תכונות BM, פאנלים BS, הנחיות BX,
  *              שיוך_איברים CI-CM; לפי תווית: טווחי_ייחוס (כרגע CO-CT); תיקיית האייקונים בדרייב (מטמון
  *              CacheService, 6 שעות, לפי מזהה קובץ).
@@ -56,9 +62,9 @@
  *              App_Infographic.html (s17_include, בתבנית) | הרצה ידנית מהעורך (setupInfographicAppIconEvents
  *              — מפנה ל-setupSheetStructure ב-ViewEngine.gs; s17_exportSnapshotForDoctor)
  * @functions   doGet | s17_renderPage | runInfographicAppIconEvents | setupInfographicAppIconEvents |
- *              s17_include | s17_readCatalogBlock | s17_buildCatalogs | s17_dateToTs | s17_loadIcons |
+ *              s17_include | s17_readCatalogBlock | s17_buildCatalogs | s17_dateToTs | s17_loadIcons | s17_loadOrganPack |
  *              s17_readOrganLinks | s17_readRefRanges | s17_buildLab | s17_readSheetObjects |
- *              s17_countSourceDocs | s17_buildNow | s17_buildGen | s17_buildProfile | s17_buildPayload |
+ *              s17_countSourceDocs | s17_docDates | s17_medDose | s17_buildNow | s17_buildGen | s17_buildProfile | s17_buildPayload |
  *              s17_exportSnapshotForDoctor | s17_buildSnapshotHtml | s17_stripSourceLinks | s17_syncViewCopy |
  *              s17_splitChunks | s17_pidRowMap | s17_readPeople | s17_specMaps | s17_checkRecipients |
  *              s17_ownerKey | s17_sha256Hex | s17_writeOwnerHash | s17_waNumber | s17_waText | s17_waLink |
@@ -67,8 +73,9 @@
  *              (+ S17_PROFILE_SHEET_NAME, S17_SEND_TYPES, S17_GMAIL_DRAFTS_URL, S17_VIEW_SHEET_ID,
  *              S17_VIEW_URL, S17_VIEW_PID_PATTERN, S17_VIEW_DEFAULT_KEY, S17_VIEW_CHUNK_CHARS,
  *              S17_OWNER_KEY_PROP, S17_VIEW_SETTINGS, S17_OWNER_HASH_KEY, S17_WA_BASE, S17_LINK_COLS,
- *              S17_MAP_COL_LINK, S17_REF_BLOCK_LABEL)
- * @changes     [v1.12.0] Task #299 — רענן אינפוגרפיקה, שלח לנמען עם תצוגה מקדימה, מייל ישיר, ווטסאפ וקישור אישי
+ *              S17_MAP_COL_LINK, S17_REF_BLOCK_LABEL, S17_MAIL_SHEET_NAME, S17_ORGAN_PACK_ID,
+ *              S17_ORGAN_VIEW_ICONS, S17_PROBLEM_SYNONYMS, S17_NOT_PROBLEM, S17_BOILERPLATE_INSTR)
+ * @changes     [v1.13.0] Task #293 — המסמך האחרון קובע, כללי תצוגה, תמונות איברים
  */
 
 // ══════════════════════════════════════════════════════════════════
@@ -116,6 +123,41 @@ const S17_MAP_COL_TRAIT     = 65;  // BM-BR תכונות_גנטיות
 const S17_GEN_TENDENCY_LEVEL = { "אין": 0, "נמוכה": 1, "בינונית": 2, "גבוהה": 3 };
 const S17_GEN_ACMG_ABBR = { "פתוגני": "P", "כנראה פתוגני": "LP", "משמעות לא ודאית": "VUS",
                             "כנראה שפיר": "LB", "שפיר": "B" };
+
+// [Task #293] ניהול_מיילים — תאריך המסמך (Doc_Date) לפי File_ID; קובע איזו שורת תרופה היא העדכנית
+const S17_MAIL_SHEET_NAME   = "ניהול_מיילים";
+// [Task #293] חבילת תמונות האיברים (תיקיית תמונות_איברים) — קובץ JSON אחד: מפתח תמונה ← data URI
+const S17_ORGAN_PACK_ID     = "1y3aNNlB2ERc1NAQNvQq1LeyqRT4zhWBA";
+// [Task #293] אייקוני הסמנים בלשונית היסטוריה (App_Infographic) — נטענים גם כשאין רשומה עם הקוד עצמו
+const S17_ORGAN_VIEW_ICONS  = ["SYS00", "SYS00A", "SYS01", "SYS01B", "SYS01I", "SYS01J", "SYS01O", "SYS02A", "SYS03A",
+  "SYS04", "SYS04A", "SYS05B", "SYS05D", "SYS05E", "SYS06A", "SYS06B", "SYS06E", "SYS07A", "SYS09A", "SYS09C", "SYS09F",
+  "SYS10A", "SYS10B", "SYS10C", "SYS10F", "SYS10I", "SYS11A", "SYS12A", "SYS13", "SYS13A", "SYS13B"];
+// [Task #293] שמות נרדפים של אותה אבחנה — מוצגים כבעיה אחת, בשם הראשון. הכלל הראשון שמתאים קובע.
+const S17_PROBLEM_SYNONYMS = [
+  [/^(controlled )?(niddm|iddm|dm|t2dm)$|diabetes/i,                       "type 2 diabetes (T2DM)"],
+  [/^htn$|hypertension/i,                                                  "hypertension (HTN)"],
+  [/lipid(a)?emia|cholesterol/i,                                           "dyslipidemia"],
+  [/^osa$|sleep apnea|^apnea|central (apnea|events)|^ohs$/i,               "sleep apnea (OSA)"],
+  [/^bph$|prostatic hyperplasia/i,                                         "benign prostatic hyperplasia (BPH)"],
+  [/^s\/p nephrectomy$/i,                                                  "s/p nephrectomy"],
+  [/\brcc\b|renal cell|metastatic carcinoma/i,                             "renal cell carcinoma (RCC)"],
+  [/^s\/p hemithyroidectomy$/i,                                            "s/p hemithyroidectomy"],
+  [/thyroid carcinoma|papillary carcinoma|follicular carcinoma/i,          "thyroid carcinoma"],
+  [/pathologic(al)? fracture/i,                                            "pathological fracture"],
+  [/^gerd$|reflux/i,                                                       "GERD"],
+  [/sleeve|bariatric/i,                                                    "bariatric surgery (sleeve)"],
+  [/obes|overweight/i,                                                     "obesity"],
+  [/an(a)?emia/i,                                                          "anemia"],
+  [/dilated (ascending )?aorta/i,                                          "dilated ascending aorta"],
+  [/enlarged lymph|lymphadenopathy/i,                                      "lymphadenopathy"],
+  [/bullous/i,                                                             "bullous lesions"],
+  [/daytime sleepiness|fatigue/i,                                          "fatigue"],
+  [/white coverings|membranous coverings/i,                                "oral mucosal lesions"]
+];
+// [Task #293] רישום טכני שאינו בעיה רפואית — לא מוצג ברשימת הבעיות
+const S17_NOT_PROBLEM = /^(background diseases|no complications|antibiotic therapy|oncology|low risk|fit for work|normal\b.*|no .*|wound normal)$/i;
+// [Task #293] נוסח קבוע של מכתבים — לא הנחיה אישית, לא מוצג
+const S17_BOILERPLATE_INSTR = /צילומים קודמים|בדיקות קודמות להשווא|לפנות לרופא המטפל (עם דוח|אשר יסביר)|להגיע עם מכתב זה/;
 
 // משפחות קוד אירוע שמייצגות את המסמך עצמו (בדיקה/אשפוז) — לכותרת המסמך
 const S17_DOC_EVENT_FAMILIES = ["A0", "A1", "A2", "A3", "A4", "A5", "A6"];
@@ -286,6 +328,17 @@ function s17_loadIcons(keys, iconMap) {
     Logger.log("[S17] שמירת אייקונים במטמון נכשלה: " + e.message);
   }
   return icons;
+}
+
+// [Task #293] תמונות האיברים לזום בלשונית היסטוריה — קובץ אחד מהדרייב (קריאה אחת). הקובץ חסר או פגום —
+// אובייקט ריק: הזום מוצג בלי תמונה, שאר התצוגה לא נפגעת.
+function s17_loadOrganPack() {
+  try {
+    return JSON.parse(DriveApp.getFileById(S17_ORGAN_PACK_ID).getBlob().getDataAsString("UTF-8"));
+  } catch (e) {
+    Logger.log("[S17] ⚠️ תמונות האיברים לא נטענו: " + e.message);
+    return {};
+  }
 }
 
 // [Task #269] בלוק שיוך_איברים (CI-CM) במיפוי_קודים: Item_Code | Item_Type | Organ_Code |
@@ -490,9 +543,35 @@ function s17_countSourceDocs(ss) {
   return Object.keys(ids).length;
 }
 
-// [שלב 4] נתוני לשונית "עכשיו": תרופות (מאוחדות לפי החומר הפעיל — השורה עם
-// תאריך ההתחלה המאוחר ביותר) והנחיות. קודים בלבד: INN מקטלוג התרופות, קוד הנחיה,
-// סוג טיפול, מינון ותדירות מהעמודות המובנות. קריאה בלבד.
+// [Task #293] תאריך המסמך לפי File_ID, מ-ניהול_מיילים. עמודות לפי שם הכותרת בשורה 4.
+// מחזיר { File_ID: "DD/MM/YYYY" }; גליון או עמודה חסרים — מפה ריקה. קריאה בלבד.
+function s17_docDates(ss) {
+  const out = {};
+  s17_readSheetObjects(ss, S17_MAIL_SHEET_NAME).forEach(function(r) {
+    if (r["File_ID"] && s17_dateToTs(r["Doc_Date"]) !== null) out[r["File_ID"]] = r["Doc_Date"];
+  });
+  return out;
+}
+
+// [Task #293] המנה של שורת תרופה אחת. מנה משולבת (5/160 MG) נקראת מעמודת Dosage המקורית; נטילה
+// לסירוגין — הטקסט המקורי; אחרת — מהעמודות המובנות. אין מנה — null.
+function s17_medDose(r) {
+  const raw  = r["Dosage"] || "";
+  const freq = r["Frequency"] || "";
+  if (/לסירוגין|alternat/i.test(freq + " " + raw)) return { text: freq || raw };
+  const combo = raw.match(/^\s*(\d+(?:\.\d+)?\/\d+(?:\.\d+)?)\s*(mg|mcg)\b(?!\s*\/)/i);
+  const dose  = combo ? combo[1] : (r["Dose_Amount"] || "");
+  if (!dose) return null;
+  return { dose: dose, unit: (combo ? combo[2] : (r["Dose_Unit"] || "")).toLowerCase(),
+           perDay: r["Times_Per_Day"] || "", perWeek: r["Days_Per_Week"] || "" };
+}
+
+// [שלב 4] נתוני לשונית "עכשיו": תרופות והנחיות. קודים בלבד: INN מקטלוג התרופות, קוד הנחיה,
+// סוג טיפול, מינון ותדירות. קריאה בלבד.
+// [Task #293] תרופה = כל השורות של אותו חומר פעיל. המסמך האחרון קובע (לפי Doc_Date, לא Start_Date):
+// מצב (הופסק), תאריך סיום ו"נכון ל-". המינון — מהמסמך האחרון שיש בו מינון, עם כל החוזקים שבו.
+// סוג טיפול חסר — מהשורה האחרונה של אותו חומר שיש בה סוג.
+// הנחיות: יעד שזהה לתאריך המסמך — בלי יעד; נוסח קבוע לא מוצג; הנחיה פתוחה זהה — פעם אחת (האחרונה).
 function s17_buildNow(ss) {
   const codeSheet = ss.getSheetByName(S17_CODE_MAP_SHEET_NAME);
   const atcNames = {};
@@ -500,40 +579,74 @@ function s17_buildNow(ss) {
   const instrNames = {};
   s17_readCatalogBlock(codeSheet, S17_MAP_COL_INSTR).forEach(function(o) { instrNames[o.code] = o.name; });
 
-  const medsByKey = {};
-  const meds = [];
+  const docDates = s17_docDates(ss);
+  const groups = {};
+  const order = [];
   s17_readSheetObjects(ss, S17_MEDS_SHEET_NAME).forEach(function(r) {
     const atc = r["ATC_Code"] || "";
     const inn = (atc && atcNames[atc]) || (r["Active_Ingredient"] || r["Drug_Name"] || "").toLowerCase();
     if (!inn) return;
-    const key = inn;  // איחוד לפי החומר הפעיל — שורה עם ATC ושורה בלי ATC של אותה תרופה מתאחדות
-    const med = {
-      key: key, atc: atc, inn: inn, system: r["Medical_System"] || "",
-      dose: r["Dose_Amount"] || "", unit: r["Dose_Unit"] || "",
-      perDay: r["Times_Per_Day"] || "", perWeek: r["Days_Per_Week"] || "",
-      type: r["Treatment_Type"] || "", status: r["Status"] || "",
-      start: r["Start_Date"] || "", end: r["End_Date"] || "",
-      startTs: s17_dateToTs(r["Start_Date"]), endTs: s17_dateToTs(r["End_Date"]),
-      verified: r["Enrich_Status"] === "מאומת", url: r["Source_URL"] || "", rows: 1
+    const docDate = docDates[r["File_ID"]] || r["Start_Date"] || "";
+    if (!groups[inn]) { groups[inn] = []; order.push(inn); }
+    groups[inn].push({ r: r, atc: atc, docDate: docDate, ts: s17_dateToTs(docDate) || 0 });
+  });
+  const meds = order.map(function(inn) {
+    const rows = groups[inn].slice().sort(function(a, b) { return b.ts - a.ts; });   // מהמסמך החדש לישן
+    const first = function(test) { return rows.filter(test)[0] || null; };
+    const last = rows.filter(function(x) { return x.ts === rows[0].ts; });
+    const withDose = first(function(x) { return !!s17_medDose(x.r); });
+    const doses = [];
+    const seen = {};
+    if (withDose) {
+      rows.filter(function(x) { return x.ts === withDose.ts; }).forEach(function(x) {
+        const d = s17_medDose(x.r);
+        if (!d) return;
+        const k = JSON.stringify(d);
+        if (!seen[k]) { seen[k] = true; doses.push(d); }
+      });
+      doses.sort(function(a, b) { return (parseFloat(b.dose) || 0) - (parseFloat(a.dose) || 0); });
+    }
+    const withType = first(function(x) { return !!x.r["Treatment_Type"]; });
+    const withSys  = first(function(x) { return x.r["Medical_System"] && x.r["Medical_System"] !== "SYS00"; }) ||
+                     first(function(x) { return !!x.r["Medical_System"]; });   // מערכת ספציפית עדיפה על "כללית"
+    const withAtc  = first(function(x) { return !!x.atc; });
+    const ending   = last.filter(function(x) { return !!x.r["End_Date"]; })[0] || null;
+    const lead     = ending || last[0];
+    return {
+      key: inn, atc: withAtc ? withAtc.atc : "", inn: inn, system: withSys ? withSys.r["Medical_System"] : "",
+      doses: doses, doseDate: withDose ? withDose.docDate : "",
+      type: withType ? withType.r["Treatment_Type"] : "",
+      stopped: last.every(function(x) { return x.r["Status"] === "הופסק"; }),
+      start: lead.r["Start_Date"] || "", end: ending ? ending.r["End_Date"] : "",
+      startTs: s17_dateToTs(lead.r["Start_Date"]), endTs: ending ? s17_dateToTs(ending.r["End_Date"]) : null,
+      asOf: rows[0].docDate, asOfTs: rows[0].ts || null,
+      coded: last.some(function(x) { return x.r["Enrich_Status"] === "מאומת"; }),
+      url: last[0].r["Source_URL"] || "", rows: rows.length
     };
-    const prev = medsByKey[key];
-    if (!prev) { medsByKey[key] = med; meds.push(med); return; }
-    // איחוד לפי קוד — נשארת השורה המאוחרת (או המאומתת כשאין תאריך)
-    const newer = (med.startTs || 0) > (prev.startTs || 0) ||
-                  ((med.startTs || 0) === (prev.startTs || 0) && med.verified && !prev.verified);
-    med.rows = prev.rows + 1;
-    if (newer) { meds[meds.indexOf(prev)] = med; medsByKey[key] = med; } else { prev.rows = med.rows; }
   });
 
-  const instructions = s17_readSheetObjects(ss, S17_INSTR_SHEET_NAME).map(function(r) {
-    return {
+  const instructions = [];
+  const openByText = {};
+  s17_readSheetObjects(ss, S17_INSTR_SHEET_NAME).forEach(function(r) {
+    const text = r["Task_Description"] || "";
+    if (S17_BOILERPLATE_INSTR.test(text)) return;
+    const due = (r["Due_Date"] && r["Due_Date"] !== r["Instruction_Date"]) ? r["Due_Date"] : "";
+    const x = {
       code: r["Instruction_Code"] || "", kind: r["Instruction_Kind"] || "",
       target: r["Target_Code"] || "", system: r["Medical_System"] || "",
-      date: r["Instruction_Date"] || "", due: r["Due_Date"] || "",
-      dateTs: s17_dateToTs(r["Instruction_Date"]), dueTs: s17_dateToTs(r["Due_Date"]),
-      open: r["Status"] !== "בוצע", verified: r["Enrich_Status"] === "מאומת",
+      date: r["Instruction_Date"] || "", due: due,
+      dateTs: s17_dateToTs(r["Instruction_Date"]), dueTs: s17_dateToTs(due),
+      open: r["Status"] !== "בוצע", coded: r["Enrich_Status"] === "מאומת",
       url: r["Source_URL"] || ""
     };
+    const k = x.open && text ? text.replace(/[\s.,;]+/g, " ").trim() : "";
+    const prev = k ? openByText[k] : null;
+    if (prev) {
+      if ((x.dateTs || 0) > (prev.dateTs || 0)) { instructions[instructions.indexOf(prev)] = x; openByText[k] = x; }
+      return;
+    }
+    if (k) openByText[k] = x;
+    instructions.push(x);
   });
 
   return { meds: meds, instructions: instructions, atcNames: atcNames, instrNames: instrNames,
@@ -542,8 +655,8 @@ function s17_buildNow(ss) {
 
 // [שלב 4] נתוני לשונית "גנטיקה" — שורה לכל תכונה, מאוחדות לפי Trait_Code (נשארת
 // השורה המאוחרת). קודים בלבד: קוד התכונה, השם מקטלוג התכונות (BM), פאנל PNL-G,
-// דרגת נטייה (0-3), סמל גן / וריאנט / גנוטיפ, ACMG כקיצור. שורה בלי קוד תכונה —
-// נשארת נפרדת (לא מאוחדת). קריאה בלבד.
+// דרגת נטייה (0-3), סמל גן / וריאנט / גנוטיפ, ACMG כקיצור. [Task #293] שורה בלי קוד
+// תכונה — לא מוצגת. files — כל המסמכים בגליון. קריאה בלבד.
 function s17_buildGen(ss) {
   const codeSheet = ss.getSheetByName(S17_CODE_MAP_SHEET_NAME);
   const traitNames = {};
@@ -551,16 +664,19 @@ function s17_buildGen(ss) {
 
   const byKey = {};
   const traits = [];
-  s17_readSheetObjects(ss, S17_GEN_SHEET_NAME).forEach(function(r, i) {
+  const genFiles = {};   // [Task #293] כל המסמכים שיש להם שורות בגליון הגנטיקה
+  s17_readSheetObjects(ss, S17_GEN_SHEET_NAME).forEach(function(r) {
     const code = r["Trait_Code"] || "";
+    if (r["File_ID"]) genFiles[r["File_ID"]] = true;
+    if (!code) return;     // [Task #293] שורה בלי קוד תכונה (למשל בדיקה של בן משפחה מתוך מכתב הייעוץ) — לא מוצגת
     const level = S17_GEN_TENDENCY_LEVEL.hasOwnProperty(r["Tendency"]) ? S17_GEN_TENDENCY_LEVEL[r["Tendency"]] : -1;
     const t = {
-      key: code || ("ROW" + i), code: code, name: (code && traitNames[code]) || "",
+      key: code, code: code, name: (code && traitNames[code]) || "",
       panel: r["Panel_Code"] || "PNL-G00", system: r["Medical_System"] || "",
       level: level, gene: r["Gene_Symbol"] || "", variant: r["Variant_ID"] || "",
       genotype: r["Genotype"] || "", acmg: S17_GEN_ACMG_ABBR[r["ACMG_Class"]] || "",
       date: r["Test_Date"] || "", dateTs: s17_dateToTs(r["Test_Date"]),
-      verified: r["Enrich_Status"] === "מאומת", url: r["Source_URL"] || "",
+      coded: r["Enrich_Status"] === "מאומת", url: r["Source_URL"] || "",
       file: r["File_ID"] || "", files: r["File_ID"] ? [r["File_ID"]] : [], rows: 1
     };
     const prev = byKey[t.key];
@@ -571,7 +687,7 @@ function s17_buildGen(ss) {
     if ((t.dateTs || 0) >= (prev.dateTs || 0)) { t.files = files; traits[traits.indexOf(prev)] = t; byKey[t.key] = t; }
     else { prev.rows = t.rows; prev.files = files; }
   });
-  return { traits: traits };
+  return { traits: traits, files: Object.keys(genFiles) };
 }
 
 // [Task #271] פרופיל המטופל (שלב א) — מין ושנת לידה.
@@ -701,6 +817,7 @@ function s17_buildPayload(requestedDocKey) {
       .forEach(function(k) { if (k) keySet[k] = true; });
   });
   if (iconMap["RECO"]) keySet["RECO"] = true;
+  S17_ORGAN_VIEW_ICONS.forEach(function(k) { if (iconMap[k]) keySet[k] = true; });   // [Task #293]
 
   // [שלב 3] מעבדה — ואייקון מערכת הגוף לכל פאנל (לפי Medical_System)
   const lab = s17_buildLab(ss);
@@ -715,6 +832,15 @@ function s17_buildPayload(requestedDocKey) {
   // [שלב 4] גנטיקה — תכונות, ואייקון מערכת לכל אחת
   const gen = s17_buildGen(ss);
   gen.traits.forEach(function(t) { if (t.system && iconMap[t.system]) keySet[t.system] = true; });
+  // [Task #293] אבחנה (A8) ממסמך ייעוץ גנטי — הסבר כללי על תסמונות, לא אבחנה של המטופל; שם אחיד לאבחנה
+  records.forEach(function(r) {
+    if (!/^A8/.test(r.eventCode || "")) return;
+    r.counsel = gen.files.indexOf(r.fileId) !== -1;
+    const term = (r.findingTerm || r.diagnosis.name || "").trim();
+    const syn = S17_PROBLEM_SYNONYMS.filter(function(x) { return x[0].test(term); })[0];
+    r.canon = syn ? syn[1] : "";
+    r.notProblem = r.counsel || S17_NOT_PROBLEM.test(term) || (r.severity.code === "SEV5" && !r.itemStatus);
+  });
   // [שלב 3] המסמך של השורה המסומנת לא ביומן המצב — אולי הוא מסמך מעבדה או גנטיקה
   let requestedWhere = requestedDocKey ? (requestedFound ? "found" : "missing") : "";
   if (requestedWhere === "missing" && lab.tests.some(function(t) {
@@ -740,6 +866,7 @@ function s17_buildPayload(requestedDocKey) {
     requested:   requestedWhere,
     requestedKey: requestedDocKey,
     icons:       icons,
+    organImgs:   s17_loadOrganPack(),    // [Task #293] תמונות האיברים (App_Infographic)
     systemNames: systemNames,
     organNames:  catalogs.organs,
     severity:    catalogs.severity,
