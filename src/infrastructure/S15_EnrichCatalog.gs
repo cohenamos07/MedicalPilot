@@ -1,6 +1,6 @@
 /**
  * @file        S15_EnrichCatalog.gs
- * @version     1.10.1 | @updated 12/12/2026 20:40 | @service S15
+ * @version     1.11.0 | @updated 27/12/2026 21:39 | @service S15
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S15_EnrichCatalog.gs
  * @description שירות העשרת קטלוגים ואימותם — מנוע כללי לפי תחום (S15_DOMAINS), תחום עם handler מקבל
  *              פרומפט ופענוח משלו (_s15_getHandler). לכל גליון יעד: סורק שורות שעמודת הסטטוס שלהן ריקה,
@@ -9,6 +9,8 @@
  *              "הוצע", וההצעה לקטלוג נשמרת ב-Script Properties (S15_PENDING_CATALOG) עד אישור. ארבעה תחומים:
  *              תרופות_קבועות — בלוק BA-BF, מפתח ATC; Treatment_Type אוטומטי (_s15_suggestTreatmentType, בלי
  *                Gemini) רק לתרופה עם קוד ורק כשהתא ריק.
+ *                קריאות Gemini במנות של 40 (S15_MED_BATCH_SIZE); חיפוש בקטלוג גם לפי חומר פעיל; בקוד — ריכוז אינו
+ *                מנה, ותדירות שבועית. נטילה לסירוגין או מרווח שאין לו עמודה — השורה נשארת "הוצע".
  *              הנחיות_רפואיות_ומשימות — בלוק BX-CB, INS00-INS09, רשימה סגורה (לעולם לא קוד חדש) → "מאומת".
  *              בדיקות_דם — בלוק BG-BL, מפתח LOINC (קטלוג פתוח); פאנל מרשימה סגורה BS-BW (ברירת מחדל PNL-L00).
  *              בדיקות_גנטיות — בלוק BM-BR, מפתח GTR-nnn (קוד פנימי; תכונה חדשה — הקוד הפנוי הבא, אותו שם
@@ -39,6 +41,8 @@
  *              s15_genLoadRowByNumber, s15_genApprove | S16_ValidateMedicalStatus.gs (_s15_callGemini)
  * @functions   runS15Enrich | _s15_getDomain | _s15_readCatalog | _s15_normalizeName |
  *              _s15_findInCatalog | _s15_collectPendingRows | _s15_buildPrompt |
+ *              _s15_medCallBatches | _s15_medIngredientKey | _s15_medFindByIngredient |
+ *              _s15_medResolveCode | _s15_medParseDose | _s15_medWeekly | _s15_medRowValues |
  *              _s15_callGemini | _s15_cleanCode | _s15_cleanNumber |
  *              _s15_savePendingCatalog | _s15_getPendingCatalog |
  *              s15_showValidation | _s15_buildValidationPayload |
@@ -58,7 +62,7 @@
  *              _s15_genBuildValidationPayload | s15_genLoadRowByNumber |
  *              _s15_genWriteTraitCatalog | _s15_genWriteGene | _s15_genCleanupPending |
  *              s15_genApprove
- * @changes     [v1.10.1] Task #292 — ניקוי כותרת
+ * @changes     [v1.11.0] Task #293 — תרופות: חומר פעיל, ריכוז, תדירות שבועית, מנות
  */
 
 // ══════════════════════════════════════════════════════════════════
@@ -72,6 +76,7 @@ const S15_GEMINI_MAX_TOKENS  = 32768;
 const S15_PROP_PENDING_CATALOG = "S15_PENDING_CATALOG";
 const S15_STATUS_SUGGESTED     = "הוצע";
 const S15_STATUS_VERIFIED      = "מאומת";
+const S15_MED_BATCH_SIZE       = 40; // [Task #293] תרופות בקריאת Gemini אחת — קריאה ארוכה מדי נקטעת בזמן
 
 // ══════════════════════════════════════════════════════════════════
 // הגדרות לפי תחום — מפתח = שם גליון היעד. הוספת תחום (בדיקות דם,
@@ -174,12 +179,11 @@ function runS15Enrich() {
     } else {
       pending.forEach(function(item) {
         item.catalogMatch = _s15_findInCatalog(catalog, item.name);
+        item.dose         = _s15_medParseDose(item.ctx.dosage);
       });
-      prompt = _s15_buildPrompt(domain, pending);
     }
 
-    const response = _s15_callGemini(prompt);
-    const results  = response && response.results;
+    const results = handler ? (_s15_callGemini(prompt) || {}).results : _s15_medCallBatches(domain, pending);
 
     if (!results || results.length === 0) {
       ui.alert("❌ ההעשרה נכשלה — לא התקבלה תשובה תקינה מ-Gemini. בדוק Logger לפירוט.");
@@ -189,6 +193,7 @@ function runS15Enrich() {
     let written       = 0;
     let fromCatalog   = 0;
     let newSuggested  = 0;
+    let verified      = 0;
     let failed        = 0;
     let typed         = 0;   // [Task #245] סוג טיפול שנקבע לפי הכלל הקבוע
     const suggestions = {};
@@ -223,9 +228,13 @@ function runS15Enrich() {
         written++;
         return;
       }
-      let code = _s15_cleanCode(result.atcCode, domain.codePattern);
-      if (item.catalogMatch) {
-        code = item.catalogMatch.code; // הקטלוג המאומת גובר על הצעת Gemini
+      // [Task #293] שם מסחרי מהקטלוג, ואם אין — חומר פעיל מהקטלוג (_s15_medResolveCode)
+      const resolved   = _s15_medResolveCode(catalog, item, _s15_cleanCode(result.atcCode, domain.codePattern), result.activeIngredient);
+      const values     = _s15_medRowValues(item, result);
+      const isVerified = resolved.verified && !values.doubt;
+      const code       = resolved.code;
+      if (isVerified) verified++;
+      if (resolved.entry) {
         fromCatalog++;
       } else if (code) {
         const prev = suggestions[code];
@@ -242,11 +251,11 @@ function runS15Enrich() {
 
       const rowValues = [
         code,
-        String(result.doseAmount || "").trim(),
-        String(result.doseUnit || "").trim(),
-        _s15_cleanNumber(result.timesPerDay),
-        _s15_cleanNumber(result.daysPerWeek),
-        item.catalogMatch ? S15_STATUS_VERIFIED : S15_STATUS_SUGGESTED
+        values.doseAmount,
+        values.doseUnit,
+        values.timesPerDay,
+        values.daysPerWeek,
+        isVerified ? S15_STATUS_VERIFIED : S15_STATUS_SUGGESTED
       ];
       sheet.getRange(item.row, domain.firstTargetCol, 1, rowValues.length).setValues([rowValues]);
       written++;
@@ -257,7 +266,7 @@ function runS15Enrich() {
         const typeCell = sheet.getRange(item.row, S15_MED_COLS.treatmentType);
         if (!String(typeCell.getValue() || "").trim()) {
           const endDate = sheet.getRange(item.row, S15_MED_COLS.end).getValue();
-          typeCell.setValue(_s15_suggestTreatmentType(endDate, item.ctx.frequency, item.ctx.dosage));
+          typeCell.setValue(_s15_suggestTreatmentType(endDate, item.ctx.frequency, item.ctx.dosage, code));
           typed++;
         }
       }
@@ -270,7 +279,8 @@ function runS15Enrich() {
 
     ui.alert(
       "✅ העשרה הושלמה — " + domain.label + "\n\n" +
-      "שורות שעודכנו: " + written + " (סטטוס \"" + S15_STATUS_SUGGESTED + "\")\n" +
+      "שורות שעודכנו: " + written + "\n" +
+      (handler ? "" : "סטטוס \"" + S15_STATUS_VERIFIED + "\": " + verified + " | סטטוס \"" + S15_STATUS_SUGGESTED + "\": " + (written - verified) + "\n") +
       "זוהו בקטלוג המאומת: " + fromCatalog + "\n" +
       "הצעות לקוד חדש (ממתינות לאימות): " + newSuggested + "\n" +
       (failed ? "נכשלו: " + failed + "\n" : "") +
@@ -402,7 +412,7 @@ function _s15_buildPrompt(domain, pending) {
     rowsBlock += "\n--- שורה " + (idx + 1) + " (rowIndex=" + idx + ") ---\n";
     rowsBlock += "שם התרופה: " + item.name + "\n";
     rowsBlock += "חומר פעיל (אם צוין במסמך): " + (item.ctx.activeIngredient || "—") + "\n";
-    rowsBlock += "מינון (טקסט חופשי): " + (item.ctx.dosage || "—") + "\n";
+    rowsBlock += "מינון (טקסט חופשי): " + ((item.dose ? item.dose.text : item.ctx.dosage) || "—") + "\n";
     rowsBlock += "תדירות (טקסט חופשי): " + (item.ctx.frequency || "—") + "\n";
     rowsBlock += "סיבת טיפול (אם צוינה): " + (item.ctx.reason || "—") + "\n";
     if (item.catalogMatch) {
@@ -419,12 +429,12 @@ function _s15_buildPrompt(domain, pending) {
     "4. medicalSystem — קוד מערכת הגוף שהתרופה מטפלת בה, לפי ייעוד הטיפול (לא לפי צורת המתן), " +
     "מתוך הרשימה בלבד: " + systemsList + ". אם הייעוד אינו ברור — SYS00.\n" +
     "5. doseAmount — כמות המנה כמספר, כפי שמופיעה בשדה \"מינון\" בלבד (בשילוב: למשל 5/160). " +
-    "ריכוז או חוזק שמופיעים בשם התרופה (למשל 0.1% במשחה) אינם מנה — אל תיקח אותם. ריק אם שדה המינון ריק.\n" +
+    "ריכוז או חוזק שמופיעים בשם התרופה (למשל 0.1% במשחה, 2MG/1ML בסירופ) אינם מנה — אל תיקח אותם. ריק אם שדה המינון ריק.\n" +
     "6. doseUnit — יחידת המנה מתוך שדה \"מינון\" בלבד (MG / MCG / IU / ML / UNIT / APPLICATION וכו'). " +
     "ריק אם לא צוינה.\n" +
     "7. timesPerDay — מספר הפעמים ביום כמספר. בכתיב הישראלי \"X1\" או \"1X1 ביום\" = פעם ביום, " +
-    "\"X2\" = פעמיים ביום, \"1X3 בשבוע\" = פעם ביום. ריק אם לא צוין.\n" +
-    "8. daysPerWeek — מספר ימים בשבוע כמספר, רק אם צוין במפורש (למשל \"1X3 בשבוע\" = 3). " +
+    "\"X2\" = פעמיים ביום, \"1X3 בשבוע\" = פעם ביום. ריק אם לא צוין, ו\"פעם בשבוע\" = ריק.\n" +
+    "8. daysPerWeek — מספר ימים בשבוע כמספר, רק אם צוין במפורש (למשל \"1X3 בשבוע\" = 3, \"פעם בשבוע\" = 1). " +
     "ריק אם התרופה יומית או אם לא צוין.\n" +
     "כלל ברזל: אל תמציא מינון או תדירות שלא כתובים בשורה — שדה חסר נשאר ריק.\n" +
     rowsBlock +
@@ -432,6 +442,142 @@ function _s15_buildPrompt(domain, pending) {
     '{"results":[{"rowIndex":0,"atcCode":"","activeIngredient":"","therapeuticGroup":"","medicalSystem":"",' +
     '"doseAmount":"","doseUnit":"","timesPerDay":"","daysPerWeek":""},...]}' +
     " — מערך אחד עם " + pending.length + " איברים, לפי סדר השורות לעיל.";
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293] תרופות — קריאות Gemini במנות. מנה שנכשלה: השורות שלה נשארות ממתינות
+// ══════════════════════════════════════════════════════════════════
+
+function _s15_medCallBatches(domain, pending) {
+  const results = [];
+  for (let start = 0; start < pending.length; start += S15_MED_BATCH_SIZE) {
+    const chunk    = pending.slice(start, start + S15_MED_BATCH_SIZE);
+    const response = _s15_callGemini(_s15_buildPrompt(domain, chunk));
+    if (!response || !Array.isArray(response.results)) {
+      Logger.log("[S15] מנת תרופות נכשלה — שורות " + chunk[0].row + "-" + chunk[chunk.length - 1].row + " נשארו ממתינות");
+      continue;
+    }
+    response.results.forEach(function(result) {
+      const idx = Number(result.rowIndex);
+      if (!chunk[idx]) {
+        Logger.log("[S15] rowIndex " + result.rowIndex + " מחוץ למנה שמתחילה בשורה " + chunk[0].row);
+        return;
+      }
+      result.rowIndex = start + idx;
+      results.push(result);
+    });
+  }
+  return results;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293] חיפוש בקטלוג לפי חומר פעיל — בלי סיומת מלח (furoate, HCL...), ובשילוב בכל סדר
+// ══════════════════════════════════════════════════════════════════
+
+function _s15_medIngredientKey(text) {
+  return String(text || "").toUpperCase().split(/\s*(?:\+|\/|,|;|&|\bAND\b)\s*/).map(function(part) {
+    const base = part.trim().replace(/\s+(FUROATE|HCL|HYDROCHLORIDE|SODIUM|SOD|MESYLATE|MESILATE|MALEATE|BESYLATE|BESILATE|CALCIUM|MONOHYDRATE)\.?$/, "");
+    return _s15_normalizeName(base);
+  }).filter(function(part) { return part; }).sort().join("+");
+}
+
+function _s15_medFindByIngredient(catalog, ingredient) {
+  const key = _s15_medIngredientKey(ingredient);
+  if (!key) return null;
+  const found = catalog.filter(function(entry) { return _s15_medIngredientKey(entry.name) === key; });
+  return found.length === 1 ? found[0] : null; // כמה קודים לאותו חומר — אין הכרעה אוטומטית
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293] קביעת הקוד לשורת תרופה. שם מסחרי בקטלוג → קוד הקטלוג, מאומת.
+// חומר פעיל בקטלוג → קוד הקטלוג; מאומת רק אם החומר כתוב בשורה ו-Gemini הציע קוד
+// מאותה קבוצה אנטומית (אות ראשונה). קבוצה אחרת (למשל תרסיס אף מול משחה) → קוד Gemini, "הוצע".
+// ══════════════════════════════════════════════════════════════════
+
+function _s15_medResolveCode(catalog, item, geminiCode, geminiIngredient) {
+  if (item.catalogMatch) return { code: item.catalogMatch.code, entry: item.catalogMatch, verified: true };
+
+  const fromRow = item.ctx.activeIngredient;
+  const entry   = _s15_medFindByIngredient(catalog, fromRow || geminiIngredient);
+  if (!entry || (geminiCode && geminiCode.charAt(0) !== entry.code.charAt(0))) {
+    const byCode = catalog.filter(function(e) { return e.code === geminiCode; })[0] || null;
+    return { code: geminiCode, entry: geminiCode ? byCode : null, verified: false };
+  }
+  return { code: entry.code, entry: entry, verified: !!(fromRow && geminiCode) };
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293] הפרדת ריכוז ממנה: "2 MG/1ML, 1.5 UNT" → המנה 1.5 UNT. אחוז (0.04%) — ריכוז בלבד
+// ══════════════════════════════════════════════════════════════════
+
+function _s15_medParseDose(dosage) {
+  const text  = String(dosage || "").trim();
+  const clean = text
+    .replace(/\d+(?:[.,]\d+)?\s*(?:MG|MCG|GR|G|IU|UNITS?|UNT|מ"ג|מק"ג|מיליגרם|יחידות|יח')\s*\/\s*(?:\d+(?:[.,]\d+)?)?\s*(?:ML|מ"ל|מיליליטר)/gi, " ")
+    .replace(/\d+(?:[.,]\d+)?\s*%/g, " ")
+    .replace(/^[\s,;]+|[\s,;]+$/g, "").replace(/\s+/g, " ");
+  const hasConcentration = clean !== text.replace(/^[\s,;]+|[\s,;]+$/g, "").replace(/\s+/g, " ");
+  const match = hasConcentration ? clean.match(/(\d+(?:[.,]\d+)?)\s*([A-Zא-ת][A-Zא-ת"']*)/i) : null;
+  return {
+    text:             clean,
+    hasConcentration: hasConcentration,
+    amount:           match ? match[1].replace(",", ".") : "",
+    unit:             match ? match[2].toUpperCase().replace(/^(UNT|UNITS)$/, "UNIT") : ""
+  };
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293] תדירות שבועית בקוד. מחזיר {times, days} — או null כשאין תדירות שבועית בטקסט.
+// "1X3 בשבוע" → פעם ביום, 3 ימים | "פעם בשבוע" / "1 בשבוע" → יום אחד
+// ══════════════════════════════════════════════════════════════════
+
+function _s15_medWeekly(text) {
+  const t = String(text || "");
+  let m = t.match(/(\d+)\s*[Xx×]\s*(\d+)\s*(?:פעמים\s*|ימים\s*)?(?:בשבוע|לשבוע|\/\s*week|(?:a|per)\s+week)(?![א-ת])/i);
+  if (m) return { times: _s15_cleanNumber(m[1]), days: _s15_cleanNumber(m[2]) };
+  m = t.match(/(\d+)\s*(?:[Xx×]|פעמים|פעם|ימים|times|days)?\s*(?:בשבוע|לשבוע|\/\s*week|(?:a|per)\s+week)(?![א-ת])/i);
+  if (m) return { times: "", days: _s15_cleanNumber(m[1]) };
+  if (/פעמיים\s*(?:בשבוע|לשבוע)(?![א-ת])|twice\s+(?:a|per)\s+week/i.test(t)) return { times: "", days: 2 };
+  if (/(?:פעם(?:\s+אחת)?|אחת)\s*(?:בשבוע|לשבוע)(?![א-ת])|once\s+(?:a|per)\s+week|\bweekly\b/i.test(t)) return { times: "", days: 1 };
+  return null;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #293] ערכי N-Q לשורת תרופה. doubt=true → השורה נשארת "הוצע" גם כשהקוד מהקטלוג:
+// מינון לסירוגין (מנה משתנה בין ימים) — בלי מנה ותדירות; מרווח שאין לו עמודה (כל
+// שבועיים, יום כן יום לא) — בלי תדירות, כדי שלא תוצג כיומית.
+// ══════════════════════════════════════════════════════════════════
+
+function _s15_medRowValues(item, result) {
+  const dose      = item.dose || _s15_medParseDose(item.ctx.dosage);
+  const frequency = item.ctx.frequency;
+  const text      = item.ctx.dosage + " " + frequency;
+
+  if (/לסירוגין|alternat/i.test(text)) {
+    return { doseAmount: "", doseUnit: "", timesPerDay: "", daysPerWeek: "", doubt: true };
+  }
+
+  let amount = String(result.doseAmount || "").trim();
+  let unit   = String(result.doseUnit || "").trim();
+  if (dose.hasConcentration) { amount = dose.amount; unit = dose.unit; }
+  if (!unit || /^\d*\s*[Xx×]?\s*\d*$/.test(dose.text)) { amount = ""; unit = ""; } // "1" / "2X" — מספר בלי יחידה אינו מנה
+
+  if (/(?:כל|אחת\s+ל|פעם\s+ב|פעם\s+ל)\s*-?\s*(?:שבועיים|יומיים|\d+\s*(?:ימים|שבועות))|יום\s+כן\s+יום\s+לא|every\s+(?:other|\d+)\s+(?:days?|weeks?)/i.test(text)) {
+    return { doseAmount: amount, doseUnit: unit, timesPerDay: "", daysPerWeek: "", doubt: true };
+  }
+
+  const weekly = _s15_medWeekly(frequency) || _s15_medWeekly(item.ctx.dosage);
+  if (weekly) return { doseAmount: amount, doseUnit: unit, timesPerDay: weekly.times, daysPerWeek: weekly.days, doubt: false };
+
+  // בלי תדירות שבועית: ימים בשבוע רק כשהטקסט מזכיר ימים (למשל "ימים א-ה"), ו-7 = יומי
+  const days = _s15_cleanNumber(result.daysPerWeek);
+  return {
+    doseAmount:  amount,
+    doseUnit:    unit,
+    timesPerDay: _s15_cleanNumber(result.timesPerDay),
+    daysPerWeek: (/ימים|ימי\s/.test(frequency) && days !== "" && days < 7) ? days : "",
+    doubt:       false
+  };
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -724,7 +870,7 @@ function _s15_buildValidationPayload(ss, sheet, row) {
     daysPerWeek:             str(get(C.daysPerWeek)),
     reason:                  str(get(C.reason)),
     treatmentType:           str(get(C.treatmentType)),
-    treatmentTypeSuggestion: _s15_suggestTreatmentType(endDate, frequency, dosage),
+    treatmentTypeSuggestion: _s15_suggestTreatmentType(endDate, frequency, dosage, verified ? verified.code : code),
     treatmentTypes:          S15_TREATMENT_TYPES,
     bodySystemOptions:       bodySystemOptions
   };
@@ -732,13 +878,14 @@ function _s15_buildValidationPayload(ss, sheet, row) {
 
 // ══════════════════════════════════════════════════════════════════
 // הצעת סוג טיפול — כללים קבועים, ללא Gemini:
-// "לפי הצורך" בטקסט → לפי הצורך | יש תאריך סיום → זמני | אחרת → כרוני
+// "לפי הצורך" בטקסט → לפי הצורך | יש תאריך סיום → זמני | תרופה נגד זיהום (לפי ATC) → זמני | אחרת → כרוני
 // ══════════════════════════════════════════════════════════════════
 
-function _s15_suggestTreatmentType(endDate, frequency, dosage) {
+function _s15_suggestTreatmentType(endDate, frequency, dosage, code) {
   const text = (frequency || "") + " " + (dosage || "");
   if (/לפי הצורך|לפי צורך|בעת הצורך|PRN/i.test(text)) return "לפי הצורך";
   if (endDate) return "זמני";
+  if (/^(J01|J02|J05AB|A07A|A01AB|D01|D06|G01|S01AA|P0)/.test(String(code || ""))) return "זמני"; // [Task #293]
   return "כרוני";
 }
 
