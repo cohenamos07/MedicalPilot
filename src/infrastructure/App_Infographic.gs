@@ -1,15 +1,17 @@
 <!DOCTYPE html>
 <!--
   MedicalPilot — App_Infographic.html
-  @version     1.12.0 | @updated 13/12/2026 20:20 | @service S17
+  @version     1.13.0 | @updated 27/12/2026 21:39 | @service S17
   @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/App_Infographic.html
   @description דף התצוגה של יישום האינפוגרפיקה לרופא (Task #260). מקבל את כל הנתונים מ-S17 כ-JSON ובונה
                את התצוגה מהקודים בלבד — לא מוצג טקסט חופשי מהגליון. שבע לשוניות:
                אירוע — מסמך אחד במסך: אייקון, קיצור בינלאומי לפי קוד האירוע, תאריך, קישור למקור ותווית
                  follow-up; ממצאים ממוספרים לצד דמות גוף גבר עם סמנים לפי איבר וצד; פס "מערכתי"; צבע לפי
                  חומרה, מעוין = s/p, שקוף = חלף; אזור "היסטוריה ורקע" (A9); ניווט בין מסמכים.
-               היסטוריה — כל הרשומות על הדמות מקובצות לפי מיקום, סינון לפי מערכת גוף או התמחות, ציר זמן
-                 ופס מחלות רקע; שכבת "מעבדה חריגה" עם קו לאיבר ייחוס; אזור "מה היה".
+               היסטוריה — דמות גוף מלאה עם אייקון אחד לכל איבר שמוזכר במסמכים, צבע לפי החומרה הגבוהה; לחיצה פותחת
+                 את האיבר בהגדלה על אותה דמות: תמונת האיבר, שכנים בשקיפות, נקודה לכל ממצא לפי חומרה, וממצא שחוזר
+                 בין מסמכים מוצג פעם אחת (OV_RULES, ovBuild). סינון משני צידי הרגליים: מערכות גוף והתמחויות (בטלפון —
+                 רשימות נפתחות); ציר זמן, אזור "מה היה", אזור "כללי" לממצאים בלי מקום בדמות, ומקרא.
                בדיקות — מסמכי דימות, תפקוד, אנדוסקופיה ופתולוגיה לפי קבוצה וסוג.
                מעבדה — אריח לכל פאנל, קו מגמה על רקע הטווח התקין, סימון H/L, גרף מפורט, דמות גוף נפתחת.
                  השם הקצר והטווח למדדים מגיעים מ-S17 (בלוק טווחי_ייחוס במיפוי_קודים).
@@ -17,36 +19,39 @@
                  אזורי "לא תועד" לפי תקן IPS.
                גנטיקה — אריח לכל פאנל, שורה לכל תכונה, פס נטייה ו-ACMG.
                מדריך — 7 חלקים, מתג עברית / English.
-               פס פרופיל מטופל (מין וגיל) בכל הלשוניות; ✓ = אומת מול המסמך. קובץ לנמען — פתיחה בהיסטוריה
+               פס פרופיל מטופל (מין וגיל) בכל הלשוניות; ✓ = אומת מול המסמך; # = הקוד אומת מול
+               הקטלוג. קובץ לנמען — פתיחה בהיסטוריה
                לפי ההתמחות, בלי קישורי מקור, פס "חדש כאן? ← מדריך". מסך צר מ-600 פיקסלים — התאמה לטלפון
-               (CSS בלבד). טקסט שאינו מונח מקצועי — בעברית; מונחים וקיצורים מקצועיים — באנגלית.
-               פס עליון: "→ חזרה" (מחסנית צילומי מצב — צעד אחד אחורה) ו"📅 טווח" (חלון זמן להיסטוריה, מעבדה
+               (CSS), וסינון ההיסטוריה ברשימות. טקסט שאינו מונח מקצועי — בעברית; מונחים וקיצורים מקצועיים — באנגלית.
+               פס עליון: "→ חזרה" (מחסנית צילומי מצב — צעד אחד אחורה;
+               גם כפתור החזרה של הדפדפן והטלפון) ו"📅 טווח" (חלון זמן להיסטוריה, מעבדה
                ובדיקות: שנה / 3 / 5 / הכול, מעלית שנים עם צפיפות, ידיות, שדות חודש ושנה). רשומה בלי תאריך — בכל
                טווח, בסימון סגול. קו מגמה לפי ציר זמן אמיתי; תג "ישן" לתוצאה אחרונה מעל 12 חודשים.
   @impacts     תצוגה בלבד — אינו כותב לשום גליון. מקבל dataJson מ-s17_renderPage (S17_InfographicApp.gs):
                records (כולל secondary, itemStatus, relation), docs, icons, hostMode (web/dialog), requested
                (found/lab/gen/missing), requestedKey, specialties, specialtyFilter, lab (tests עם organ,
-               secondary, linkFrom, fullName), now (כולל docCount), gen, profile, openSpecialty, recipientMode,
+               secondary, linkFrom, fullName), now (כולל docCount), gen, profile, organImgs (תמונות
+               האיברים), openSpecialty, recipientMode,
                builtAt. כולל את App_BodyModels.html דרך s17_include. מוצג גם דרך הקישור החי (S18_LinkViewer).
   @callers     S17_InfographicApp.gs (s17_renderPage, template.evaluate)
-  @functions   eventAbbr | dotDate | esc | iconImg | iconBox | sideChip | chipsFor | labelFor | itemRow |
-               positionsFor | bodySvg | render | buildSelect | go | sevColor | sevRank | layoutPoint | pctPos |
-               legendHtml | renderEvent | matchesFilter | filteredIndexes | filterButtonsHtml | buildGroups |
-               groupMarkHtml | recListHtml | timelineHtml | renderHistory | openRecord | setMode | panelAbbr |
-               lastPoint | isAbnormal | fmtNum | trendSvg | hasFile | renderLab | todayTs | medZone | doseText |
-               medRowHtml | insRowHtml | renderNow | genPanelName | genHasFile | tendBarHtml | genRowHtml |
-               renderGen | testDocs | renderTests | renderProfile | organPoint | organLabel | labMatchesFilter |
-               labLayerTests | labGroups | labMarkHtml | linkOverlaySvg | secondaryHtml | labRefs | labSelHtml |
-               isHxRec | IPS_HX_DOMAINS | hxItemHtml | hxTileHtml | RESOLVED_STATUS | isResolved | statusChip |
-               PROB_ZONES | probRowHtml | probHtml | vmark | insIconHtml | notDocText | btileHtml | isActiveHx |
-               isPastHx | bindTileToggles | histSummaryHtml | vitalsTileHtml | procTileHtml | probGroups |
-               bodyMark | GUIDE | renderGuide | hideGuideBar |
-               navSnap | navKey | navTrack | navBack | hasVal | rangeActive | isUndated | inRange | undatedChip |
-               labTestsView | rangeYears | fmtMonth | rangeLabel | updateRangeBtn | rangeLastMonth | rangeDraftValid |
-               rangeSet | rangeQuick | rangeApply | rangeSetYear | rangeOpen | rangeClose | rangeIsOpen |
-               rangeYearsHtml | rangeOptsHtml | rangeSyncFields | rangeRedrawYears | rangeDrawPop | rangeExempt |
-               isOldPoint | oldChip
-  @changes     [v1.12.0] Task #295 — ניווט אחורה, חלון זמן, קו מגמה לפי זמן, "ישן" ו"ללא תאריך", מדריך
+  @functions   eventAbbr | isHxRec | isResolved | statusChip | dotDate | vmark | cmark | sevColor | sevRank | layoutPoint |
+               pctPos | esc | iconImg | iconBox | sideChip | chipsFor | labelFor | itemRow | positionsFor | bodySvg |
+               sevLegendHtml | legendHtml | render | renderEvent | matchesFilter | rangeExempt | filteredIndexes |
+               recListHtml | timelineHtml | organPoint | organLabel | labGroups | linkOverlaySvg | secondaryHtml | labRefs |
+               ovAny | ovKidneyOther | ovPart | ovPair | ovBone | ovOrganOf | ovBuild | ovItems | ovFits | ovWorst |
+               ovIconBox | ovLost | ovPartsOf | ovDotPoints | ovDotHtml | ovPicture | ovRenderOrgan | ovReveal |
+               ovSideFilter | renderHistory | panelAbbr | lastPoint | isAbnormal | fmtNum | isOldPoint | oldChip | trendSvg |
+               hasFile | renderLab | bodyMark | todayTs | medZone | doseHtml | medRowHtml | insIconHtml | insStale |
+               insRowHtml | hxItemHtml | hxTileHtml | notDocText | btileHtml | isActiveHx | isPastHx | bindTileToggles |
+               histSummaryHtml | vitalsTileHtml | procTileHtml | probRowHtml | probGroups | probHtml | renderNow |
+               genPanelName | genHasFile | tendBarHtml | genRowHtml | renderGen | testDocs | renderTests | openRecord |
+               setMode | navSnap | navKey | navTrack | navStepBack | navBack | hasVal | rangeActive | isUndated | inRange |
+               undatedChip | labTestsView | rangeYears | fmtMonth | rangeLabel | updateRangeBtn | rangeLastMonth |
+               rangeDraftValid | rangeSet | rangeQuick | rangeApply | rangeSetYear | rangeOpen | rangeClose | rangeIsOpen |
+               rangeYearsHtml | rangeOptsHtml | rangeSyncFields | rangeRedrawYears | rangeDrawPop | buildSelect | go |
+               renderGuide | hideGuideBar | renderProfile | IPS_HX_DOMAINS | RESOLVED_STATUS | PROB_ZONES | GUIDE |
+               OV_RULES | OV_ORGANS | OV_XY | OV_PARTS | OV_VIEWS | OV_PTS
+  @changes     [v1.13.0] Task #293 — היסטוריה לפי איברים, חזרה בדפדפן, כללי תצוגה
 -->
 <html dir="rtl" lang="he">
 <head>
@@ -132,10 +137,10 @@
         background: #f1f3f4; display: flex; align-items: center; justify-content: center; position: relative; }
   .ic img { width: 36px; height: 36px; object-fit: contain; }
   .ic .code { font-size: 10px; font-weight: 700; color: #36464e; }
-  .ic.sev-normal   { border-color: #2e9d4a; background: #e9f6ec; border-radius: 50%; }
-  .ic.sev-mild     { border-color: #f2c500; background: #fff8d6; }
-  .ic.sev-moderate { border-color: #ea6a00; background: #ffe6d1; }
-  .ic.sev-severe   { border-color: #d32f2f; background: #fde4e4; }
+  .ic.sev-normal { border-color: #1fa64a; background: #fff; border-radius: 50%; }
+  .ic.sev-mild { border-color: #ffe03d; background: #fff; }
+  .ic.sev-moderate { border-color: #ff9f1c; background: #fff; }
+  .ic.sev-severe { border-color: #d50000; background: #fff; }
   .ic.sev-unknown  { border-color: #9aa6ab; background: #f1f3f4; }
   /* [Task #260 סבב 2] פריט שאומת מול המסמך המקורי — ✓ ירוק קטן בפינת האייקון; פריט שלא אומת — בלי סימן */
   .ic .vbadge { position: absolute; bottom: -6px; left: -6px; width: 15px; height: 15px; border-radius: 50%;
@@ -195,11 +200,6 @@
   .profile.nodata { border-color: #b0bec5; color: #90a4ae; background: #eceff1; }
 
   /* ── [שלב 2] היסטוריה: סינון, סמנים מקובצים, רשימה, ציר זמן ── */
-  .ftype { display: flex; gap: 14px; font-size: 14px; margin-bottom: 6px; }
-  .fbtns { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-  .fbtn { border: 1px solid #c9d3d8; border-radius: 14px; padding: 3px 10px; font-size: 13px; cursor: pointer;
-          background: #fff; }
-  .fbtn.active { background: #00828e; color: #fff; border-color: #00828e; }
   .hbody { height: calc(100vh - 330px); min-height: 330px; }
   .hlist { max-height: calc(100vh - 330px); }
   .gmark { cursor: pointer; }
@@ -292,6 +292,8 @@
              padding: 2px 10px; font-size: 13px; cursor: pointer; background: #1f2a30; color: #fff; direction: ltr; }
   .labbar .refs { margin-top: 0; }
   /* [Task #260 סבב 2] אומת מול המסמך המקורי — ✓ ירוק (במקום נקודה אפורה על מה שלא אומת) */
+  .cchk { display: inline-block; color: #607d8b; font-size: 10px; font-weight: 700; margin: 0 4px; border: 1px solid #b0bec5; border-radius: 4px; padding: 0 3px; line-height: 13px; }   /* [Task #293] קוד אומת מול הקטלוג */
+  .grow .gc { white-space: nowrap; }
   .vchk { display: inline-block; color: #2e9d4a; font-weight: 700; font-size: 13px; margin: 0 4px;
           vertical-align: middle; line-height: 1; }
 
@@ -482,7 +484,8 @@
     .app { padding: 6px 8px; zoom: 1.2; }
     .tabs { display: flex; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .tabs button { flex: 0 0 auto; padding: 7px 10px; white-space: nowrap; }
-    .nav select { min-width: 0; }
+    .nav select { min-width: 0; width: 0; }   /* [Task #293] הרשימה הארוכה הרחיבה את כל הדף מעבר למסך */
+    .docnav { min-width: 0; max-width: 100%; }
     .main, .labmain { grid-template-columns: minmax(0, 1fr); }
     .nowwrap { height: auto; min-height: 0; }
     .now4, .now4.exp-prob, .now4.exp-meds, .now4.exp-ins { grid-template-columns: minmax(0, 1fr); }
@@ -497,11 +500,115 @@
     .strow { grid-template-columns: 12px 78px 50px minmax(0, 1fr); }
     .strow .ics { grid-column: 2 / -1; }
     .bodybox, .hbody, .lbody { height: 62vh; min-height: 300px; }
+    .nav #btnBack:not(:disabled) { position: fixed; bottom: 12px; left: 12px; z-index: 40; margin: 0; background: #00828e; color: #fff;
+                                   border-color: #00828e; box-shadow: 0 2px 8px rgba(0,0,0,.3); }   /* [Task #293] תמיד בהישג יד */
     .marker .num, .gmark .cnt { top: -5px; right: -5px; width: 13px; min-width: 13px; height: 13px;
                                 font-size: 8px; line-height: 13px; }
     .gmark .warn { width: 11px; height: 11px; bottom: -5px; left: -5px; }
   }
 
+  /* ══ [Task #293] לשונית היסטוריה: דמות, איברים וזום ══ */
+  /* ── דמות ואייקונים ── גובה אחיד לדמות ולטור הימני, כדי שהכול ייכנס במסך אחד (גם כשמוצג פס "חדש כאן?") */
+  .card { --ovh: clamp(535px, calc(100vh - 118px), 1000px); }
+  .guidebar:not([style*="none"]) ~ .card { --ovh: clamp(535px, calc(100vh - 166px), 1000px); }
+  .main > * { min-width: 0; }
+  .ovbody { aspect-ratio: 634 / 1275; height: var(--ovh); min-height: 0; margin: 0 auto; }
+  .onb { position: absolute; transform: translate(-50%, -50%); width: 7%; padding: 0; border: 0; background: none; cursor: pointer; }
+  .onb::after { content: ""; position: absolute; inset: -5px; }
+  .onb .ic { width: 100%; height: auto; aspect-ratio: 1; border-width: 3px; flex: none; border-radius: 7px; }
+  .onb .ic img { width: 78%; height: 78%; }
+  .onb:hover .ic, .onb:focus-visible .ic { box-shadow: 0 0 0 3px #1f2a30; }
+  .onb.gone .ic { opacity: .5; }
+  .onb .sev-severe, .ovgen .sev-severe { box-shadow: 0 0 0 3px rgba(213,0,0,.28); }
+  .ovgen { display: flex; flex-wrap: wrap; gap: 12px; direction: rtl; }
+  .ovgen button { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; font-size: 13px; text-align: center; color: #37474f; }
+  .ovgen .ic { margin: 0 auto 3px; width: 44px; height: 44px; border-width: 3px; }
+  .ovgen .ic img { width: 30px; height: 30px; }
+  .ovcol .systemic { margin-top: 0; }
+  .ovcol .systemic .ttl { direction: rtl; }
+  /* ── הטור הימני ── */
+  .ovcol { min-width: 0; display: flex; flex-direction: column; height: var(--ovh); }
+  .ovcol .hlist { flex: 1 1 auto; min-height: 0; max-height: none; overflow: auto; }
+  .ovcol .timeline, .ovcol .legend { flex: none; }
+  .ovcol .timeline svg text { font-size: 20px; }
+  .ovcol .timeline .lane text { font-size: 16px; }
+  /* ── סינון משני צידי הרגליים ── */
+  .fside { position: absolute; top: 58.5%; bottom: 0; width: 32%; display: flex; flex-direction: column; gap: 6px; direction: rtl; text-align: center; }
+  .fside.system { right: 0; }
+  .fside.specialty { left: 0; }
+  .fside b { font-size: 14px; color: #37474f; }
+  .fside .fl { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; align-content: flex-start; }
+  .fside button { font: inherit; font-size: 13px; line-height: 1.2; min-height: 27px; padding: 3px 9px; border: 1px solid #c3ced4;
+                  border-radius: 14px; background: #fff; color: #263238; cursor: pointer; }
+  .fside button:hover { border-color: #00828e; }
+  .fside button.on { background: #00828e; border-color: #00828e; color: #fff; }
+  .fside select { display: none; font: inherit; font-size: 14px; min-height: 40px; width: 100%; border: 1px solid #c3ced4; border-radius: 10px; background: #fff; }
+  .fclr { position: absolute; top: 0; right: 0; font: inherit; font-size: 14px; min-height: 36px; padding: 0 12px; border: 0;
+          border-radius: 18px; background: #00828e; color: #fff; cursor: pointer; }
+  @media (max-height: 780px) and (min-width: 901px) {
+    .fside { top: 58%; gap: 3px; width: 34%; }
+    .fside .fl { gap: 3px; }
+    .fside button { font-size: 12px; min-height: 23px; padding: 2px 7px; }
+  }
+  /* ── מסך איבר ── */
+  .ov { direction: rtl; animation: ovin .18s ease-out; }
+  @keyframes ovin { from { opacity: 0; transform: scale(.985); } to { opacity: 1; transform: none; } }
+  .ovh { position: sticky; top: 0; z-index: 20; background: #fff; display: flex; align-items: center; gap: 14px; padding: 8px 0 10px;
+         border-bottom: 1px solid #dde4e6; margin-bottom: 14px; }
+  .ovh button { font: inherit; font-weight: 600; background: #00828e; color: #fff; border: 0; border-radius: 10px; min-height: 44px;
+                padding: 0 18px; cursor: pointer; white-space: nowrap; }
+  .ovh h2 { margin: 0; font-size: 22px; color: #263238; }
+  .ovg { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px; }
+  .ovs { font-size: 14px; font-weight: 700; color: #546e7a; margin: 0 0 6px; }
+  .ovf { border: 1px solid #dde4e6; border-radius: 10px; margin-bottom: 8px; overflow: hidden; }
+  .ovf.resolved > button { opacity: .5; }
+  .ovf > button { font: inherit; font-size: 16px; width: 100%; min-height: 48px; display: flex; align-items: center; gap: 10px; background: #fff;
+                  border: 0; padding: 8px 12px; cursor: pointer; text-align: right; color: #263238; }
+  .ovf.on > button { background: #eef5f6; }
+  .ovf .sd { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+  .ovf .nm { flex: 1; min-width: 0; }
+  .ovf .nm bdi:first-child { font-weight: 600; }
+  .ovf .dd { color: #607d8b; font-size: 14px; white-space: nowrap; }
+  .ovf .bx { display: none; padding: 4px 36px 12px 12px; font-size: 15px; line-height: 1.55; max-height: 300px; overflow: auto; }
+  .ovf.on .bx { display: block; }
+  .ovf .bx div { padding: 4px 0; border-top: 1px solid #eef1f2; }
+  .ovf .bx div:first-child { border: 0; }
+  .ovf .bx .t { font: inherit; border: 0; background: none; padding: 0; color: #00828e; text-decoration: underline; cursor: pointer;
+                min-width: 92px; display: inline-block; direction: ltr; text-align: right; }
+  .ovimg { direction: ltr; max-width: 520px; margin: 0 auto; width: 100%; }
+  .org { position: relative; margin: 0 auto; }
+  .org img { display: block; width: 100%; }
+  .org.zoom { width: 100%; border: 1px solid #dde4e6; border-radius: 14px; overflow: hidden; background: #fff; }
+  .org.zoom svg { display: block; width: 100%; }
+  .org.zoom svg path { vector-effect: non-scaling-stroke; }
+  .org.zoom .solid path { vector-effect: none; }
+  .org.zoom .ctx { opacity: .38; }
+  .org.zoom .foc { filter: drop-shadow(0 0 1.6px #fff) drop-shadow(0 .8px 1.6px rgba(20,40,50,.55)); }
+  .org.zoom .lostp { filter: grayscale(1) contrast(.6) brightness(1.3); opacity: .6; }
+  .org.zoom .rl { position: absolute; top: 8px; font-weight: 700; font-size: 18px; color: #607d8b; }
+  .org .dt { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border: 0; background: none; padding: 0; cursor: pointer; }
+  .org .dt i { display: block; width: 20px; height: 20px; margin: 12px; border-radius: 50%; border: 3px solid #fff; box-sizing: border-box;
+               box-shadow: 0 0 0 1px rgba(0,0,0,.35), 0 2px 5px rgba(0,0,0,.4); }
+  .org .dt.on i { box-shadow: 0 0 0 4px #263238; }
+  .ovnote { direction: rtl; text-align: center; font-size: 14px; color: #607d8b; margin-top: 12px; }
+  /* ── מסך צר ── */
+  @media (max-width: 900px) {
+    .main .bodywrap { order: -1; }
+    .ovbody { height: auto; width: 100%; }
+    .onb { width: 7.4%; }
+    .onb .ic { border-width: 2.5px; }
+    .ovcol { height: auto; }
+    .ovcol .hlist { overflow: visible; }
+    .fside { top: 64%; width: 29%; bottom: auto; }
+    .fside .fl { display: none; }
+    .fside select { display: block; }
+    .ovg { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .ovg > div:last-child { order: -1; }
+    .ovf > button { flex-wrap: wrap; }
+    .ovf .dd { flex-basis: 100%; padding-right: 24px; text-align: right; }
+    .ovh h2 { font-size: 19px; }
+    .ovh button { padding: 0 14px; }
+  }
 </style>
 </head>
 <body>
@@ -567,6 +674,8 @@ function statusChip(r) { return (r && r.itemStatus && !isHxRec(r)) ? '<span clas
 function dotDate(d) { return d ? d.replace(/\//g, ".") : "—"; }
 // [Task #260 סבב 2] סימן אימות: ✓ ירוק לפריט שאומת מול המסמך המקורי; פריט שלא אומת — בלי סימן
 function vmark(ok) { return ok ? '<span class="vchk" title="אומת מול המסמך המקורי">✓</span>' : ''; }
+// [Task #293] תרופות, מעבדה, הנחיות וגנטיקה — הקוד של השורה אומת מול הקטלוג (לא התוכן מול המסמך)
+function cmark(ok) { return ok ? '<span class="cchk" title="הקוד אומת מול הקטלוג">#</span>' : ''; }
 var MARKER_MIN_DIST = 54;   // מרחק מינימלי בין סמנים (יחידות הדמות)
 var BODY_MIDLINE_X  = 364;  // קו האמצע של הדמות
 // הזזות לניסיון בהתנגשות (s = כלפי חוץ, לצד של האיבר): צד, מטה, אלכסון, מעלה, רחוק יותר.
@@ -588,14 +697,16 @@ var BODY_VIEW = { x: 40, y: 90, w: 650, h: 930 };
 // [שלב 2] מצב התצוגה — אירוע (מסמך אחד) או היסטוריה (כל הרשומות על הדמות)
 var state = { mode: "event", filterType: "system", filterValue: "ALL", selectedGroup: null,
               showBackground: false, cameFrom: "", testsSel: "",
+              organView: "", organItem: 0,   // [Task #293] האיבר הפתוח בזום והממצא הפתוח בו
               labPanel: "", labAbnormalOnly: false, labOpen: null, labHighlight: "",
               labBody: true, labOrgan: "",
               nowExp: "", nowOpen: { VIT: true },
               genPanel: "", genElevatedOnly: false, genHighlight: "",
               rangeFrom: null, rangeTo: null };   // [Task #295 שלב 2] חלון זמן — null = בלי גבול
 var BACKGROUND_CERTAINTY = "CRT4";   // מחלת רקע — פס נפרד בציר הזמן
-var SEV_COLOR = { SEV5: "#2e9d4a", SEV0: "#f2c500", SEV1: "#ea6a00", SEV2: "#d32f2f",
-                  SEV3: "#d32f2f", SEV4: "#9aa6ab" };
+// [Task #293] צבעי חומרה מובחנים — זהים לצבעי המסגרת ב-CSS (.ic.sev-*)
+var SEV_COLOR = { SEV5: "#1fa64a", SEV0: "#ffe03d", SEV1: "#ff9f1c", SEV2: "#d50000",
+                  SEV3: "#d50000", SEV4: "#9aa6ab" };
 var SEV_RANK  = { SEV5: 0, SEV4: 1, SEV0: 2, SEV1: 3, SEV2: 4, SEV3: 5 };
 function sevColor(code) { return SEV_COLOR[code] || "#9aa6ab"; }
 function sevRank(code) { return SEV_RANK.hasOwnProperty(code) ? SEV_RANK[code] : 1; }
@@ -696,22 +807,19 @@ function bodySvg() {
          paths + '</svg>';
 }
 
-// [שלב 2] מקרא משותף לשני המצבים
-function legendHtml(withHistory) {
-  return '<div class="legend">' +
-    '<span><span class="sw circle" style="border-color:#2e9d4a"></span>תקין</span>' +
-    '<span><span class="sw" style="border-color:#f2c500"></span>קל</span>' +
-    '<span><span class="sw" style="border-color:#ea6a00"></span>בינוני</span>' +
-    '<span><span class="sw" style="border-color:#d32f2f"></span>חמור</span>' +
+// [שלב 2] מקרא. [Task #293] צבעי החומרה — משותף לכל הלשוניות
+function sevLegendHtml() {
+  return '<span><span class="sw circle" style="border-color:' + SEV_COLOR.SEV5 + '"></span>תקין</span>' +
+    '<span><span class="sw" style="border-color:' + SEV_COLOR.SEV0 + '"></span>קל</span>' +
+    '<span><span class="sw" style="border-color:' + SEV_COLOR.SEV1 + '"></span>בינוני</span>' +
+    '<span><span class="sw" style="border-color:' + SEV_COLOR.SEV2 + '"></span>חמור</span>';
+}
+function legendHtml() {
+  return '<div class="legend">' + sevLegendHtml() +
     '<span><span class="sw diamond"></span>s/p</span>' +
     '<span>&#10005; הוסר</span><span>&#9998; post-op</span>' +
     // [Task #282] סמן שקוף = אבחנה שחלפה
-    '<span><span class="sw" style="border-color:#9aa6ab;opacity:.4"></span>שקוף = חלף</span>' +
-    (withHistory ? '<span><b>N</b> = מספר רשומות</span>' : '') +
-    // [Task #269] שכבת מעבדה וקישור מטרה ↔ ייחוס
-    (withHistory ? '<span><span class="lab" style="background:#d32f2f">H</span>מעבדה חריגה</span>' +
-                   '<span><span class="lnk"></span>ייחוס</span>' : '') +
-    '</div>';
+    '<span><span class="sw" style="border-color:#9aa6ab;opacity:.4"></span>שקוף = חלף</span></div>';
 }
 
 function render() {
@@ -799,11 +907,15 @@ function renderEvent(card) {
       markersHtml + '</div>' +
     '</div></div>';
 
-  html += legendHtml(false);
+  html += legendHtml();
 
   card.innerHTML = html;
   var back = document.getElementById("backLink");
-  if (back) back.onclick = function() { setMode(state.cameFrom); };
+  // [Task #293] חזרה למסך המדויק שממנו נפתח המסמך (כולל איבר פתוח); אחרי דפדוף בין מסמכים — ללשונית
+  if (back) back.onclick = function() {
+    var prev = navStack[navStack.length - 1];
+    if (prev && prev.mode === state.cameFrom) navBack(); else setMode(state.cameFrom);
+  };
 
   document.getElementById("docCount").textContent = (docIndex + 1) + " / " + DATA.docs.length;
   document.getElementById("btnPrev").disabled = docIndex <= 0;
@@ -837,67 +949,6 @@ function filteredIndexes() {
     if (!isHxRec(r) && matchesFilter(r) && (rangeExempt(r) || inRange(r.eventTs))) out.push(i);
   });
   return out;
-}
-
-// כפתורי הסינון — רק ערכים שיש להם לפחות רשומה אחת
-function filterButtonsHtml() {
-  var btns = [{ code: "ALL", name: "הכל" }];
-  if (state.filterType === "system") {
-    var seen = {};
-    DATA.records.forEach(function(r) { if (r.systemCode && !isHxRec(r)) seen[r.systemCode] = true; });
-    Object.keys(seen).sort().forEach(function(code) {
-      btns.push({ code: code, name: (DATA.systemNames || {})[code] || code });
-    });
-  } else {
-    (DATA.specialties || []).forEach(function(sp) {
-      var rule = (DATA.specialtyFilter || {})[sp.code];
-      if (!rule || rule.all) return;
-      var saved = state.filterValue;
-      state.filterValue = sp.code;
-      var has = DATA.records.some(function(r) { return !isHxRec(r) && matchesFilter(r); });
-      state.filterValue = saved;
-      if (has) btns.push({ code: sp.code, name: sp.name });
-    });
-  }
-  return '<div class="ftype">' +
-      '<label><input type="radio" name="ftype" value="system"' + (state.filterType === "system" ? " checked" : "") + '> מערכות גוף</label>' +
-      '<label><input type="radio" name="ftype" value="specialty"' + (state.filterType === "specialty" ? " checked" : "") + '> התמחות</label>' +
-    '</div><div class="fbtns">' + btns.map(function(b) {
-      return '<span class="fbtn' + (b.code === state.filterValue ? " active" : "") + '" data-code="' + esc(b.code) + '">' + esc(b.name) + '</span>';
-    }).join("") + '</div>';
-}
-
-// קיבוץ לפי מיקום על הדמות (ממצא דו-צדדי — בשתי הקבוצות); בלי מיקום — לפי מערכת
-function buildGroups(indexes) {
-  var groups = {}, order = [];
-  function add(key, pt, i) {
-    if (!groups[key]) { groups[key] = { key: key, pt: pt, items: [] }; order.push(key); }
-    if (groups[key].items.indexOf(i) === -1) groups[key].items.push(i);
-  }
-  indexes.forEach(function(i) {
-    var r = DATA.records[i];
-    var pts = positionsFor(r);
-    if (pts.length) pts.forEach(function(pt) { add("P:" + pt[0] + "," + pt[1], pt, i); });
-    else add("S:" + (r.systemCode || "?"), null, i);
-  });
-  return order.map(function(k) { return groups[k]; });
-}
-
-// סמן קבוצה: אייקון הרשומה החמורה ביותר ומספר רשומות ([Task #260 סבב 2] בלי "!" ובלי החשכה לפריט שלא אומת)
-function groupMarkHtml(g, style) {
-  var worst = null;
-  g.items.forEach(function(i) {
-    var r = DATA.records[i];
-    // [Task #282] אבחנה שחלפה נבחרת לסמן רק אם כל הקבוצה חלפה — אז הסמן שקוף
-    var rRes = isResolved(r), wRes = isResolved(worst);
-    if (!worst || (wRes && !rRes) || (rRes === wRes && sevRank(r.severity.code) > sevRank(worst.severity.code))) worst = r;
-  });
-  // [Task #295 שלב 2] בקבוצה יש רשומה בלי תאריך — מסגרת סגולה מקווקוות
-  var undated = g.items.some(function(i) { return isUndated(DATA.records[i].eventTs); });
-  return '<div class="marker gmark' + (state.selectedGroup === g.key ? " sel" : "") + (undated ? " undated" : "") +
-    '" data-key="' + esc(g.key) + '"' + (style ? ' style="' + style + '"' : '') + '>' +
-    iconBox(worst, "onbody") +
-    (g.items.length > 1 ? '<span class="cnt">' + g.items.length + '</span>' : '') + '</div>';
 }
 
 // רשימת רשומות — קודים בלבד: תאריך · קיצור הבדיקה · מונח (או קוד האיבר)
@@ -967,12 +1018,7 @@ function timelineHtml(indexes) {
   return '<div class="timeline">' + svg + '</svg></div>';
 }
 
-// ── [Task #269] שכבת מעבדה חריגה על הדמות + קישור מטרה ↔ ייחוס ──
-// סמן מעבדה: בדיקה שהתוצאה האחרונה שלה חריגה (H/L/A), במיקום איבר המטרה (שיוך מהשרת:
-// קוד הבדיקה ← פאנל ← מערכת). בלי מיקום — בפס "מערכתי". בחירת סמן (רשומות או מעבדה) —
-// קו מקווקו לכל איבר ייחוס ועיגול חלול עליו; ייחוס בלי מיקום — ברשימה בלבד.
-// בדיקות עם אותו איבר מטרה — סמן אחד עם מונה (כמו קבוצות הרשומות), כדי שלא ייערמו.
-// הפונקציות משותפות — ישמשו גם לתצוגת גוף בלשונית מעבדה (#250).
+// ── [Task #269] קבוצות בדיקות לפי איבר וקישור מטרה ↔ ייחוס — לדמות הגוף בלשונית מעבדה (#250) ──
 function organPoint(code) {
   var p = S17_ORGAN_POS[code] || S17_ORGAN_POS[(code || "").substring(0, 5)];
   return p ? (p.c || p.r || p.l || null) : null;
@@ -980,20 +1026,6 @@ function organPoint(code) {
 function organLabel(code) {
   var name = (DATA.organNames || {})[code] || (DATA.systemNames || {})[(code || "").substring(0, 5)] || "";
   return code + (name ? " " + name : "");
-}
-function labMatchesFilter(t) {
-  if (state.filterValue === "ALL") return true;
-  var sys = (t.organ || t.system || "").substring(0, 5);
-  if (state.filterType === "system") return sys === state.filterValue;
-  var rule = (DATA.specialtyFilter || {})[state.filterValue];
-  if (!rule) return false;
-  if (rule.all) return true;
-  return (rule.systems || []).indexOf(sys) !== -1;
-}
-function labLayerTests() {
-  return labTestsView().filter(function(t) {   // [Task #295 שלב 2] בחלון הזמן
-    return t.points.length && isAbnormal(lastPoint(t)) && labMatchesFilter(t);
-  });
 }
 function labGroups(tests) {
   var byOrgan = {}, out = [];
@@ -1003,16 +1035,6 @@ function labGroups(tests) {
     byOrgan[k].tests.push(t);
   });
   return out;
-}
-function labMarkHtml(g, style) {
-  var flags = g.tests.map(function(t) { return lastPoint(t).flag; });
-  var flag = flags.indexOf("H") !== -1 ? "H" : flags.indexOf("A") !== -1 ? "A" : flags[0];
-  return '<div class="marker gmark lmark' + (state.selectedGroup === g.key ? " sel" : "") +
-    '" data-key="' + esc(g.key) + '"' + (style ? ' style="' + style + '"' : '') +
-    ' title="' + esc(g.tests.map(function(t) { var p = lastPoint(t);
-      return t.name + " · " + fmtNum(p.v) + " " + (t.unit || ""); }).join("\n")) + '">' +
-    '<span class="lab" style="background:' + (FLAG_COLOR[flag] || "#9aa6ab") + '">' + esc(flag) + '</span>' +
-    (g.tests.length > 1 ? '<span class="cnt">' + g.tests.length + '</span>' : '') + '</div>';
 }
 function linkOverlaySvg(from, codes) {
   var vb = BODY_VIEW, out = "";
@@ -1037,121 +1059,496 @@ function labRefs(g) {
     (t.secondary || []).forEach(function(c) { if (refs.indexOf(c) === -1) refs.push(c); }); });
   return refs;
 }
-function labSelHtml(g) {
-  return '<div class="recs"><div class="ttl">מעבדה · ' + g.tests.length + '</div>' +
-    '<div class="refs"><span class="ttl">מטרה</span><span class="ref">' + esc(organLabel(g.organ)) + '</span></div>' +
-    secondaryHtml(labRefs(g)) +
-    g.tests.map(function(t) {
-      var p = lastPoint(t);
-      return '<div class="rec labrec" data-key="' + esc(t.key) + '" title="פתח בלשונית מעבדה">' +
-        '<span class="lab" style="background:' + (FLAG_COLOR[p.flag] || "#9aa6ab") + '">' + esc(p.flag) + '</span>' +
-        '<span class="d">' + esc(dotDate(p.date)) + '</span>' +
-        '<span><b>' + esc(t.name) + '</b> ' + esc(fmtNum(p.v)) + ' ' + esc(t.unit || "") +
-        ' <small>' + esc(PANEL_ABBR[t.panel] || t.panel || "") + '</small></span>' +
-        vmark(p.verified) +
-        ((t.secondary || []).length ? '<small>→ ' + esc(t.secondary.join(", ")) + '</small>' : '') + '</div>';
-    }).join("") + '<div class="refs"><span class="ttl">לחיצה על בדיקה — פתיחה בלשונית מעבדה</span></div></div>';
+// ══════════════════════════════════════════════════════════════════
+// [Task #293] הגדרות התצוגה: איברים, מילון מושגים, מיקומים
+// ══════════════════════════════════════════════════════════════════
+
+// מילון המושגים לכל איבר: [ביטוי, English, עברית, צד]. הכלל הראשון שמתאים קובע; בלי התאמה — המונח
+// מהגליון כמו שהוא. צד = true — לשם נוסף הצד שנרשם במסמך (ימין / שמאל).
+var OV_RULES = {
+  th: [[/thyroidectomy|post-op|כריתת אונה|כריתה|הוצאת חצי/i, "Hemithyroidectomy", "כריתת אונה", true],
+       [/carcinoma|malignant/i, "Thyroid carcinoma", "סרטן בלוטת התריס"], [/biopsy|fna|bethesda/i, "Thyroid biopsy (FNA)", "ביופסיה מחטית"],
+       [/nodul|קשר/i, "Thyroid nodules", "קשרים בתריס"], [/oncology|disorder/i, "Thyroid disorder follow-up", "מעקב"]],
+  kid: [[/nephrectomy|nephroureter|כריתת כליה|הוצאת כליה|כריתה רדיקלית/i, "Radical nephrectomy", "כריתת כליה", true],
+        [/rcc|carcinoma|cancer/i, "Renal cell carcinoma (RCC)", "סרטן כליה"]],
+  hum: [[/fracture|lytic/i, "Pathological fracture / lytic lesion", "שבר פתולוגי ונגע בעצם"], [/radiation|radiotherapy|קרינה/i, "Radiotherapy", "הקרנות"],
+        [/humerectomy|ostectomy|fixation|cement|פלטינה|כריתה חלקית/i, "Partial humerectomy + fixation", "כריתה חלקית וקיבוע"]],
+  heart: [[/atri|la enlarg|ra measure/i, "Atrial enlargement", "הגדלת עליות"], [/relax|diastolic/i, "Diastolic dysfunction", "הפרעה בהרפיה"],
+          [/ectopy|arrhythmia/i, "Arrhythmia / ectopy", "הפרעות קצב"], [/dilated lv|lvedd/i, "LV dilatation", "הרחבת חדר שמאל"],
+          [/perfusion|ischemia/i, "Perfusion findings", "מיפוי לב"], [/tricuspid reg/i, "Trace TR", "דלף טריקוספידלי קל"],
+          [/reduced/i, "Reduced function", "תפקוד ירוד"], [/stt/i, "ST-T changes", "שינויי ST-T"]],
+  art: [[/hypertension|htn|יתר לחץ/i, "Hypertension (HTN)", "יתר לחץ דם"], [/lipid|cholesterol/i, "Dyslipidemia", "הפרעה בשומני הדם"],
+        [/aort/i, "Dilated ascending aorta", "הרחבת אבי העורקים"], [/calcif/i, "Coronary calcifications", "הסתיידויות בעורקי הלב"]],
+  lung: [[/osa|apnea|ohs|central|sleep/i, "Obstructive sleep apnea (OSA)", "דום נשימה בשינה"], [/nodul/i, "Pulmonary nodules", "קשריות בריאות"],
+         [/interstitial/i, "Interstitial changes", "שינויים אינטרסטיציאליים"], [/vpap/i, "VPAP device", "מכשיר VPAP"]],
+  stom: [[/hernia/i, "Sliding hiatal hernia", "בקע סרעפתי"], [/sleeve|bariatric|staple|שרוול/i, "Sleeve gastrectomy", "ניתוח שרוול"],
+         [/band|טבעת/i, "Gastric banding", "טבעת קיבה"]],
+  liver: [[/fatty/i, "Fatty liver", "כבד שומני"], [/hematoma/i, "Subcapsular hematoma", "המטומה"], [/heterogen/i, "Heterogeneous liver uptake", "קליטה לא אחידה"]],
+  panc: [[/diabet|^dm$|niddm|t2dm|סוכרת|סכרת/i, "Type 2 diabetes (T2DM)", "סוכרת סוג 2"], [/sensor/i, "Glucose sensor", "חיישן סוכר"]],
+  pros: [[/biopsy|ביופסי/i, "Prostate biopsy", "ביופסיה"], [/psa/i, "Elevated PSA", "PSA מוגבר"],
+         [/lesion|focus|investigation/i, "Suspicious prostate lesion", "ממצא חשוד בערמונית"], [/bph|hyperplasia|enlarged|abnormal/i, "Benign hyperplasia (BPH)", "הגדלה שפירה"]],
+  eye: [[/dry/i, "Dry eye syndrome", "יובש בעיניים"], [/laser|follow|abras|itch/i, "Eye follow-up", "מעקב עיניים"]],
+  ear: [[/hearing/i, "Hearing loss", "ירידה בשמיעה"], [/cerumen/i, "Cerumen", "שעווה באוזן"]],
+  mouth: [[/pemphig|mucos|membran|cover|ulcer|ביופסי|edematous/i, "Oral mucosal lesions + biopsies", "נגעים בפה וביופסיות"]],
+  lar: [[/ent eval/i, "ENT evaluation", "בדיקת אף אוזן גרון"]],
+  eso: [[/gerd|reflux/i, "GERD", "ריפלוקס"]],
+  brain: [[/fatigue|sleepi/i, "Daytime sleepiness / fatigue", "עייפות וישנוניות"]],
+  ln: [[/lymph/i, "Lymph nodes", "קשריות לימפה"]],
+  adr: [[/adrenal|myelo/i, "Adrenal findings (myelolipoma)", "ממצאים ביותרת הכליה"]],
+  bow: [[/uptake/i, "Bowel uptake", "קליטה במעי"]],
+  skin: [[/bull|lichen|erosion|papule|lesion|ביופסיה/i, "Skin lesions + biopsies", "נגעים בעור וביופסיות"]],
+  mus: [[/statin|myalg/i, "Statin intolerance (myalgia)", "רגישות לסטטינים"]],
+  blood: [[/an(a)?emi/i, "Anemia", "אנמיה"]],
+  ob: [[/obes|overweight/i, "Obesity", "השמנה"]]
+};
+
+// האיברים, לפי סדר שיוך הרשומות (הראשון שמתאים): id, שם, קודי איבר, אייקון (הראשון שקיים בתיקייה),
+// rules — מילון (ברירת מחדל: id), test — תנאי נוסף. gen — בלי מקום אחד בגוף (תיבת "כללי").
+function ovAny(list) { return function(r) { return list.indexOf(r.organ.code) !== -1; }; }
+var OV_ORGANS = [
+  { id: "ob", en: "Weight", he: "משקל", icon: ["SYS00"], gen: true, match: function(r) { return /obes|overweight/i.test(r.findingTerm || ""); } },
+  { id: "brain", en: "Brain", he: "מוח", icon: ["SYS04A", "SYS04"], match: ovAny(["SYS04A"]) },
+  { id: "ear", en: "Ears", he: "אוזניים", icon: ["SYS13B"], match: ovAny(["SYS13B"]) },
+  { id: "nose", en: "Nose & sinuses", he: "אף וסינוסים", icon: ["SYS09A"], match: ovAny(["SYS09A", "SYS13C"]) },
+  { id: "eye", en: "Eyes", he: "עיניים", icon: ["SYS13A", "SYS13"], match: ovAny(["SYS13A"]) },
+  { id: "mouth", en: "Oral cavity", he: "פה", icon: ["SYS10A"], match: ovAny(["SYS10A"]) },
+  { id: "lar", en: "Pharynx & larynx", he: "לוע וגרון", icon: ["SYS09C"], match: ovAny(["SYS09B", "SYS09C", "SYS09D"]) },
+  { id: "th", en: "Thyroid", he: "בלוטת התריס", icon: ["SYS05B"], match: ovAny(["SYS05B"]) },
+  { id: "ln", en: "Lymph nodes", he: "קשריות לימפה", icon: ["SYS07A"], match: ovAny(["SYS07A"]) },
+  { id: "art", en: "Aorta & arteries", he: "עורקים", icon: ["SYS06B"], match: function(r) {
+      var t = r.findingTerm || "";
+      return r.organ.code === "SYS06B" || r.organ.code === "SYS06F" || (r.organ.code === "SYS06A" && /htn|hypertens|dilated.*aorta/i.test(t)) ||
+             (r.organ.code === "SYS05E" && /cholest/i.test(t)); } },
+  { id: "lung", en: "Lungs", he: "ריאות", icon: ["SYS09F"], match: ovAny(["SYS09F", "SYS09E"]) },
+  { id: "heart", en: "Heart", he: "לב", icon: ["SYS06A"], match: ovAny(["SYS06A"]) },
+  { id: "eso", en: "Esophagus", he: "ושט", icon: ["SYS10B"], match: ovAny(["SYS10B"]) },
+  { id: "hum", en: "Humerus", he: "עצם הזרוע", icon: ["SYS01J", "SYS01I"], match: function(r) {
+      return r.organ.code === "SYS01J" || (r.organ.code === "SYS01E" && /fracture|humer|lytic/i.test(r.findingTerm || "")); } },
+  { id: "liver", en: "Liver", he: "כבד", icon: ["SYS10I"], match: ovAny(["SYS10I"]) },
+  { id: "stom", en: "Stomach", he: "קיבה", icon: ["SYS10C"], match: ovAny(["SYS10C"]) },
+  { id: "panc", en: "Pancreas", he: "לבלב", icon: ["SYS05E"], match: ovAny(["SYS05E", "SYS10K"]) },
+  { id: "adr", en: "Adrenals", he: "יותרת הכליה", icon: ["SYS05D"], match: ovAny(["SYS05D"]) },
+  { id: "kL", en: "Left kidney", he: "כליה שמאל", icon: ["SYS11A"], rules: "kid", match: function(r) {
+      return (r.organ.code === "SYS11A" || r.organ.code === "SYS11B") && (r.sideCode === "LAT2" || (r.sideCode !== "LAT1" && ovKidneyOther() === "kL")); } },
+  { id: "kR", en: "Right kidney", he: "כליה ימין", icon: ["SYS11A"], rules: "kid", match: ovAny(["SYS11A", "SYS11B"]) },
+  { id: "spine", en: "Spine", he: "עמוד שדרה", icon: ["SYS01B"], match: ovAny(["SYS01B"]) },
+  { id: "bow", en: "Bowel", he: "מעיים", icon: ["SYS10F"], match: ovAny(["SYS10D", "SYS10E", "SYS10F", "SYS10H"]) },
+  { id: "pros", en: "Prostate", he: "ערמונית", icon: ["SYS12A"], match: ovAny(["SYS12A"]) },
+  { id: "foot", en: "Feet", he: "כפות רגליים", icon: ["SYS01O"], match: ovAny(["SYS01O"]) },
+  { id: "skin", en: "Skin", he: "עור", icon: ["SYS03A"], gen: true, match: ovAny(["SYS03A", "SYS03B"]) },
+  { id: "mus", en: "Muscles", he: "שרירים", icon: ["SYS02A"], gen: true, match: ovAny(["SYS02A"]) },
+  { id: "blood", en: "Blood", he: "דם", icon: ["SYS06E"], gen: true, match: ovAny(["SYS06E"]) },
+  { id: "gen", en: "General", he: "כללי", icon: ["SYS00A", "SYS00"], gen: true,
+    match: function(r) { return !(r.severity.code === "SEV5" && /^(normal|no )/i.test(r.findingTerm || "normal")); } }
+];
+// כליה שבמסמך לא צוין לה צד — משויכת לכליה שהוסרה (אם יש), אחרת לימין
+function ovKidneyOther() {
+  if (ovKidneyOther.v === undefined) {
+    var l = DATA.records.some(function(r) { return r.organ.code === "SYS11A" && r.stateCode === "OST2" && r.sideCode === "LAT2"; });
+    ovKidneyOther.v = l ? "kL" : "kR";
+  }
+  return ovKidneyOther.v;
+}
+// רישום טכני של בדיקה שאינו ממצא
+var OV_SKIP = /^(suboptimal.*|background diseases|fit for work|abnormal findings|non-contrast|no complications)$/i;
+
+// מיקום האייקון על הדמות (מערכת הצירים של App_BodyModels: ימין המטופל = שמאל המסך)
+var OV_XY = { brain: [364,122], ear: [304,176], nose: [364,176], eye: [424,176], mouth: [364,230], lar: [312,256], th: [364,284],
+  ln: [418,262], art: [364,336], lung: [364,388], heart: [418,404], eso: [364,440], hum: [205,480], liver: [304,476], stom: [424,474],
+  panc: [364,500], adr: [364,553], kR: [306,556], kL: [422,556], spine: [336,612], bow: [392,612], pros: [364,676], foot: [262,1316] };
+var OV_BODY = { x: 48, y: 80, w: 634, h: 1275 };
+// צבע הסימון לכל דרגה — אותם צבעים בכל התצוגה (SEV_COLOR)
+var OV_COLORS = ["SEV3", "SEV2", "SEV1", "SEV0", "SEV4", "SEV5"];
+
+// חלקי התמונה לזום: תמונה (מפתח בחבילה), x, y, רוחב, גובה; f — שיקוף סביב קו האמצע; r — סיבוב; s — צד
+function ovPart(img, x, y, w, h, extra) {
+  var p = { img: img, x: x, y: y, w: w, h: h, s: "" };
+  Object.keys(extra || {}).forEach(function(k) { p[k] = extra[k]; });
+  return p;
+}
+function ovPair(img, x, y, w, h) { return [ovPart(img, x, y, w, h, { s: "r" }), ovPart(img, x, y, w, h, { s: "l", f: true })]; }
+function ovBone(img, ratio, a, b) {
+  var len = Math.sqrt(Math.pow(b[0] - a[0], 2) + Math.pow(b[1] - a[1], 2)), w = len * ratio;
+  return ovPart(img, (a[0] + b[0]) / 2 - w / 2, (a[1] + b[1]) / 2 - len / 2, w, len,
+    { r: -Math.atan2(b[0] - a[0], b[1] - a[1]) * 180 / Math.PI });
+}
+var OV_AXIS = 728;   // פי שניים מקו האמצע (364) — לשיקוף
+var OV_PARTS = {
+  // ראש וצוואר
+  head: {
+    brain: [ovPart("brain",315,102,98,79)], eye: ovPair("eye",324,168,31,24.6), ear: ovPair("ear",290,163,60,46.4), nose: [ovPart("nose",341,176,46,43)],
+    mouth: [ovPart("mouth",349,206,30,37)], lar: [ovPart("lar",346,240,36,62)], trach: [ovPart("trach",328,268,72,104.6)],
+    th: [ovPart("thR",338,254,26,48,{ s: "r" }), ovPart("thL",364,254,26,48,{ s: "l" })], ln: [ovPart("ln",308,252,40,44)]
+  },
+  // גוף וגפיים
+  torso: {
+    trach: [ovPart("trach",325.1,293.5,77.8,113)],
+    art: [ovPart("art",325.1,315.1,108,299.2)],
+    eso: [ovPart("eso",353.2,300,44.3,179.3)],
+    heart: [ovPart("heart",334.8,360.4,77.8,107.5)],
+    liver: [ovPart("liver",284.1,462,121,85.1)],
+    stom: [ovPart("stom",348.9,470.6,88.6,76.9)],
+    panc: [ovPart("panc",329.4,530,81,53.4)],
+    kR: [ovPart("kR",294.9,530,45.4,71.8)],
+    kL: [ovPart("kL",389.9,519.2,45.4,71.9)],
+    spine: [ovPart("spine",328.4,276.2,71.3,409.3)],
+    pros: [ovPart("pros",351,720.1,25.9,28.4)],
+    blad: [ovPart("blad",341.3,682.3,45.4,45.7)],
+    gall: [ovPart("gall",320.8,528.9,25.9,27)],
+    spleen: [ovPart("spleen",435.3,472.8,36.7,48.2)],
+    ribs: [ovPart("ribs",252.8,314,222.5,241.9)],
+    pelv: [ovPart("pelv",272.2,578.6,183.6,140.4)],
+    lung: [ovPart("lung",276.5,330.2,176,151.7)],
+    adr: ovPair("adr",305.7,518.1,23.8,20),
+    bow: [ovPart("bow",292.7,563.5,142.6,151.2), ovPart("ileum",318.6,593.7,88.6,98.8)],
+    hum: [ovBone("hum",0.2,[250,338],[208,502])],
+    arm: [ovBone("arm",0.3065,[206,498],[152,690])],
+    skull: [ovPart("skull",314,100,100,146)],
+    legtop: ovPair("legtop",236,1040,60,200),
+    foot: ovPair("foot",236,1240,60,99)
+  }
+};
+// חלון הזום לכל איבר: מרכז, רוחב, איברים שכנים (מוצגים בשקיפות)
+var OV_VIEWS = {
+  brain: { c: [364,168], s: 172, k: [], h: 1 },
+  eye: { c: [364,172], s: 160, k: [], h: 1 },
+  ear: { c: [364,172], s: 175, k: [], h: 1 },
+  nose: { c: [364,180], s: 160, k: [], h: 1 },
+  mouth: { c: [364,186], s: 165, k: [], h: 1 },
+  lar: { c: [364,250], s: 165, k: ["trach","th"], h: 1 },
+  th: { c: [364,262], s: 155, k: ["trach","lar"], h: 1 },
+  ln: { c: [364,255], s: 165, k: ["lar","trach","th"], h: 1 },
+  art: { c: [379,449], s: 356, k: ["heart","kR","kL"] },
+  eso: { c: [375,406], s: 259, k: ["trach","stom"] },
+  lung: { c: [364,406], s: 259, k: ["trach","heart"] },
+  heart: { c: [368,412], s: 232, k: ["lung"] },
+  liver: { c: [356,505], s: 216, k: ["stom","gall"] },
+  stom: { c: [383,503], s: 205, k: ["liver","eso","spleen"] },
+  panc: { c: [368,546], s: 205, k: ["liver","stom","spleen"] },
+  kR: { c: [364,562], s: 216, k: ["spine","kL","adr"] },
+  kL: { c: [364,562], s: 216, k: ["spine","kR","adr"] },
+  adr: { c: [364,546], s: 184, k: ["kR","kL"] },
+  bow: { c: [364,627], s: 259, k: ["liver","stom"] },
+  spine: { c: [364,471], s: 464, k: ["skull","ribs","pelv"] },
+  pros: { c: [364,717], s: 130, k: ["blad"] },
+  hum: { c: [275,420], s: 300, k: ["arm","ribs"] },
+  foot: { c: [364,1215], s: 330, k: ["legtop"] }
+};
+// נקודות פנימיות בתוך כל תמונה (אחוזים) — מקום לנקודות הממצאים
+var OV_PTS = {
+  lung: { w: 500, h: 431, p: [[38.3,49.5],[91.7,88.3],[83.3,32],[8.3,89.3],[33.3,9.7],[67.5,64.1],[9.2,54.4],[34.2,80.6]] },
+  kR: { w: 300, h: 473, p: [[50,50],[57.9,7.5],[46.1,86.7],[22.4,26.7],[17.1,65.8],[67.1,30],[68.4,69.2],[10.5,45.8]] },
+  kL: { w: 300, h: 477, p: [[49.3,50],[44,6.7],[50.7,85.8],[77.3,27.5],[80,67.5],[29.3,28.3],[22.7,64.2],[88,47.5]] },
+  heart: { w: 500, h: 691, p: [[49.4,50],[80.5,91.7],[25.3,81.7],[57.5,15.8],[83.9,63.3],[26.4,29.2],[16.1,56.7],[56.3,75.8]] },
+  stom: { w: 500, h: 435, p: [[58.3,50],[13.3,76],[81.7,15.4],[48.3,91.3],[90,51],[72.5,76],[55,21.2],[34.2,74]] },
+  liver: { w: 500, h: 352, p: [[50,50],[10,85.7],[88.3,20.2],[11.7,25],[39.2,11.9],[25,56],[63.3,20.2],[71.7,47.6]] },
+  panc: { w: 500, h: 328, p: [[50,49.4],[7.5,68.4],[86.7,17.7],[22.5,29.1],[30.8,77.2],[65.8,26.6],[40.8,24.1],[32.5,50.6]] },
+  pros: { w: 611, h: 664, p: [[50,50],[16.4,15.8],[83.6,16.7],[14.5,48.3],[50,6.7],[84.5,48.3],[49.1,81.7],[39.1,28.3]] },
+  hum: { w: 209, h: 876, p: [[41.4,43.3],[65.5,92.5],[65.5,5.8],[44.8,68.3],[41.4,24.2],[41.4,80.8],[44.8,57.5],[34.5,13.3]] },
+  spine: { w: 91, h: 434, p: [[48,50],[44,3.3],[48,90.8],[48,26.7],[44,70],[16,80.8],[80,80.8],[52,15]] },
+  brain: { w: 339, h: 365, p: [[49.5,50],[36.9,8.3],[84.7,24.2],[7.2,45.8],[26.1,78.3],[73.9,77.5],[90.1,52.5],[56.8,25.8]] },
+  eye: { w: 356, h: 283, p: [[50,49.5],[7.5,52.6],[39.2,89.5],[28.3,17.9],[29.2,63.2],[50,21.1],[70.8,43.2],[54.2,73.7]] },
+  ear: { w: 402, h: 311, p: [[50,49.5],[9.2,17.2],[90,39.8],[20,81.7],[22.5,47.3],[71.7,58.1],[30,21.5],[70.8,32.3]] },
+  nose: { w: 368, h: 347, p: [[50,49.6],[85,85],[20.8,87.6],[30.8,8.8],[85,46.9],[16.7,53.1],[55,80.5],[31.7,33.6]] },
+  mouth: { w: 258, h: 383, p: [[49.4,50],[37,7.5],[44.4,92.5],[81.5,23.3],[82.7,72.5],[13.6,68.3],[12.3,32.5],[88.9,47.5]] },
+  lar: { w: 220, h: 382, p: [[49.3,50],[47.8,6.7],[55.1,91.7],[85.5,28.3],[13,28.3],[37.7,71.7],[49.3,27.5],[66.7,65]] },
+  eso: { w: 106, h: 410, p: [[35.5,50],[25.8,5.8],[48.4,93.3],[32.3,27.5],[29,71.7],[29,16.7],[35.5,38.3],[32.3,60.8]] },
+  bow: { w: 363, h: 407, p: [[53.3,73.3],[88.8,8.3],[13.1,15.8],[9.3,58.3],[90.7,50],[52.3,24.2],[10.3,36.7],[88.8,29.2]] },
+  adr: { w: 337, h: 284, p: [[50,49.5],[91.7,88.1],[8.3,81.2],[57.5,8.9],[80.8,54.5],[36.7,79.2],[65,80.2],[24.2,52.5]] },
+  art: { w: 162, h: 452, p: [[58.1,50],[55.8,15.8],[53.5,82.5],[32.6,33.3],[58.1,66.7],[72.1,29.2],[65.1,39.2],[34.9,22.5]] },
+  ln: { w: 329, h: 367, p: [[50,50],[28.7,19.2],[88.9,59.2],[19.4,68.3],[75,28.3],[62,79.2],[66.7,67.5],[26.9,30]] },
+  skin: { w: 359, h: 391, p: [[50,50],[8.2,79.2],[91.8,27.5],[90.9,73.3],[7.3,31.7],[51.8,88.3],[38.2,20.8],[20.9,55]] },
+  mus: { w: 145, h: 397, p: [[50,50],[25,89.2],[70.5,25.8],[31.8,69.2],[40.9,35.8],[70.5,40],[27.3,57.5],[54.5,61.7]] },
+  foot: { w: 270, h: 444, p: [[49.3,37.5],[71.2,5.8],[39.7,16.7],[74,25],[26,40.8],[72.6,39.2],[50.7,5.8],[53.4,25.8]] },
+  thR: { w: 300, h: 547, p: [[50,50],[36.4,9.2],[48.5,90.8],[87.9,70],[15.2,32.5],[21.2,70],[12.1,51.7],[54.5,72.5]] },
+  thL: { w: 300, h: 552, p: [[49.2,50],[64.6,9.2],[46.2,90.8],[10.8,69.2],[76.9,70.8],[83.1,32.5],[86.2,51.7],[43.1,72.5]] }
+};
+
+// ══════════════════════════════════════════════════════════════════
+// נתונים: שיוך רשומות לאיברים ואיחוד ממצאים
+// ══════════════════════════════════════════════════════════════════
+
+function ovOrganOf(r) {
+  if (/^A9[ABC]/.test(r.eventCode || "") || r.counsel || OV_SKIP.test(r.findingTerm || "")) return null;
+  return OV_ORGANS.filter(function(o) { return o.match(r); })[0] || null;
+}
+
+// בנייה חד-פעמית: { id: { recs, docs, sys, dx, lost } }. lost — הצדדים שהוסרו (r / l)
+var ovCache = null;
+function ovBuild() {
+  if (ovCache) return ovCache;
+  ovCache = {};
+  OV_ORGANS.forEach(function(o) { ovCache[o.id] = { organ: o, recs: [], docs: {}, sys: {}, dx: {}, lost: {} }; });
+  DATA.records.forEach(function(r, i) {
+    var o = ovOrganOf(r);
+    if (!o) return;
+    var b = ovCache[o.id];
+    b.recs.push(i);
+    b.docs[r.fileId || ("ROW" + r.row)] = true;
+    if (r.systemCode) b.sys[r.systemCode] = true;
+    if (r.diagnosis.code) b.dx[r.diagnosis.code] = true;
+    var side = r.sideCode === "LAT1" ? "r" : (r.sideCode === "LAT2" ? "l" : "");
+    if ((o.id === "kR" || o.id === "kL") && r.stateCode === "OST2") b.lost.all = true;
+    if (o.id === "th" && side && (r.stateCode === "OST1" || r.stateCode === "OST2") &&
+        (r.eventCode === "A6B" || /ectomy/i.test(r.findingTerm || "") || /כרית|הוצא/.test(r.primaryDx || ""))) b.lost[side] = true;
+  });
+  return ovCache;
+}
+
+// הממצאים של איבר בחלון הזמן, בלי חזרות: ממצא לכל מושג, עם הדרגה החמורה, הצדדים והשורות שלו
+function ovItems(id) {
+  var b = ovBuild()[id], rules = OV_RULES[b.organ.rules || id] || [], map = {}, out = [];
+  b.recs.forEach(function(i) {
+    var r = DATA.records[i], term = (r.findingTerm || "").trim(), text = r.primaryDx || "";
+    if (!rangeExempt(r) && !inRange(r.eventTs)) return;
+    var normal = r.severity.code === "SEV5" && !/ectomy|s\/p|post-op/i.test(term);
+    var rule = normal ? null : (rules.filter(function(x) { return x[0].test(term); })[0] || rules.filter(function(x) { return x[0].test(text); })[0]);
+    var en = normal ? "Normal findings" : (rule ? rule[1] : (term || text || "—"));
+    var he = normal ? "ממצאים תקינים" : (rule ? rule[2] : (term && text !== term ? text.replace(/\s*\([^)]*\)/g, "") : ""));
+    var k = en.toLowerCase(), f = map[k];
+    if (!f) { f = map[k] = { en: en, he: he, sided: !!(rule && rule[3]), normal: normal, sev: "", active: false, r: 0, l: 0, sideSev: { r: "", l: "" }, a: null, b: null, rows: [], seen: {} }; out.push(f); }
+    // דרגה: ממצא שחלף נחשב רק אם כל השורות של אותו מושג חלפו
+    var act = !isResolved(r);
+    if ((act && !f.active) || (act === f.active && sevRank(r.severity.code || "SEV4") > sevRank(f.sev || "SEV5"))) f.sev = r.severity.code || "SEV4";
+    if (act) f.active = true;
+    // דרגה לכל צד בנפרד — כדי שממצא חמור בצד אחד לא יצבע גם את הצד השני
+    ["r", "l"].forEach(function(s) {
+      if (r.sideCode !== "LAT3" && r.sideCode !== (s === "r" ? "LAT1" : "LAT2")) return;
+      f[s]++;
+      if (!f.sideSev[s] || sevRank(r.severity.code || "SEV4") > sevRank(f.sideSev[s])) f.sideSev[s] = r.severity.code || "SEV4";
+    });
+    if (!isUndated(r.eventTs)) {
+      if (f.a === null || r.eventTs < f.a.ts) f.a = { ts: r.eventTs, d: r.eventDate };
+      if (f.b === null || r.eventTs > f.b.ts) f.b = { ts: r.eventTs, d: r.eventDate };
+    }
+    var shown = text.replace(/\s*\([^)]*\)/g, "").trim() || term, sk = shown.toLowerCase();
+    var row = f.seen[sk];   // אותו נוסח בכמה מסמכים — שורה אחת, עם התאריך האחרון
+    if (!row) { row = f.seen[sk] = { i: i, text: shown, ts: r.eventTs || 0 }; f.rows.push(row); }
+    else if ((r.eventTs || 0) > row.ts) { row.i = i; row.ts = r.eventTs; }
+  });
+  out.forEach(function(f) {
+    f.rows.sort(function(x, y) { return y.ts - x.ts; });
+    if (f.sided && f.r !== f.l) { f.en += f.r > f.l ? ", right" : ", left"; f.he += f.r > f.l ? " — ימין" : " — שמאל"; }
+  });
+  return out.sort(function(x, y) {
+    return (x.normal - y.normal) || (y.active - x.active) || (sevRank(y.sev) - sevRank(x.sev)) || ((y.b ? y.b.ts : 0) - (x.b ? x.b.ts : 0));
+  });
+}
+
+function ovFits(id) {
+  if (state.filterValue === "ALL") return true;
+  var b = ovBuild()[id];
+  if (state.filterType === "system") return !!b.sys[state.filterValue];
+  var rule = (DATA.specialtyFilter || {})[state.filterValue];
+  if (!rule) return false;
+  return !!rule.all || (rule.systems || []).some(function(s) { return b.sys[s]; }) || (rule.dx || []).some(function(d) { return b.dx[d]; });
+}
+
+// הדרגה החמורה מבין הממצאים הפעילים (כולם חלפו — מבין כולם)
+function ovWorst(items) {
+  var act = items.filter(function(f) { return f.active; });
+  return (act.length ? act : items).reduce(function(w, f) { return !w || sevRank(f.sev) > sevRank(w) ? f.sev : w; }, "") || "SEV4";
+}
+
+function ovIconBox(id, items) {
+  var b = ovBuild()[id], key = b.organ.icon.filter(function(k) { return DATA.icons[k]; })[0];
+  var sev = b.lost.all ? "SEV4" : ovWorst(items);
+  return '<span class="ic ' + (SEV_CLASS[sev] || "sev-unknown") + '">' + (iconImg(key) || '<span class="code">' + esc(b.organ.en) + '</span>') + '</span>';
+}
+
+// ══════════════════════════════════════════════════════════════════
+// מסך איבר
+// ══════════════════════════════════════════════════════════════════
+
+function ovLost(id, part) { var l = ovBuild()[id] && ovBuild()[id].lost; return !!l && (!!l.all || (!!part.s && !!l[part.s])); }
+
+// חלקי התמונה של איבר. הזרוע — בצד שנרשם במסמכים (ברירת מחדל: ימין)
+function ovPartsOf(id, view) {
+  var parts = ((view.h ? OV_PARTS.head : OV_PARTS.torso)[id]) || [];
+  if (id !== "hum" && id !== "arm") return parts;
+  var r = 0, l = 0;
+  ovBuild().hum.recs.forEach(function(i) { var s = DATA.records[i].sideCode; if (s === "LAT1") r++; if (s === "LAT2") l++; });
+  return l > r ? parts.map(function(p) { return ovPart(p.img, p.x, p.y, p.w, p.h, { r: p.r, f: true }); }) : parts;
+}
+
+// נקודה לכל ממצא: בחלק של הצד שנרשם (דו-צדדי — בשני הצדדים); בלי צד — בחלק הראשון שלא הוסר
+function ovDotPoints(id, items, parts) {
+  var used = {}, out = [];
+  items.forEach(function(f, n) {
+    var pick = parts.filter(function(p) { return (p.s === "r" && f.r) || (p.s === "l" && f.l); });
+    if (f.normal) pick = pick.filter(function(p) { return !ovLost(id, p); });
+    if (!pick.length) pick = [parts.filter(function(p) { return !ovLost(id, p); })[0] || parts[0]];
+    pick.forEach(function(p) {
+      if (!p) return;
+      var key = p.img + p.s, pts = (OV_PTS[p.img] || { p: [] }).p, q = pts[used[key] || 0];
+      if (!q) return;
+      used[key] = (used[key] || 0) + 1;
+      var a = (q[0] / 100 - 0.5) * p.w, b = (q[1] / 100 - 0.5) * p.h, t = (p.r || 0) * Math.PI / 180;
+      var x = a * Math.cos(t) - b * Math.sin(t) + p.x + p.w / 2, y = a * Math.sin(t) + b * Math.cos(t) + p.y + p.h / 2;
+      out.push({ n: n, sev: (p.s && f.sideSev[p.s]) || f.sev, x: p.f ? OV_AXIS - x : x, y: y });
+    });
+  });
+  return out;
+}
+
+function ovDotHtml(n, items, left, top, sev) {
+  return '<button type="button" class="dt" data-f="' + n + '" title="' + esc(items[n].en) + '" style="left:' + left.toFixed(2) + '%;top:' + top.toFixed(2) +
+    '%"><i style="background:' + sevColor(sev || items[n].sev) + '"></i></button>';
+}
+
+function ovPicture(id, items) {
+  var imgs = DATA.organImgs || {}, view = OV_VIEWS[id], pts = OV_PTS[id];
+  if (!view) {   // איבר בלי מקום אחד בגוף — התמונה או האייקון בלבד
+    if (!imgs[id] || !pts) {
+      var key = ovBuild()[id].organ.icon.filter(function(k) { return DATA.icons[k]; })[0];
+      return '<div class="org" style="width:170px">' + iconImg(key) + '</div>';
+    }
+    return '<div class="org" style="width:min(100%,' + Math.min(430, Math.round(400 * pts.w / pts.h)) + 'px)"><img src="' + imgs[id] + '" alt="">' +
+      items.slice(0, pts.p.length).map(function(f, n) { return ovDotHtml(n, items, pts.p[n][0], pts.p[n][1]); }).join("") +
+      '</div><div class="ovnote">מיקום הנקודות להמחשה בלבד</div>';
+  }
+  var W = view.s, H = view.s * 1.05, x0 = view.c[0] - W / 2, y0 = view.c[1] - H / 2;
+  if (id === "hum" && ovPartsOf("hum", view)[0].f) x0 = OV_AXIS - view.c[0] - W / 2;
+  function layer(k) {
+    return ovPartsOf(k, view).map(function(p) {
+      if (!imgs[p.img]) return "";
+      var t = "translate(" + (p.f ? OV_AXIS - p.x : p.x) + " " + p.y + ")" +
+        (p.r ? " rotate(" + (p.f ? -p.r : p.r) + " " + ((p.f ? -1 : 1) * p.w / 2) + " " + (p.h / 2) + ")" : "") + " scale(" + (p.f ? -1 : 1) + " 1)";
+      return '<image href="' + imgs[p.img] + '" width="' + p.w + '" height="' + p.h + '" preserveAspectRatio="none" transform="' + t + '"' +
+        (ovLost(k, p) ? ' class="lostp"' : '') + '/>';
+    }).join("");
+  }
+  var paths = S17_BODY_MALE_FRONT.paths.map(function(d) { return '<path d="' + d + '"/>'; }).join("");
+  var parts = ovPartsOf(id, view), lost = parts.filter(function(p) { return ovLost(id, p); });
+  var sided = parts.some(function(p) { return p.s; });
+  return '<div class="org zoom"><svg viewBox="' + [x0, y0, W, H].join(" ") + '" role="img" aria-label="' + esc(ovBuild()[id].organ.he) + '">' +
+      '<g fill="#dfe5ee" stroke="#dfe5ee" stroke-width="13" stroke-linejoin="round" class="solid">' + paths + '</g>' +
+      '<g fill="none" stroke="#cbd5e0" stroke-width="1">' + paths + '</g>' +
+      '<g class="ctx">' + view.k.map(layer).join("") + '</g><g class="foc">' + layer(id) + '</g></svg>' +
+      '<span class="rl" style="left:10px">R</span><span class="rl" style="right:10px">L</span>' +
+      ovDotPoints(id, items, parts).map(function(d) { return ovDotHtml(d.n, items, (d.x - x0) / W * 100, (d.y - y0) / H * 100, d.sev); }).join("") +
+    '</div><div class="ovnote">' + (lost.length ? (lost.length === parts.length ? 'האיבר הוסר ולכן מוצג באפור. ' : 'החלק שהוסר מוצג באפור. ') : '') +
+      (sided ? 'הצד לפי המסמך; המיקום המדויק להמחשה' : 'מיקום הנקודות על האיבר להמחשה בלבד') + '</div>';
+}
+
+function ovRenderOrgan(card) {
+  var id = state.organView, b = ovBuild()[id], items = ovItems(id), docs = Object.keys(b.docs).length;
+  function dates(f) {
+    if (!f.b) return "ללא תאריך";
+    return f.a.d === f.b.d ? dotDate(f.b.d) : dotDate(f.a.d).slice(3) + " – " + dotDate(f.b.d).slice(3);
+  }
+  card.innerHTML = '<div class="ov"><div class="ovh"><button type="button" id="ovBack">→ חזרה לגוף</button><h2><bdi>' + esc(b.organ.en) + '</bdi> / ' +
+      esc(b.organ.he) + '</h2></div><div class="ovg"><div>' +
+      '<div class="ovs">ממצאים · ' + (docs === 1 ? 'מוזכר במסמך אחד' : 'מוזכר ב־' + docs + ' מסמכים') + '</div>' +
+      (items.length ? '' : '<div class="empty">אין ממצאים בטווח הזמן שנבחר</div>') +
+      items.map(function(f, n) {
+        return '<div class="ovf' + (f.active ? '' : ' resolved') + '" data-f="' + n + '"><button type="button"><span class="sd" style="background:' + sevColor(f.sev) + '"></span>' +
+          '<span class="nm"><bdi>' + esc(f.en) + '</bdi>' + (f.he ? ' / <bdi>' + esc(f.he) + '</bdi>' : '') + '</span>' +
+          '<span class="dd"><bdi dir="ltr">' + dates(f) + '</bdi></span></button><div class="bx">' +
+          f.rows.map(function(x) {
+            return '<div><button type="button" class="t" data-i="' + x.i + '" title="פתיחת המסמך">' + esc(x.ts ? dotDate(DATA.records[x.i].eventDate) : "ללא תאריך") +
+              '</button> <bdi>' + esc(x.text) + '</bdi></div>';
+          }).join("") + '</div></div>';
+      }).join("") + '</div><div><div class="ovimg">' + ovPicture(id, items) + '</div></div></div></div>';
+
+  function sync() {
+    Array.prototype.forEach.call(card.querySelectorAll("[data-f]"), function(e) {
+      e.classList.toggle("on", Number(e.getAttribute("data-f")) === state.organItem); });
+  }
+  Array.prototype.forEach.call(card.querySelectorAll(".ovf > button, .dt"), function(el) {
+    el.onclick = function() {
+      var dot = el.classList.contains("dt"), n = Number((dot ? el : el.parentNode).getAttribute("data-f"));
+      state.organItem = (!dot && state.organItem === n) ? -1 : n;
+      sync();
+      if (dot) ovReveal(card.querySelector('.ovf[data-f="' + n + '"]'));
+    };
+  });
+  Array.prototype.forEach.call(card.querySelectorAll(".bx .t"), function(el) {
+    el.onclick = function() { openRecord(Number(el.getAttribute("data-i"))); };
+  });
+  card.querySelector("#ovBack").onclick = function() { navBack(); };
+  sync();
+}
+
+// מסך צר: הפירוט נפתח מתחת לדמות — גלילה אליו, כדי שלחיצה תמיד תראה תוצאה
+function ovReveal(el) {
+  if (el && window.innerWidth <= 900) el.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+// ══════════════════════════════════════════════════════════════════
+// לשונית היסטוריה
+// ══════════════════════════════════════════════════════════════════
+
+// סינון משני צידי הרגליים: רק מערכות והתמחויות שיש להן איבר בתצוגה
+function ovSideFilter(type, title) {
+  var src = type === "system"
+    ? Object.keys(DATA.systemNames || {}).sort().map(function(c) { return { code: c, name: DATA.systemNames[c] }; })
+    : (DATA.specialties || []).filter(function(x) { var q = (DATA.specialtyFilter || {})[x.code]; return q && !q.all; });
+  var keepT = state.filterType, keepV = state.filterValue;
+  state.filterType = type;
+  var list = src.filter(function(x) {
+    state.filterValue = x.code;
+    return OV_ORGANS.some(function(o) { return ovBuild()[o.id].recs.length && ovFits(o.id); });
+  });
+  state.filterType = keepT; state.filterValue = keepV;
+  function on(c) { return state.filterType === type && state.filterValue === c; }
+  return '<div class="fside ' + type + '"><b>' + title + '</b><div class="fl">' + list.map(function(x) {
+      return '<button type="button"' + (on(x.code) ? ' class="on"' : '') + ' aria-pressed="' + on(x.code) + '" data-t="' + type + '" data-c="' + esc(x.code) + '">' +
+        esc(x.name.replace(/^(ה?מערכת|מערכות) /, "")) + '</button>';
+    }).join("") + '</div><select aria-label="' + title + '" data-t="' + type + '"><option value="ALL">הכל</option>' + list.map(function(x) {
+      return '<option value="' + esc(x.code) + '"' + (on(x.code) ? ' selected' : '') + '>' + esc(x.name) + '</option>';
+    }).join("") + '</select></div>';
 }
 
 function renderHistory(card) {
-  var indexes = filteredIndexes();
-  var groups  = buildGroups(indexes);
-  var placed  = groups.filter(function(g) { return g.pt; }).sort(function(a, b) { return a.pt[1] - b.pt[1]; });
-  var sys     = groups.filter(function(g) { return !g.pt; });
-
-  // [Task #269] שכבת מעבדה חריגה — כבויה כברירת מחדל
-  var allLab  = labLayerTests();
-  var labs    = state.labLayer ? labGroups(allLab) : [];
-  var labPlaced = labs.filter(function(g) { return g.pt; });
-  var labSys    = labs.filter(function(g) { return !g.pt; });
-
-  var used = [], marks = "", shown = {};
-  placed.forEach(function(g) {
-    var xy = layoutPoint(g.pt, used); shown[g.key] = xy; marks += groupMarkHtml(g, pctPos(xy)); });
-  labPlaced.forEach(function(g) {
-    var xy = layoutPoint(g.pt, used); shown[g.key] = xy; marks += labMarkHtml(g, pctPos(xy)); });
-
-  var sel = groups.filter(function(g) { return g.key === state.selectedGroup; })[0];
-  var selLab = labs.filter(function(g) { return g.key === state.selectedGroup; })[0];
-  var listPart = "", refs = [];
-  if (sel) {
-    var first = DATA.records[sel.items[0]];
-    sel.items.forEach(function(i) {
-      (DATA.records[i].secondary || []).forEach(function(c) { if (refs.indexOf(c) === -1) refs.push(c); }); });
-    listPart = recListHtml((sel.pt ? (first.organ.code || first.systemCode) : (first.systemCode || "")) +
-                           " · " + sel.items.length, sel.items) + secondaryHtml(refs);
-  } else if (selLab) {
-    refs = labRefs(selLab);
-    listPart = labSelHtml(selLab);
-  } else if (state.showBackground) {
-    listPart = recListHtml("HX", indexes.filter(function(i) {
-      return DATA.records[i].certainty.code === BACKGROUND_CERTAINTY; }));
+  if (state.organView) { ovRenderOrgan(card); return; }
+  var shown = OV_ORGANS.map(function(o) { return { o: o, items: ovBuild()[o.id].recs.length && ovFits(o.id) ? ovItems(o.id) : [] }; })
+    .filter(function(x) { return x.items.length; });
+  function pos(id) {
+    var p = OV_XY[id];
+    return "left:" + ((p[0] - OV_BODY.x) / OV_BODY.w * 100).toFixed(2) + "%;top:" + ((p[1] - OV_BODY.y) / OV_BODY.h * 100).toFixed(2) + "%";
   }
-  var links = (sel || selLab) ? linkOverlaySvg(shown[state.selectedGroup] || null, refs) : "";
+  var gens = shown.filter(function(x) { return x.o.gen; });
+  var indexes = filteredIndexes();
+  var bg = state.showBackground ? recListHtml("HX", indexes.filter(function(i) {
+    return DATA.records[i].certainty.code === BACKGROUND_CERTAINTY; })) : "";
+  var paths = S17_BODY_MALE_FRONT.paths.map(function(d) { return '<path d="' + d + '"/>'; }).join("");
+  var oldList = card.querySelector(".hlist"), keepTop = oldList ? oldList.scrollTop : 0;
 
-  // [Task #260 סבב 5] שמירת מיקום הגלילה של העמודה (פתיחת אריח באזור "מה היה" בונה את הלשונית מחדש)
-  var oldList = card.querySelector(".hlist");
-  var keepTop = oldList ? oldList.scrollTop : 0;
-  card.innerHTML =
-    '<div class="main"><div class="list hlist">' + filterButtonsHtml() +
-      '<label class="labtoggle"><input type="checkbox" id="labLayer"' + (state.labLayer ? " checked" : "") +
-        '> מעבדה חריגה (' + allLab.length + ')</label>' +
-      (indexes.length ? '' : '<div class="empty">אין רשומות בסינון זה</div>') +
-      ((sys.length || labSys.length) ? '<div class="systemic"><div class="ttl">מערכתי</div><div class="srow">' +
-        sys.map(function(g) { return groupMarkHtml(g, ""); }).join("") +
-        labSys.map(function(g) { return labMarkHtml(g, ""); }).join("") + '</div></div>' : '') +
-      listPart + histSummaryHtml() +
-    '</div>' +
-    '<div class="bodywrap"><div class="bodybox hbody">' + bodySvg() + links +
+  card.innerHTML = '<div class="main"><div class="ovcol"><div class="list hlist">' +
+      (gens.length ? '<div class="systemic"><div class="ttl">כללי, בלי מקום אחד בגוף</div><div class="ovgen">' + gens.map(function(x) {
+        return '<button type="button" data-o="' + x.o.id + '" title="' + esc(x.o.en + " / " + x.o.he) + '">' + ovIconBox(x.o.id, x.items) + esc(x.o.he) + '</button>';
+      }).join("") + '</div></div>' : '') +
+      (shown.length ? '' : '<div class="empty">אין ממצאים בסינון זה</div>') + bg + histSummaryHtml() + '</div>' +
+      timelineHtml(indexes) +
+      '<div class="legend">' + sevLegendHtml() + '<span><span class="sw" style="border-color:#9aa6ab;opacity:.4"></span>שקוף = הוסר או חלף</span></div></div>' +
+    '<div class="bodywrap"><div class="bodybox ovbody"><svg viewBox="' + [OV_BODY.x, OV_BODY.y, OV_BODY.w, OV_BODY.h].join(" ") + '" xmlns="http://www.w3.org/2000/svg">' + paths + '</svg>' +
       '<span class="sidelbl" style="left:4%">R</span><span class="sidelbl" style="right:4%">L</span>' +
-      marks + '</div></div></div>' +
-    timelineHtml(indexes) + legendHtml(true);
+      shown.filter(function(x) { return !x.o.gen; }).map(function(x) {
+        return '<button type="button" class="onb' + (ovBuild()[x.o.id].lost.all ? ' gone' : '') + '" data-o="' + x.o.id + '" title="' + esc(x.o.en + " / " + x.o.he) +
+          '" aria-label="' + esc(x.o.he) + '" style="' + pos(x.o.id) + '">' + ovIconBox(x.o.id, x.items) + '</button>';
+      }).join("") + '</div>' + ovSideFilter("system", "מערכות גוף") + ovSideFilter("specialty", "התמחות") +
+      (state.filterValue !== "ALL" ? '<button type="button" class="fclr">✕ הצג הכל</button>' : '') + '</div></div>';
 
   var newList = card.querySelector(".hlist");
   if (newList && keepTop) newList.scrollTop = keepTop;
   bindTileToggles(card);
-  // אירועים
-  Array.prototype.forEach.call(card.querySelectorAll('input[name="ftype"]'), function(el) {
-    el.onchange = function() {
-      state.filterType = el.value; state.filterValue = "ALL";
-      state.selectedGroup = null; state.showBackground = false; render();
-    };
+  function each(sel, fn) { Array.prototype.forEach.call(card.querySelectorAll(sel), fn); }
+  function setFilter(type, code) {
+    state.filterType = code === "ALL" ? "system" : type;
+    state.filterValue = code; state.showBackground = false; render();
+  }
+  each("[data-o]", function(el) {
+    el.onclick = function() { state.organView = el.getAttribute("data-o"); state.organItem = 0; render(); window.scrollTo(0, 0); };
   });
-  Array.prototype.forEach.call(card.querySelectorAll(".fbtn"), function(el) {
-    el.onclick = function() {
-      state.filterValue = el.getAttribute("data-code");
-      state.selectedGroup = null; state.showBackground = false; render();
-    };
+  each(".fside button", function(el) {
+    el.onclick = function() { setFilter(el.getAttribute("data-t"), el.classList.contains("on") ? "ALL" : el.getAttribute("data-c")); };
   });
-  Array.prototype.forEach.call(card.querySelectorAll(".gmark"), function(el) {
-    el.onclick = function() {
-      var key = el.getAttribute("data-key");
-      state.selectedGroup = state.selectedGroup === key ? null : key;
-      state.showBackground = false; render();
-    };
-  });
-  Array.prototype.forEach.call(card.querySelectorAll(".rec, .timeline circle"), function(el) {
-    if (el.classList.contains("labrec")) return;
-    el.onclick = function() { openRecord(Number(el.getAttribute("data-i"))); };
-  });
-  var lane = card.querySelector("#bgLane");
-  if (lane) lane.onclick = function() {
-    state.selectedGroup = null; state.showBackground = !state.showBackground; render();
-  };
-  // [Task #269] מתג השכבה ומעבר מבדיקה מסומנת ללשונית מעבדה
-  var lb = card.querySelector("#labLayer");
-  if (lb) lb.onchange = function() {
-    state.labLayer = lb.checked;
-    if (!lb.checked && /^L:/.test(state.selectedGroup || "")) state.selectedGroup = null;
-    render();
-  };
-  Array.prototype.forEach.call(card.querySelectorAll(".labrec"), function(el) {
-    el.onclick = function() {
-      var t = selLab.tests.filter(function(x) { return x.key === el.getAttribute("data-key"); })[0];
-      if (!t) return;
-      state.labPanel = t.panel || ""; state.labAbnormalOnly = false; state.labOpen = t.key;
-      setMode("lab");
-    };
+  each(".fside select", function(el) { el.onchange = function() { setFilter(el.getAttribute("data-t"), el.value); }; });
+  each(".fclr", function(el) { el.onclick = function() { setFilter("system", "ALL"); }; });
+  each(".rec, .timeline circle", function(el) { el.onclick = function() { openRecord(Number(el.getAttribute("data-i"))); }; });
+  each("#bgLane", function(el) {
+    el.onclick = function() { state.showBackground = !state.showBackground; render(); if (state.showBackground) ovReveal(document.querySelector(".hlist .recs")); };
   });
 }
 
@@ -1328,7 +1725,7 @@ function renderLab(card) {
       listHtml += '<div class="trow' + (hl ? " hl" : "") + '" data-key="' + esc(t.key) + '">' +
         '<span class="tn" title="' + esc((t.loinc ? "LOINC " + t.loinc : "") + " · " + panelAbbr(t.panel) +
           (t.specimen ? " · " + t.specimen : "")) + '">' +
-          esc(t.name) + vmark(lp.verified) + '</span>' +
+          esc(t.name) + cmark(lp.verified) + '</span>' +
         trendSvg(t, 100, 26, false, state.labHighlight) +
         '<span class="tv">' + esc(valText) + ' <small>' + esc(t.unit || "") + '</small>' +
           (isOldPoint(lp) ? ' ' + oldChip(lp) : '') +   // [Task #295 שלב 3] ישן
@@ -1374,7 +1771,7 @@ function renderLab(card) {
   html += '<div class="legend"><span><span class="tf H" style="padding:0 5px">H</span> גבוה</span>' +
     '<span><span class="tf L" style="padding:0 5px">L</span> נמוך</span>' +
     '<span><span style="display:inline-block;width:22px;height:10px;background:#e9f6ec;vertical-align:middle"></span> טווח תקין</span>' +
-    '<span><span class="vchk">✓</span> אומת מול המסמך</span>' +
+    '<span><span class="cchk">#</span> הקוד אומת מול הקטלוג</span>' +
     (state.labBody ? '<span><span class="lnk"></span> איבר ייחוס (בבחירת סמן)</span>' : '') +
     (state.labHighlight ? '<span><span style="display:inline-block;width:22px;height:10px;background:#fff8d6;vertical-align:middle"></span> המסמך שנבחר</span>' : '') +
     '</div>';
@@ -1401,6 +1798,7 @@ function renderLab(card) {
       if (!g || state.labOrgan === key) { state.labOrgan = ""; state.labOpen = null; }
       else { state.labOrgan = key; state.labOpen = g.tests.length === 1 ? g.tests[0].key : null; }
       render();
+      if (state.labOrgan) ovReveal(document.querySelector("#card .trow"));   // [Task #293] מסך צר — הרשימה מחוץ למסך
     };
   });
   Array.prototype.forEach.call(card.querySelectorAll(".trow"), function(el) {
@@ -1417,7 +1815,7 @@ var INS_ABBR = { INS00: "הערה", INS01: "מעקב", INS02: "הפניה", INS0
                  INS05: "תרופה", INS06: "תזונה", INS07: "אורח חיים", INS08: "הגבלה", INS09: "מנהלי" };
 var KIND_ABBR = { "משימה": "משימה", "מתמשכת": "מתמשכת" };
 var ZONE_LABEL = { CHRONIC: "כרוניות", TEMP: "זמניות", PRN: "לפי הצורך (PRN)", UNCLASSIFIED: "לא מסווגות",
-                   ENDED: "הסתיימו" };
+                   ENDED: "הסתיימו", OLD: "לא הוזכרו בשנה האחרונה" };
 var TYPE_ZONE = { "כרוני": "CHRONIC", "לפי הצורך": "PRN" };
 var ZONE_ORDER = ["CHRONIC", "TEMP", "PRN", "UNCLASSIFIED", "ENDED"];
 var DAY_MS = 86400000;
@@ -1425,35 +1823,45 @@ var DAY_MS = 86400000;
 function todayTs() { var d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
 
 // אזור התרופה: הסתיימה (תאריך סיום עבר) / כרונית / לפי הצורך / זמנית (יש תאריך סיום) / לא מסווג
+// [Task #293] הופסקה במסמך האחרון — הסתיימה; לא הוזכרה שנה — היסטוריה
+var STALE_MS = 365 * 86400000;
 function medZone(m, today) {
+  if (m.stopped) return "ENDED";
   if (m.endTs && m.endTs < today) return "ENDED";
+  if (m.asOfTs && today - m.asOfTs > STALE_MS) return "OLD";
   if (TYPE_ZONE[m.type]) return TYPE_ZONE[m.type];
   if (m.endTs) return "TEMP";
   return "UNCLASSIFIED";
 }
 
-function doseText(m) {
-  var parts = [];
-  if (m.dose) parts.push(m.dose + (m.unit ? " " + m.unit.toLowerCase() : ""));
-  if (m.perDay) parts.push("×" + m.perDay + " ביום");
-  if (m.perWeek) parts.push(m.perWeek + " בשבוע");
-  return parts.join(" · ");
+// [Task #293] כל החוזקים מהמסמך האחרון שיש בו מינון; נטילה לסירוגין — הטקסט המקורי
+function doseHtml(m) {
+  return (m.doses || []).map(function(d) {
+    if (d.text) return '<bdi dir="rtl">' + esc(d.text) + '</bdi>';
+    return '<bdi dir="ltr" style="white-space:nowrap">' + esc(d.dose + (d.unit ? " " + d.unit : "") + (d.perDay ? " ×" + d.perDay + " ביום" : "") +
+      (d.perWeek ? " · " + d.perWeek + " בשבוע" : "")) + '</bdi>';
+  }).join(" + ");
 }
 
 function medRowHtml(m, today) {
-  // טיפול עם תאריך סיום — פס התקדמות בשורה נוספת; אחרת "מאז" בעמודה צרה באותה שורה
+  // טיפול עם תאריך סיום — פס התקדמות בשורה נוספת; אחרת "נכון ל-" (תאריך המסמך האחרון שמזכיר את התרופה)
   var sub = "", since = "";
   if (m.startTs && m.endTs && m.endTs > m.startTs) {
     var pct = Math.max(0, Math.min(100, (today - m.startTs) / (m.endTs - m.startTs) * 100));
     sub = dotDate(m.start) + '<span class="prog"><i style="width:' + pct.toFixed(0) + '%"></i></span>' + dotDate(m.end);
-  } else if (m.start) {
-    since = "מאז " + dotDate(m.start);
+  } else if (m.asOf) {
+    since = "נכון ל־" + dotDate(m.asOf);
+  }
+  if (m.stopped) since = "הופסק" + (m.asOf ? " · " + dotDate(m.asOf) : "");
+  // המינון נלקח ממסמך מוקדם יותר מזה שמזכיר את התרופה אחרון — מצוין במפורש
+  if (!m.stopped && m.doses && m.doses.length && m.doseDate && m.doseDate !== m.asOf) {
+    sub += (sub ? " · " : "") + '<bdi dir="rtl">מינון ממסמך ' + dotDate(m.doseDate) + '</bdi>';
   }
   return '<div class="med' + (medZone(m, today) === "ENDED" ? " ended" : "") + '">' +
     '<span>' + iconImg(m.system) + '</span>' +
     '<span><span class="inn">' + esc(m.inn) + '</span>' + (m.atc ? '<span class="atc">' + esc(m.atc) + '</span>' : '') +
-      vmark(m.verified) + '</span>' +
-    '<span class="dose">' + esc(doseText(m)) + '</span>' +
+      cmark(m.coded) + '</span>' +
+    '<span class="dose">' + doseHtml(m) + '</span>' +
     '<span class="since">' + esc(since) + '</span>' +
     (sub ? '<span class="sub">' + sub + '</span>' : '') + '</div>';
 }
@@ -1467,6 +1875,11 @@ function insIconHtml(x) {
   return '<span class="insic">' + main + (tag ? '<span class="systag">' + tag + '</span>' : '') + '</span>';
 }
 
+// [Task #293] הנחיה פתוחה שניתנה לפני יותר משנה ואין לה יעד עתידי — לא ידוע אם בוצעה; מוצגת בהיסטוריה
+function insStale(x, today) {
+  return x.open && !!x.dateTs && today - x.dateTs > STALE_MS && !(x.dueTs && x.dueTs >= today);
+}
+
 function insRowHtml(x, today) {
   var dueCls = "", dueTxt = x.due ? dotDate(x.due) : "—";
   if (x.open && x.dueTs) {
@@ -1478,7 +1891,7 @@ function insRowHtml(x, today) {
     '<span class="k">' + esc(INS_ABBR[x.code] || x.code || "לא מקודד") + '</span>' +
     '<span>' + (KIND_ABBR[x.kind] ? '<span class="kchip">' + KIND_ABBR[x.kind] + '</span> ' : '') +
       esc(x.target || "") + ' <small style="color:#78909c">' + esc(dotDate(x.date)) + '</small>' +
-      vmark(x.verified) + '</span>' +
+      cmark(x.coded) + '</span>' +
     '<span class="due' + dueCls + '">' + (x.kind === "מתמשכת" && !x.due ? "∞" : esc(dueTxt)) + '</span></div>';
 }
 
@@ -1569,7 +1982,7 @@ function bindTileToggles(card) {
 }
 
 // אזור "מה היה" בלשונית היסטוריה — סדר לפי פרקי התקן: ניתוחים | אשפוזים וביקורים | בעיות שחלפו |
-// בעיות בלי סטטוס | תרופות שהסתיימו | תרופות בלי סוג טיפול | הנחיות שבוצעו | חיסונים | מכשור שהוסר |
+// תרופות שהסתיימו | תרופות שלא הוזכרו שנה | תרופות בלי סוג טיפול | הנחיות שבוצעו | הנחיות ישנות | חיסונים | מכשור שהוסר |
 // היסטוריה משפחתית. כל האריחים סגורים כברירת מחדל.
 function histSummaryHtml() {
   var now = DATA.now || { meds: [], instructions: [] };
@@ -1605,15 +2018,19 @@ function histSummaryHtml() {
   var bySt = probGroups();
   var medsEnded = now.meds.filter(function(m) { return medZone(m, today) === "ENDED"; });
   var medsUnknown = now.meds.filter(function(m) { return medZone(m, today) === "UNCLASSIFIED"; });
+  var medsOld = now.meds.filter(function(m) { return medZone(m, today) === "OLD"; });   // [Task #293]
   var insDone = now.instructions.filter(function(x) { return !x.open; });
+  var insOld = now.instructions.filter(function(x) { return insStale(x, today); })
+    .sort(function(a, b) { return (b.dateTs || 0) - (a.dateTs || 0); });
   return '<div class="hsum"><div class="ttl">מה היה</div>' +
     tile("H_PROC", "ניתוחים ופעולות", procs, procRow) +
     tile("H_DOCS", "אשפוזים וביקורים", docList, docRow) +
     tile("H_RES", "בעיות שחלפו או נשללו", bySt.RES, probRowHtml) +
-    tile("H_NONE", "בעיות — סטטוס לא ידוע", bySt.NONE, probRowHtml) +
-    tile("H_MEND", "תרופות שהסתיימו", medsEnded, function(m) { return medRowHtml(m, today); }, true) +
+    tile("H_MEND", "תרופות שהסתיימו או הופסקו", medsEnded, function(m) { return medRowHtml(m, today); }, true) +
+    tile("H_MOLD", "תרופות — לא הוזכרו בשנה האחרונה", medsOld, function(m) { return medRowHtml(m, today); }, true) +
     tile("H_MUNK", "תרופות — סוג טיפול לא ידוע", medsUnknown, function(m) { return medRowHtml(m, today); }, true) +
     tile("H_INS", "הנחיות שבוצעו", insDone, function(x) { return insRowHtml(x, today); }, true) +
+    tile("H_IOLD", "הנחיות ישנות — לא ידוע אם בוצעו", insOld, function(x) { return insRowHtml(x, today); }, true) +
     hxTileHtml({ id: "H_A9C", code: "A9C", name: "חיסונים" }, docs) +
     hxTileHtml({ id: "H_A9D", code: "A9D", name: "מכשור ושתלים שהוסרו" }, docs, isPastHx) +
     hxTileHtml({ id: "H_A9A", code: "A9A", name: "היסטוריה משפחתית" }, docs) + '</div>';
@@ -1633,7 +2050,7 @@ function vitalsTileHtml(docs) {
     return '<div class="vit"><span class="vn" title="' + esc(t.fullName || t.name) + '">' + esc(t.name) + '</span>' +
       '<span class="vv' + (ab ? " ab" : "") + '">' + esc(val) + (ab ? " " + esc(p.flag) : "") +
         (t.unit ? ' <small>' + esc(t.unit) + '</small>' : '') + '</span>' +
-      '<span class="vd">' + (isOldPoint(p) ? oldChip(p) + ' ' : '') + esc(dotDate(p.date)) + vmark(p.verified) + '</span></div>';   // [Task #295 שלב 3] ישן
+      '<span class="vd">' + (isOldPoint(p) ? oldChip(p) + ' ' : '') + esc(dotDate(p.date)) + cmark(p.verified) + '</span></div>';   // [Task #295 שלב 3] ישן
   }).join("");
   return btileHtml("VIT", "מדדים חיוניים", tests.length, body, "");
 }
@@ -1660,12 +2077,13 @@ function procTileHtml(docs) {
 // אירוע A8) לפי המצב הקליני — פעילות | כרוניות | בהפוגה; חלפו/נשללו ולא סווגו — מקופלים ("הצג").
 // אותה אבחנה ממסמכים שונים (אותו מונח ואותו איבר) — שורה אחת: התאריך האחרון, מספר האזכורים, והסטטוס
 // מהשורה האחרונה שיש בה סטטוס. ✓ — כל השורות של הבעיה אומתו מול המסמך.
-var PROB_ZONES = [{ st: "פעיל", name: "פעילות" }, { st: "כרוני", name: "כרוניות" }, { st: "בהפוגה", name: "בהפוגה" }];
+var PROB_ZONES = [{ st: "פעיל", name: "פעילות" }, { st: "כרוני", name: "כרוניות" }, { st: "בהפוגה", name: "בהפוגה" },
+                  { st: "NONE", name: "סטטוס לא צוין" }];   // [Task #293] בלי סטטוס — כאן, ולא בהיסטוריה
 
 function probRowHtml(g) {
   var r = g.rec;
   return '<div class="prob"><span class="pi">' + (iconImg(r.organ.code) || iconImg(r.systemCode)) + '</span>' +
-    '<bdi class="pt">' + esc(r.findingTerm || r.diagnosis.name || "—") + '</bdi>' +
+    '<bdi class="pt">' + esc(r.canon || r.findingTerm || r.diagnosis.name || "—") + '</bdi>' +
     (g.count > 1 ? '<span class="pc">×' + g.count + '</span>' : '') +
     '<span class="pd">' + esc(dotDate(r.eventDate)) + '</span>' + vmark(g.verified) + '</div>';
 }
@@ -1676,17 +2094,22 @@ function probGroups() {
   var groups = {}, order = [];
   DATA.records.forEach(function(r) {
     if (!/^A8/.test(r.eventCode || "")) return;
-    var k = (r.findingTerm || r.diagnosis.name || r.primaryDx || "").toLowerCase().trim() + "|" + (r.organ.code || r.systemCode || "");
+    if (r.notProblem) return;   // [Task #293] ייעוץ גנטי, ממצא תקין ורישום טכני — לא בעיה
+    // [Task #293] שמות נרדפים (S17_PROBLEM_SYNONYMS) — בעיה אחת, גם כשהאיבר קודד אחרת
+    var k = r.canon || ((r.findingTerm || r.diagnosis.name || r.primaryDx || "").toLowerCase().trim() + "|" + (r.organ.code || r.systemCode || ""));
     var g = groups[k];
-    if (!g) { g = groups[k] = { rec: r, count: 0, status: "", statusTs: -Infinity, verified: true }; order.push(k); }
+    if (!g) { g = groups[k] = { rec: r, count: 0, status: "", statusTs: -Infinity, active: false, verified: true }; order.push(k); }
     g.count++;
     if ((r.eventTs || 0) > (g.rec.eventTs || 0)) g.rec = r;
     if (r.itemStatus && (r.eventTs || 0) >= g.statusTs) { g.status = r.itemStatus; g.statusTs = r.eventTs || 0; }
+    if (r.itemStatus === "פעיל") g.active = true;
     if (!r.verified) g.verified = false;
   });
   var bySt = { "פעיל": [], "כרוני": [], "בהפוגה": [], RES: [], NONE: [] };
   order.forEach(function(k) {
-    var g = groups[k], s = g.status;
+    var g = groups[k];
+    // [Task #293] "בהפוגה" במסמך אחד ו"פעיל" באחר — פעיל
+    var s = (g.status === "בהפוגה" && g.active) ? "פעיל" : g.status;
     (bySt[s] || (s === "חלף" || s === "נשלל" ? bySt.RES : bySt.NONE)).push(g);
   });
   Object.keys(bySt).forEach(function(s) {
@@ -1695,7 +2118,7 @@ function probGroups() {
   return bySt;
 }
 
-// מצב נוכחי — רק בעיות פעילות, כרוניות ובהפוגה. חלפו/נשללו ובלי סטטוס — בלשונית היסטוריה
+// מצב נוכחי — בעיות פעילות, כרוניות, בהפוגה ובלי סטטוס. חלפו או נשללו — בלשונית היסטוריה
 function probHtml(notDoc) {
   var bySt = probGroups();
   var html = PROB_ZONES.map(function(z) {
@@ -1732,9 +2155,9 @@ function renderNow(card) {
       vmark(r.verified) + '</span>';
   });
   now.meds.forEach(function(m) {
-    if (!/^B01A/.test(m.atc || "") || medZone(m, today) === "ENDED") return;
+    if (!/^B01A/.test(m.atc || "") || ["ENDED", "OLD"].indexOf(medZone(m, today)) !== -1) return;
     alerts.push('<span class="al"><b>נוגד קרישה</b> · ' + esc(m.inn) + ' <small>' + esc(m.atc) + '</small>' +
-      vmark(m.verified) + '</span>');
+      cmark(m.coded) + '</span>');
   });
   var seenAl = {};
   DATA.records.forEach(function(r) {
@@ -1747,8 +2170,9 @@ function renderNow(card) {
       chip = '<b>שתל</b> · <bdi>' + esc(r.findingTerm || r.organ.name || "—") + '</bdi>';
     } else if (/^A8/.test(r.eventCode || "") && r.itemStatus === "פעיל" &&
                (r.severity.code === "SEV2" || r.severity.code === "SEV3")) {
-      k = "A8|" + (r.findingTerm || r.diagnosis.name || "").toLowerCase();
-      chip = '<b>פעיל חמור</b> · <bdi>' + esc(r.findingTerm || r.diagnosis.name || "—") + '</bdi>';
+      if (r.notProblem) return;   // [Task #293]
+      k = "A8|" + (r.canon || r.findingTerm || r.diagnosis.name || "").toLowerCase();
+      chip = '<b>פעיל חמור</b> · <bdi>' + esc(r.canon || r.findingTerm || r.diagnosis.name || "—") + '</bdi>';
     }
     if (!k) return;
     if (seenAl[k]) { if (r.verified) seenAl[k].verified = true; return; }
@@ -1790,7 +2214,7 @@ function renderNow(card) {
     '<div class="cb ltr">' + medsNone + NOW_MED_ZONES.map(zoneHtml).join("") + '</div></div>';
 
   // הנחיות פתוחות בלבד — לפי תאריך יעד (באיחור ראשונים), ואז ללא יעד. הנחיות שבוצעו — בהיסטוריה
-  var ins = now.instructions.filter(function(x) { return x.open; });
+  var ins = now.instructions.filter(function(x) { return x.open && !insStale(x, today); });
   ins.sort(function(a, b) {
     var ad = a.dueTs || Infinity, bd = b.dueTs || Infinity;
     if (ad !== bd) return ad - bd;
@@ -1813,7 +2237,7 @@ function renderNow(card) {
 
   html += '<div class="legend"><span><span class="due over" style="padding:0 5px">dd.mm</span> באיחור</span>' +
     '<span><span class="due soon" style="padding:0 5px">dd.mm</span> עד 30 יום</span>' +
-    '<span>∞ מתמשכת</span><span><span class="vchk">✓</span> אומת מול המסמך</span>' +
+    '<span>∞ מתמשכת</span><span><span class="vchk">✓</span> אומת מול המסמך</span><span><span class="cchk">#</span> הקוד אומת מול הקטלוג</span>' +
     '<span>⤢ לחיצה על כותרת — הגדלה</span></div></div>';
   // [Task #260 סבב 3] הלשונית נבנית מחדש בכל לחיצה — שומרים את מיקום הגלילה של כל חלון ומחזירים
   // אותו אחרי הבנייה, כדי שפתיחת אזור או אריח לא תקפיץ את החלון לראשו
@@ -1865,7 +2289,7 @@ function genRowHtml(t) {
   return '<div class="grow' + (genHasFile(t, state.genHighlight) ? " hl" : "") + '">' +
     '<span>' + iconImg(t.system) + '</span>' +
     '<span class="gc">' + esc(t.code || "לא מקודד") +
-      vmark(t.verified) + '</span>' +
+      cmark(t.coded) + '</span>' +
     '<span class="gg">' + tags + '</span>' +
     '<span class="gn" dir="rtl" title="' + esc(t.name) + '">' + esc(t.name) + '</span>' +
     tendBarHtml(t.level) +
@@ -1914,7 +2338,7 @@ function renderGen(card) {
   html += '<div class="legend">' + TEND_LABEL.map(function(l, k) { return '<span>' + tendBarHtml(k) + '</span>'; }).join("") +
     '<span><span class="acmg P" style="padding:0 4px">P</span>/<span class="acmg VUS" style="padding:0 4px">VUS</span>/' +
     '<span class="acmg" style="padding:0 4px">B</span> ACMG</span>' +
-    '<span><span class="vchk">✓</span> אומת מול המסמך</span>' +
+    '<span><span class="cchk">#</span> הקוד אומת מול הקטלוג</span>' +
     (state.genHighlight ? '<span><span style="display:inline-block;width:22px;height:10px;background:#fff8d6;vertical-align:middle"></span> המסמך שנבחר</span>' : '') +
     '</div>';
   card.innerHTML = html;
@@ -2000,10 +2424,7 @@ function renderTests(card) {
   }).join("") + '</div>';
 
   html += '<div class="legend">' +
-    '<span><span class="sw circle" style="border-color:#2e9d4a"></span>תקין</span>' +
-    '<span><span class="sw" style="border-color:#f2c500"></span>קל</span>' +
-    '<span><span class="sw" style="border-color:#ea6a00"></span>בינוני</span>' +
-    '<span><span class="sw" style="border-color:#d32f2f"></span>חמור</span>' +
+    sevLegendHtml() +
     '<span>צבע הנקודה — החומרה הגבוהה בבדיקה</span><span><span class="vchk">✓</span> כל הממצאים אומתו מול המסמך</span></div>';
   card.innerHTML = html;
 
@@ -2030,6 +2451,7 @@ function openRecord(i) {
 
 function setMode(mode) {
   state.mode = mode;
+  state.organView = "";   // [Task #293]
   if (mode !== "event") state.cameFrom = "";
   render();
   window.scrollTo(0, 0);
@@ -2037,14 +2459,23 @@ function setMode(mode) {
 
 // [Task #295] ניווט אחורה — מחסנית צילומי מצב. הצילום נלקח בסוף render(), אחרי ברירות המחדל שהלשוניות קובעות.
 // צעד = שינוי באחד משדות NAV_STEP_KEYS או במסמך. שדות NAV_RESTORE_KEYS משוחזרים בחזרה, אבל לא יוצרים צעד.
-var NAV_STEP_KEYS = ["mode", "filterType", "filterValue", "selectedGroup", "testsSel",
+var NAV_STEP_KEYS = ["mode", "filterType", "filterValue", "organView", "testsSel",
                      "labPanel", "labAbnormalOnly", "labOrgan", "genPanel", "genElevatedOnly",
                      "rangeFrom", "rangeTo"];
-var NAV_RESTORE_KEYS = ["cameFrom", "labOpen"];
+var NAV_RESTORE_KEYS = ["cameFrom", "labOpen", "organItem", "showBackground"];
 var NAV_MAX = 50;
 var navStack = [];
 var navLast = null;
 var navRestoring = false;
+// [Task #293] חיבור לכפתור החזרה של הטלפון והדפדפן: כל צעד נרשם גם בהיסטוריית הדפדפן (בלי שינוי כתובת).
+// navDepth — מספר הצעדים שנרשמו; navSkip — אירועי popstate שהיישום עצמו גרם; navY — מיקום הגלילה בלחיצה.
+var navDepth = 0, navSkip = 0, navY = 0;
+document.addEventListener("click", function() { navY = window.scrollY || 0; }, true);
+window.addEventListener("popstate", function(e) {
+  if (navSkip > 0) { navSkip--; return; }
+  var n = (e.state && e.state.navDepth) || 0;
+  if (n < navDepth) { navDepth = n; navStepBack(); }
+});
 
 function navSnap() {
   var s = { docIndex: docIndex };
@@ -2061,7 +2492,9 @@ function navTrack() {
   var cur = navSnap();
   if (navRestoring) navRestoring = false;
   else if (navLast && navKey(navLast) !== navKey(cur)) {
+    navLast.y = navY;
     navStack.push(navLast);
+    try { window.history.pushState({ navDepth: navDepth + 1 }, ""); navDepth++; navLast.pushed = true; } catch (e) { }
     if (navStack.length > NAV_MAX) navStack.shift();
   }
   navLast = cur;
@@ -2070,14 +2503,24 @@ function navTrack() {
   updateRangeBtn();   // [Task #295 שלב 2] תווית כפתור הטווח
 }
 
-function navBack() {
-  if (!navStack.length) return;
+// שחזור המסך הקודם, כולל מיקום הגלילה בו
+function navStepBack() {
+  if (!navStack.length) return null;
   var s = navStack.pop();
   docIndex = s.docIndex;
   NAV_STEP_KEYS.concat(NAV_RESTORE_KEYS).forEach(function(k) { state[k] = s[k]; });
   navRestoring = true;
   render();
-  window.scrollTo(0, 0);
+  window.scrollTo(0, s.y || 0);
+  return s;
+}
+
+// כפתור "חזרה" שבמסך — מחזיר מיד, ומיישר את היסטוריית הדפדפן
+function navBack() {
+  var s = navStepBack();
+  if (!s || !s.pushed) return;
+  navDepth--; navSkip++;
+  try { window.history.back(); } catch (e) { navSkip--; }
 }
 
 // ══ [Task #295 שלב 2] חלון זמן ══
@@ -2424,13 +2867,16 @@ var GUIDE = {
         "(ATC לתרופות, LOINC לבדיקות מעבדה).</li>" +
         "<li>זהו אב-טיפוס: ייתכנו שגיאות חילוץ, השמטות וכפילויות.</li>" +
         "<li><span class=\"vchk\">✓</span> — הפריט נבדק מול המסמך המקורי. פריט בלי ✓ — טרם נבדק.</li>" +
+        "<li><span class=\"cchk\">#</span> — בתרופות, מעבדה, הנחיות וגנטיקה: רק הקוד הבינלאומי נבדק מול הקטלוג. המינון או התוצאה עצמם לא נבדקו מול המסמך.</li>" +
+        "<li>תרופות: \"נכון ל־\" הוא תאריך המסמך האחרון שמזכיר את התרופה. כשהמינון לקוח ממסמך מוקדם יותר — התאריך שלו מצוין.</li>" +
         "<li>\"לא תועד\" — לא נמצא מידע במסמכים שנבדקו. אין זה אומר שהמצב לא קיים.</li>" +
         "<li>אין להסתמך על התצוגה לבדה להחלטה קלינית. מסמכי המקור זמינים לפי בקשה.</li></ul>" },
       { t: "הלשוניות", b:
         "<ul><li><b>אירוע</b> — מסמך מקור אחד בכל פעם: הממצאים שלו על דמות הגוף וברשימה. מעבר בין מסמכים: " +
         "\"הקודם\" / \"הבא\", הרשימה הנפתחת, או החיצים במקלדת. הסדר — מהחדש לישן.</li>" +
-        "<li><b>היסטוריה</b> — כל הממצאים מכל המסמכים על דמות אחת, עם ציר זמן. סינון לפי מערכת גוף או לפי התמחות. " +
-        "למטה — \"מה היה\": ניתוחים, אשפוזים, בעיות שחלפו, תרופות שהסתיימו, היסטוריה משפחתית.</li>" +
+        "<li><b>היסטוריה</b> — דמות הגוף עם אייקון אחד לכל איבר שמוזכר במסמכים. לחיצה על איבר פותחת אותו בהגדלה, עם נקודה " +
+        "לכל ממצא; ממצא שחוזר בכמה מסמכים מופיע פעם אחת. לצד הדמות — \"מה היה\": ניתוחים, אשפוזים, בעיות שחלפו, תרופות שהסתיימו, " +
+        "היסטוריה משפחתית, וציר זמן.</li>" +
         "<li><b>בדיקות</b> — דימות, בדיקות תפקוד, אנדוסקופיה ופתולוגיה, לפי סוג (MRI, CT, ECG...), עם מספר הבדיקות וצבע החומרה הגבוהה ביותר.</li>" +
         "<li><b>מעבדה</b> — בדיקות דם ושתן לפי פאנל, עם גרף מגמה לכל בדיקה, טווח תקין ו-H/L. סמנים על הדמות " +
         "מראים את האיבר שאליו מתייחסת בדיקה חריגה.</li>" +
@@ -2438,14 +2884,16 @@ var GUIDE = {
         "הנחיות פתוחות לפי תאריך יעד, ומדדים חיוניים.</li>" +
         "<li><b>גנטיקה</b> — תכונות גנטיות לפי פאנל, עם רמת נטייה.</li></ul>" },
       { t: "ניווט וסינון", b:
-        "<ul><li>בהיסטוריה: \"מערכות גוף\" או \"התמחות\" ← בחירת תחום. \"מעבדה חריגה\" מוסיף לדמות את בדיקות המעבדה החריגות.</li>" +
-        "<li>מספר בפינת סמן — כמה רשומות יש באותו מקום. ממצא בלי איבר מסוים מופיע בתיבה \"מערכתי\".</li>" +
+        "<ul><li>בהיסטוריה: \"מערכות גוף\" ו\"התמחות\" משני צידי הרגליים — לחיצה מסננת את האיברים, לחיצה נוספת או \"הצג הכל\" מבטלת. " +
+        "ממצא בלי מקום אחד בגוף (עור, דם, משקל) — בתיבה \"כללי\".</li>" +
+        "<li>במסך של איבר: לחיצה על נקודה או על ממצא פותחת את הפירוט, ולחיצה על תאריך פותחת את המסמך. מיקום הנקודות להמחשה; הצד — לפי המסמך. " +
+        "איבר או חלק שהוסר — באפור.</li>" +
         "<li>ציר הזמן: כל נקודה היא רשומה, בצבע החומרה. הפס האפור (HX) — היסטוריה ורקע בלי תאריך מדויק.</li>" +
         "<li>במעבדה: בחירת פאנל ← רשימת הבדיקות. \"חריגים בלבד\" מציג רק תוצאות חריגות מכל הפאנלים. " +
         "\"הסתר/הצג דמות\" מפנה מקום לגרפים. לחיצה על סמן בדמות מצמצמת את הרשימה לבדיקות של אותו איבר.</li>" +
         "<li>במצב נוכחי: לחיצה על כותרת של חלון — הגדלה. כל חלון גולל בנפרד.</li>" +
         "<li>מעבר הסמן מעל אייקון מציג את שמו המלא.</li>" +
-        "<li><b>→ חזרה</b> — צעד אחד אחורה: לשונית, סינון, סמן או איבר שנבחר, פאנל, מסמך או טווח. " +
+        "<li><b>→ חזרה</b> (או כפתור החזרה של הטלפון) — צעד אחד אחורה: לשונית, סינון, איבר שנבחר, פאנל, מסמך או טווח. " +
         "פתיחת גרף, הרחבת אריח והצגה או הסתרה של הדמות — אינן נחשבות צעד.</li>" +
         "<li><b>📅 טווח</b> — חלון זמן להיסטוריה, למעבדה ולבדיקות. כפתורים מהירים: שנה / 3 שנים / 5 שנים / הכול. " +
         "טווח חופשי: ברשימת השנים (ליד כל שנה — כמות הרשומות) גוררים את הידיות \"התחלה\" ו\"סוף\", או לוחצים על " +
@@ -2490,6 +2938,10 @@ var GUIDE = {
         "(ATC for medications, LOINC for lab tests).</li>" +
         "<li>This is a prototype: extraction errors, omissions and duplicates are possible.</li>" +
         "<li><span class=\"vchk\">✓</span> — the item was checked against the source document. No ✓ — not checked yet.</li>" +
+        "<li><span class=\"cchk\">#</span> — medications, lab, instructions and genetics: only the international code was checked against the " +
+        "catalog. The dose or result itself was not checked against the document.</li>" +
+        "<li>Medications: \"נכון ל־\" (as of) is the date of the latest document that mentions the drug. If the dose comes from an earlier " +
+        "document, its date is shown.</li>" +
         "<li>\"לא תועד\" (not documented) — no information was found in the documents reviewed. It does not mean the " +
         "condition is absent.</li>" +
         "<li>Do not rely on this view alone for a clinical decision. Source documents are available on request.</li></ul>" },
@@ -2497,9 +2949,9 @@ var GUIDE = {
         "<ul><li><b>אירוע (Event)</b> — one source document at a time: its findings on the body and in a list. " +
         "Move between documents with the \"הקודם\" (previous) and \"הבא\" (next) buttons, the drop-down list, or the arrow keys. " +
         "Order: newest to oldest.</li>" +
-        "<li><b>היסטוריה (History)</b> — all findings from all documents on one figure, with a timeline. Filter by body " +
-        "system or by specialty. Below — \"מה היה\" (past): surgeries, admissions, resolved problems, stopped " +
-        "medications, family history.</li>" +
+        "<li><b>היסטוריה (History)</b> — the body figure with one icon for each organ mentioned in the documents. Click an organ to " +
+        "enlarge it, with a dot for each finding; a finding repeated in several documents appears once. Beside the figure — " +
+        "\"מה היה\" (past): surgeries, admissions, resolved problems, stopped medications, family history, and a timeline.</li>" +
         "<li><b>בדיקות (Tests)</b> — imaging, functional tests, endoscopy and pathology, by type (MRI, CT, ECG...), with the count and the " +
         "color of the highest severity.</li>" +
         "<li><b>מעבדה (Lab)</b> — blood and urine tests by panel, with a trend graph per test, normal range and H/L. " +
@@ -2508,10 +2960,10 @@ var GUIDE = {
         "medications (dose and frequency), open instructions by due date, and vital signs.</li>" +
         "<li><b>גנטיקה (Genetics)</b> — genetic traits by panel, with tendency level.</li></ul>" },
       { t: "Navigation and filters", b:
-        "<ul><li>History: \"מערכות גוף\" (body systems) or \"התמחות\" (specialty) → choose a field. \"מעבדה חריגה\" " +
-        "(abnormal lab) adds abnormal lab results to the figure.</li>" +
-        "<li>A number on a marker — how many records are at that spot. Findings without a specific organ appear in the " +
-        "\"מערכתי\" (systemic) box.</li>" +
+        "<ul><li>History: \"מערכות גוף\" (body systems) and \"התמחות\" (specialty) on both sides of the legs filter the organs; click again " +
+        "or \"הצג הכל\" (show all) to clear. Findings without one place in the body (skin, blood, weight) are in the \"כללי\" (general) box.</li>" +
+        "<li>Organ screen: click a dot or a finding for details, click a date to open the document. Dot positions are illustrative; the side " +
+        "follows the document. A removed organ or part is gray.</li>" +
         "<li>Timeline: each dot is a record, in its severity color. The gray bar (HX) — history and background without " +
         "an exact date.</li>" +
         "<li>Lab: choose a panel → list of tests. \"חריגים בלבד\" (abnormal only) shows abnormal results from all panels. " +
@@ -2519,7 +2971,7 @@ var GUIDE = {
         "list to that organ's tests.</li>" +
         "<li>Current: click a window title to enlarge it. Each window scrolls on its own.</li>" +
         "<li>Hovering over an icon shows its full name.</li>" +
-        "<li><b>→ חזרה (Back)</b> — one step back: tab, filter, selected marker or organ, panel, document or time " +
+        "<li><b>→ חזרה (Back)</b>, or the phone's back button — one step back: tab, filter, selected organ, panel, document or time " +
         "range. Opening a graph, expanding a tile and showing or hiding the figure are not steps.</li>" +
         "<li><b>📅 טווח (Range)</b> — a time window for History, Lab and Tests. Quick buttons: שנה (1 year) / " +
         "3 שנים (3 years) / 5 שנים (5 years) / הכול (all). Custom range: in the year list (with the number of " +
@@ -2564,7 +3016,7 @@ function renderGuide(card) {
     '</span></div>';
   g.sections.forEach(function(s, i) {
     html += '<div class="gsec"><h3>' + (i + 1) + '. ' + esc(s.t) + '</h3>' + s.b +
-      (s.legend ? legendHtml(true) : '') + '</div>';
+      (s.legend ? legendHtml() : '') + '</div>';
   });
   html += '</div>';
   card.innerHTML = html;
@@ -2607,7 +3059,7 @@ function renderProfile() {
 
 // [Task #260 סבב 2] הסבר סימן האימות — בשורת התחתית של כל הלשוניות
 document.getElementById("footer").innerHTML = '<span class="vchk">✓</span> אומת מול המסמך המקורי · ' +
-  'פריט בלי ✓ — טרם אומת מול המסמך' + (DATA.builtAt ? ' · נטען: ' + esc(DATA.builtAt) : '') +
+  'פריט בלי ✓ — טרם אומת מול המסמך · <span class="cchk">#</span> הקוד אומת מול הקטלוג' + (DATA.builtAt ? ' · נטען: ' + esc(DATA.builtAt) : '') +
   (DATA.recipientMode ? ' · מסמכי המקור זמינים לפי בקשה' : '');   // [Task #296] קובץ לנמען — בלי קישורי מקור
 renderProfile();
 if (!DATA.error) buildSelect();
