@@ -1,25 +1,27 @@
 /**
  * MedicalPilot — S11_QArun.gs
- * @version 1.46.3 | @updated 12/12/2026 20:48 | @service S11
+ * @version 1.47.0 | @updated 28/12/2026 20:43 | @service S11
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S11_QArun.gs
- * @description בדיקת תקינות Pipeline — סריקת ניהול_מיילים לפי חוקי QA E0A-E28 ו-E30-E34 (בלי E23 / E24 / E29),
- *              לפי ציר ההתקדמות S03→S09, בחלון S11_QADialog.html: בדיקה לפי קוד, שורה בודדת או כל הגליון,
- *              באצוות; רשימת ממצאים ותיקון נבחרים. E0A — נעילה מלאה לשורה שיש לה אירועים ביומן_אירועים_רפואי;
- *              E0B — נעילה חלקית לשורה מאושרת עם TXT ונתונים מלאים. E34 — פורמט תאריך (_medDate_normalizeDate).
+ * @description בקרת סטטוסים על ניהול_מיילים, לפי ציר ההתקדמות S03→S09, בחלון S11_QADialog.html: בדיקה לפי קוד על
+ *              כל הגליון, רשימת ממצאים ותיקון נבחרים. קודים פעילים: E0A, E35, E0B, E01-E08, E11-E17, E22, E27, E28.
+ *              E35 — מודל הסטטוסים: M מול יומן_אירועים_רפואי ומול הקטגוריה, גם על שורות נעולות. E0A — נעילה מלאה
+ *              לשורה רפואית ישנה שיש לה אירועים; E0B — נעילה חלקית לשורה ישנה מאושרת עם TXT ונתונים מלאים.
+ *              שורות מהצנרת החדשה (gate בעמודה Z) לא ננעלות. הוצאו מההרצה, והקוד נשאר: E09, E10, E25, E26, E30-E34.
  *              כפולים: קבוצות כפילות (_qa_computeDuplicateGroups) ודה-דופליקציה של ממצאי E11 / E32.
- * @impacts ניהול_מיילים — קריאה ובדיקת עקביות בעמודות L, M, N, Q, R, S, T, U, V ו-AA (27); כתיבה בתיקון בלבד:
- *          M, N, Q, R, S+T, U, V (V — סמן נעילת E0A / E0B). S11 אינו מוחק שורות — רק מסמן בעמודה R (חריג
- *          יחיד: qa_deleteE17Findings). שורות 1-4 מוגנות — הלולאה מתחילה מ-SHEET_CONFIG.FIRST_DATA_ROW (5).
- *          יומן_אירועים_רפואי — קריאה בלבד (File_ID בעמודה 12, ל-E0A / E15). Drive — קריאת קובצי TXT (מספר
- *          מילים, מורכבות, כותרת).
- *          תלויות: COLUMN_MAP.gs (SHEET_CONFIG, _medDate_normalizeDate), S11_QADialog.html.
+ * @impacts ניהול_מיילים — קריאה ובדיקת עקביות בעמודות L, M, N, Q, R, S, T, U, V, Z ו-AA (27); כתיבה בתיקון בלבד:
+ *          L, M, N, R, S+T, U, V, AA (V — סמן נעילת E0A / E0B). S11 אינו מוחק שורות — רק מסמן בעמודה R (חריג
+ *          יחיד: qa_deleteE17Findings — רק מקור אבוד, ולא שורה שיש לה אירועים ביומן). שורות 1-4 מוגנות — הלולאה מתחילה מ-SHEET_CONFIG.FIRST_DATA_ROW (5).
+ *          יומן_אירועים_רפואי — קריאה בלבד (File_ID בעמודה 12, ל-E0A / E13 / E15 / E16 / E17-E22 / E27 /
+ *          E35). Drive — בדיקה שקובץ המקור קיים (E16, E17-E22).
+ *          תלויות: COLUMN_MAP.gs (SHEET_CONFIG, _medDate_normalizeDate), S08_Validate.gs (_s08_gateIdentity,
+ *          s08_fixReferencesAfterDelete), S11_QADialog.html.
  * @callers ViewEngine.gs (runQAView — אייקון "[ S11 QA ]" בעמודה Q בניהול_מיילים, ומיפוי הגליון) |
  *          S11_QADialog.html (s11_runSingleCheck, s11_runSingleCheckBatch, qa_applySelectedFixes,
  *          qa_deleteE17Findings)
  * @functions runQAViewMain, s11_runSingleCheck, s11_runSingleCheckBatch, s11_storeFindings,
  *            _qa_loadEventsFileIds, qa_getFindings, qa_applySelectedFixes, qa_deleteE17Findings,
  *            _qa_scanRow, _qa_scanAll, _qa_dedupeE11Findings, _qa_dedupeE32Findings, _qa_extractRowVars,
- *            _qa_check_E0A, _qa_check_E0B, _qa_check_E01..._qa_check_E09, _qa_check_E26, _qa_check_E10,
+ *            _qa_check_E0A, _qa_check_E35, _qa_check_E0B, _qa_check_E01..._qa_check_E09, _qa_check_E26, _qa_check_E10,
  *            _qa_computeDuplicateGroups, _qa_check_E11_E12, _qa_check_E32, _qa_check_E13, _qa_check_E14,
  *            _qa_check_E16, _qa_check_E17_E22, _qa_check_E25_E31, _qa_check_E27, _qa_check_E28,
  *            _qa_check_E30, _qa_check_E34, _qa_checkRow, _qa_parseFileSizeToBytes, _qa_getTxtContent_S11,
@@ -27,7 +29,7 @@
  *            _qa_calculateDuplicates_E32, _qa_buildSummary, _qa_validateCol, _qa_clearStaleUFlag_Task163,
  *            _qa_applyFixes, findAnchorRowAndAuditVerified, qa_migrateNotesFromR_Task93,
  *            qa_migrateNoteColToColumn27_Task130, qa_findOrphanDuplicateRef_Task93
- * @changes [v1.46.3] Task #292 — ניקוי כותרת
+ * @changes [v1.47.0] Task #293 (+ #306) — מודל סטטוסים (E35), התאמה לצנרת החדשה, הגנת אירועים במחיקה
  */
 // ══════════════════════════════════════════════════════════════════
 // קבועים
@@ -57,8 +59,31 @@ const QA_VALID_M = [
   "מאושר",
   "חולץ ליומן אירועים",
   "חולץ ליומן אירועים רפואי",
-  "לא נתמך"
+  "לא נתמך",
+  // [Task #293] סטטוסים של הצנרת החדשה (S05-S09)
+  "ממתין ל-Claude",
+  "סווג — לא רפואי",
+  "לוגו — נמחק",
+  "כפול מדויק"
 ];
+
+// [Task #293] מודל הסטטוסים — משמש את E0A, E13, E15, E17-E22, E27, E35
+const QA_STATUS = {
+  MEDICAL:       "רפואי",
+  DONE:          ["חולץ ליומן אירועים", "חולץ ליומן אירועים רפואי"],
+  DONE_WRITE:    "חולץ ליומן אירועים רפואי",
+  NONMED:        "סווג — לא רפואי",
+  CONVERTED:     "הומר ל-TXT",
+  LOGO_DELETED:  "לוגו — נמחק",
+  // M שמסמך לא רפואי שכבר סווג לא אמור להישאר בו
+  NONMED_WRONG:  ["הומר ל-TXT", "עבר סיווג", "מאושר"],
+  // M שלא מתקנים אוטומטית כשיש אירועים ביומן — נדרשת בדיקה
+  HOLD:          ["ממתין ל-Claude", "לוגו — נמחק", "כפול מדויק"],
+  // U שמעיד על אישור ידני — דגל לא נכתב מעליו (ממצא "info", לתצוגה בלבד)
+  APPROVED_U:    ["✅ אושר ידנית", "נשלח ללמידה"],
+  MISSING_CODE:  "S10_MISSING",   // רשימת פריטים חסרים (S/T) — לא מנקים
+  SOURCE_LOST:   "מקור אבד לצמיתות"
+};
 
 // ערכי M שנחשבים תקינים מול U="✅ אושר ידנית" — Task #194. [Task #203]
 // הוסר "אומת ידנית" (מעולם לא נכתב בפועל).
@@ -117,8 +142,11 @@ var QA_STORED_FINDINGS = [];
 // ל-Drive (E25/E30/E31/E32) — איטי משמעותית משאר הקודים.
 // [Task #203] E0A נוספה ראשונה — בודקת/נועלת מול יומן_אירועים_רפואי
 // לפני כל שאר הקודים.
+// [Task #293] הוצאו מההרצה, כי השערים ב-S05-S08 מחליפים אותם (החלטה 20/12/2026): E09, E26, E10,
+// E32-E25-E31-E30 (כולל E33), E34. הפונקציות שלהם נשארות בקובץ. נוספה E35 — מודל הסטטוסים.
 const QA_CHECK_STEPS = [
   { code: "E0A",     label: "התאמה ליומן_אירועים_רפואי (נעילה)" },
+  { code: "E35",     label: "התאמת סטטוס ליומן ולקטגוריה (כולל שורות נעולות)" },
   { code: "E0B",     label: "נעילה חלקית — מאושר + TXT + נתונים מלאים" },
   { code: "E01",     label: "M ריק מול O" },
   { code: "E02",     label: "M מול TXT_URL" },
@@ -128,9 +156,6 @@ const QA_CHECK_STEPS = [
   { code: "E06",     label: "ניקוי S/T (M=מאושר)" },
   { code: "E07",     label: "חילוץ N" },
   { code: "E08",     label: "תקינות ערך N" },
-  { code: "E09",     label: "תקינות ערך Q" },
-  { code: "E26",     label: "תרגום Q לעברית" },
-  { code: "E10",     label: "Q לפני המרה" },
   { code: "E11-E12", label: "סימטריית כפילות (R + עמודה 27)" },
   { code: "E13",     label: "אישור ידני מול M" },
   { code: "E14",     label: "תקינות קטגוריה (L)" },
@@ -138,9 +163,7 @@ const QA_CHECK_STEPS = [
   { code: "E16",     label: "שורות ארכיון OCR ישנות" },
   { code: "E17-E22", label: "מקור חסר ב-Drive", heavy: true },
   { code: "E27",     label: "M תקוע על 'הומר ל-TXT'" },
-  { code: "E28",     label: "מיגרציית ערך M ישן" },
-  { code: "E32-E25-E31-E30", label: "כפילות תוכן + לוגו/ריק + מורכבות — TXT משותף (Drive)", heavy: true },
-  { code: "E34",     label: "פורמט תאריך Doc_Date (K)" }
+  { code: "E28",     label: "מיגרציית ערך M ישן" }
 ];
 // ══════════════════════════════════════════════════════════════════
 // נקודת כניסה ראשית — נקראת מ-ViewEngine.runQAView
@@ -203,8 +226,10 @@ function s11_runSingleCheck(checkCode, isSingleRow, activeRow, lastRow) {
       if (fid) fileIdRowMap[fid] = idx + QA_DATA_START;
     });
 
-    // eventsFileIds נדרש ל-E15 וגם ל-E0A [Task #203] — לא נטען שלא לצורך בשלבים אחרים
-    const eventsFileIds = (checkCode === "E15" || checkCode === "E0A") ? _qa_loadEventsFileIds(ss) : {};
+    // [Task #293] eventsFileIds נטען רק לשלבים שתלויים ביומן. כשל בקריאת היומן מפיל את השלב (בלי ממצאים),
+    // כדי שלא יוצע תיקון או מחיקה לפי יומן שלא נקרא.
+    const needsEvents   = ["E0A", "E35", "E13", "E15", "E16", "E17-E22", "E27"].indexOf(checkCode) !== -1;
+    const eventsFileIds = needsEvents ? _qa_loadEventsFileIds(ss) : {};
 
     const findings = [];
 
@@ -222,14 +247,16 @@ function s11_runSingleCheck(checkCode, isSingleRow, activeRow, lastRow) {
       // חוץ מ-E0A עצמו, כדי ש-E0A ימשיך לבדוק ולתפוס שדרוג עתידי לנעילה
       // מלאה (חילוץ ליומן אירועים).
       const qaDismissNote = (rowData[21] || "").toString().trim();
-      if (qaDismissNote === QA_E0A_LOCK_MARKER) continue;
-      if (qaDismissNote === QA_E0B_LOCK_MARKER && checkCode !== "E0A") continue;
+      // [Task #293] E35 בודקת גם שורות נעולות — סטטוס שהשתנה אחרי הנעילה לא נתפס בשום קוד אחר.
+      if (qaDismissNote === QA_E0A_LOCK_MARKER && checkCode !== "E35") continue;
+      if (qaDismissNote === QA_E0B_LOCK_MARKER && checkCode !== "E0A" && checkCode !== "E35") continue;
 
       const v = _qa_extractRowVars(rowData);
       let rowFindings = [];
 
       switch (checkCode) {
         case "E0A":       rowFindings = _qa_check_E0A(v, row, eventsFileIds); break;
+        case "E35":       rowFindings = _qa_check_E35(v, row, eventsFileIds, qaDismissNote); break;
         case "E0B":       rowFindings = _qa_check_E0B(v, row, qaDismissNote); break;
         case "E01":       rowFindings = _qa_check_E01(v, row); break;
         case "E02":       rowFindings = _qa_check_E02(v, row); break;
@@ -243,12 +270,12 @@ function s11_runSingleCheck(checkCode, isSingleRow, activeRow, lastRow) {
         case "E26":       rowFindings = _qa_check_E26(v, row); break;
         case "E10":       rowFindings = _qa_check_E10(v, row); break;
         case "E11-E12":   rowFindings = _qa_check_E11_E12(v, row, allData, fileIdRowMap); break;
-        case "E13":       rowFindings = _qa_check_E13(v, row); break;
+        case "E13":       rowFindings = _qa_check_E13(v, row, eventsFileIds); break;
         case "E14":       rowFindings = _qa_check_E14(v, row); break;
         case "E15":       rowFindings = _qa_check_E15(v, row, eventsFileIds); break;
-        case "E16":       rowFindings = _qa_check_E16(v, row); break;
-        case "E17-E22":   rowFindings = _qa_check_E17_E22(v, row); break;
-        case "E27":       rowFindings = _qa_check_E27(v, row, rowData); break;
+        case "E16":       rowFindings = _qa_check_E16(v, row, eventsFileIds); break;
+        case "E17-E22":   rowFindings = _qa_check_E17_E22(v, row, eventsFileIds); break;
+        case "E27":       rowFindings = _qa_check_E27(v, row, rowData, eventsFileIds); break;
         case "E28":       rowFindings = _qa_check_E28(v, row); break;
         case "E34":       rowFindings = _qa_check_E34(v, row); break;
         case "E32-E25-E31-E30": {
@@ -266,6 +293,11 @@ function s11_runSingleCheck(checkCode, isSingleRow, activeRow, lastRow) {
       rowFindings.forEach(function(f) {
         const srcRow = allData[f.row - QA_DATA_START];
         f.fileId = srcRow ? (srcRow[0] || "").toString().trim() : "";
+        // [Task #293] דגל לא נכתב מעל אישור ידני בעמודה U — הממצא מוצג בלבד
+        if (f.fix === "flag" && QA_STATUS.APPROVED_U.indexOf(v.u) !== -1) {
+          f.fix   = "info";
+          f.desc += " — לידיעה בלבד, לא ייכתב (בעמודה U יש אישור ידני)";
+        }
         findings.push(f);
       });
     }
@@ -341,13 +373,13 @@ function s11_runSingleCheckBatch(checkCode, isSingleRow, activeRow, lastRow, sta
         case "E10":       rowFindings = _qa_check_E10(v, row); break;
         case "E11-E12":   rowFindings = _qa_check_E11_E12(v, row, allData, fileIdRowMap); break;
         case "E32":       rowFindings = _qa_check_E32(v, row, allData, lastRow); break;
-        case "E13":       rowFindings = _qa_check_E13(v, row); break;
+        case "E13":       rowFindings = _qa_check_E13(v, row, eventsFileIds); break;
         case "E14":       rowFindings = _qa_check_E14(v, row); break;
         case "E15":       rowFindings = _qa_check_E15(v, row, eventsFileIds); break;
-        case "E16":       rowFindings = _qa_check_E16(v, row); break;
-        case "E17-E22":   rowFindings = _qa_check_E17_E22(v, row); break;
+        case "E16":       rowFindings = _qa_check_E16(v, row, eventsFileIds); break;
+        case "E17-E22":   rowFindings = _qa_check_E17_E22(v, row, eventsFileIds); break;
         case "E25-E31":   rowFindings = _qa_check_E25_E31(v, row, rowData); break;
-        case "E27":       rowFindings = _qa_check_E27(v, row, rowData); break;
+        case "E27":       rowFindings = _qa_check_E27(v, row, rowData, eventsFileIds); break;
         case "E28":       rowFindings = _qa_check_E28(v, row); break;
         case "E30":       rowFindings = _qa_check_E30(v, row); break;
         default:          rowFindings = [];
@@ -405,31 +437,24 @@ function s11_storeFindings(findingsJson) {
 // ══════════════════════════════════════════════════════════════════
 
 function _qa_loadEventsFileIds(ss) {
-  try {
-    const eventsSheet = ss.getSheetByName(QA_EVENTS_SHEET);
-    if (!eventsSheet) return {};
+  // [Task #293] כשל בקריאה נזרק ולא מוחזר כרשימה ריקה — רשימה ריקה נראית כאילו לאף מסמך אין אירועים.
+  // s11_runSingleCheck תופסת את השגיאה והשלב מסתיים בלי ממצאים.
+  const eventsSheet = ss.getSheetByName(QA_EVENTS_SHEET);
+  if (!eventsSheet) throw new Error("גליון " + QA_EVENTS_SHEET + " לא נמצא — לא ניתן לבדוק אירועים");
 
-    const lastRow = eventsSheet.getLastRow();
-    if (lastRow <= 4) return {}; // שורות 1-4 מוגנות — אין נתונים
+  const lastRow = eventsSheet.getLastRow();
+  if (lastRow <= 4) return {}; // שורות 1-4 מוגנות — אין נתונים
 
-    // עמודה L (12) = File_ID בגליון יומן_אירועים_רפואי (הועבר מ-G)
-    const data    = eventsSheet.getRange(5, 12, lastRow - 4, 1).getValues();
-    const fileIds = {};
+  // עמודה L (12) = File_ID בגליון יומן_אירועים_רפואי (הועבר מ-G)
+  const data    = eventsSheet.getRange(5, 12, lastRow - 4, 1).getValues();
+  const fileIds = {};
+  data.forEach(function(row) {
+    const id = (row[0] || "").toString().trim();
+    if (id) fileIds[id] = true;
+  });
 
-    if (!data || !data.length) return fileIds;
-
-    data.forEach(function(row) {
-      const id = (row[0] || "").toString().trim();
-      if (id) fileIds[id] = true;
-    });
-
-    Logger.log("[S11 QA] נטענו " + Object.keys(fileIds).length + " File_IDs מ-" + QA_EVENTS_SHEET);
-    return fileIds;
-
-  } catch (e) {
-    Logger.log("[S11 QA] שגיאה בטעינת יומן אירועים: " + e.message);
-    return {};
-  }
+  Logger.log("[S11 QA] נטענו " + Object.keys(fileIds).length + " File_IDs מ-" + QA_EVENTS_SHEET);
+  return fileIds;
 }
 
 // נקרא מה-HTML בטעינה
@@ -480,13 +505,14 @@ function qa_applySelectedFixes(findingsJson) {
 // שם — כפילות/לוגו — הקובץ קיים בפועל ב-Drive וצריך למחוק גם אותו.
 // כאן — E17 — המקור ממילא חסר/לא נגיש מ-Drive מלכתחילה (זו ההגדרה של
 // E17 עצמו), כך שאין שום קובץ קיים למחוק. הפעולה כאן היא אך ורק מחיקת
-// שורת הגליון — ללא שום קריאה ל-DriveApp וללא שום תלות ב-S08_Validate.gs.
-// עצמאית לחלוטין — לא קוראת ולא נקראת ע"י שום פונקציה בקובץ אחר.
-// בטיחות: לפני מחיקת כל שורה מוודאים מחדש שR שלה עדיין מתחיל ב"מאושר
-// למחיקה" (מגן מפני race condition בין האישור לביצוע בפועל).
-// הפניות "שורה X" בשורות אחרות שעלולות להתיישן עקב המחיקה (אם קיימות
-// כאלה) מזוהות ומתוקנות באופן טבעי בסריקת S11 הבאה (E20/E21 קיימים
-// כבר בדיוק לשם כך) — אין צורך בתיקון מיידי כאן.
+// שורת הגליון — ללא שום קריאה ל-DriveApp. מ-S08_Validate.gs נקרא רק
+// תיקון ההפניות אחרי המחיקה.
+// בטיחות: לפני מחיקת כל שורה מוודאים מחדש שR שלה עדיין "מאושר למחיקה —
+// מקור אבד לצמיתות" (מגן מפני race condition בין האישור לביצוע בפועל,
+// ומפני מחיקת שורה שסומנה מסיבה אחרת, כמו כפול מדויק).
+// [Task #306] שורה שיש לה אירועים ביומן_אירועים_רפואי לא נמחקת, כמו ב-S08.
+// אם היומן לא נקרא — שום שורה לא נמחקת. אחרי מחיקה בפועל ההפניות
+// בשורות האחרות מתוקנות מיד (s08_fixReferencesAfterDelete).
 // ══════════════════════════════════════════════════════════════════
 
 function qa_deleteE17Findings(rowsJson) {
@@ -498,6 +524,9 @@ function qa_deleteE17Findings(rowsJson) {
     const ss    = SpreadsheetApp.getActiveSpreadsheet();
     const sheet = ss.getSheetByName(QA_SHEET_NAME);
     if (!sheet) return { success: false, msg: "❌ גליון '" + QA_SHEET_NAME + "' לא נמצא" };
+
+    // [Task #306] נקרא לפני כל מחיקה; כשל בקריאה מבטל את כולה
+    const eventsFileIds = _qa_loadEventsFileIds(ss);
 
     // מיון יורד — מחיקה מלמטה למעלה כדי לא לשבש מספרי שורה באמצע הריצה
     const sortedRows = rows.slice().sort(function(a, b) { return b - a; });
@@ -511,26 +540,44 @@ function qa_deleteE17Findings(rowsJson) {
 
     let deletedCount = 0;
     let skippedCount = 0;
+    const blockedRows = [];
     sortedRows.forEach(function(row) {
       try {
         const rVal = (sheet.getRange(row, 18).getValue() || "").toString().trim();
-        if (rVal.indexOf("מאושר למחיקה") !== 0) {
+        if (rVal.indexOf("מאושר למחיקה") !== 0 || rVal.indexOf(QA_STATUS.SOURCE_LOST) === -1) {
           skippedCount++;
-          Logger.log("[S11 QA] qa_deleteE17Findings — דילוג שורה " + row + ": R אינו 'מאושר למחיקה' יותר (\"" + rVal + "\")");
+          Logger.log("[S11 QA] qa_deleteE17Findings — דילוג שורה " + row + ": R אינו 'מאושר למחיקה — מקור אבד לצמיתות' (\"" + rVal + "\")");
+          return;
+        }
+        const fileId = (sheet.getRange(row, 1).getValue() || "").toString().trim();
+        if (fileId && eventsFileIds[fileId]) {
+          blockedRows.push(row);
+          Logger.log("[S11 QA] qa_deleteE17Findings — שורה " + row + " לא נמחקה: יש לה אירועים ב-" + QA_EVENTS_SHEET);
           return;
         }
         sheet.deleteRow(row); // שורה בלבד — אין קריאה ל-DriveApp כאן בכלל
         deletedCount++;
-        Logger.log("[S11 QA] qa_deleteE17Findings — נמחקה שורה " + row + " (שורה בלבד, ללא Drive, עצמאי לגמרי מ-S08)");
+        Logger.log("[S11 QA] qa_deleteE17Findings — נמחקה שורה " + row + " (שורה בלבד, ללא Drive)");
       } catch (rowErr) {
         Logger.log("[S11 QA] qa_deleteE17Findings — שגיאה בשורה " + row + ": " + rowErr.message);
       }
     });
 
     SpreadsheetApp.flush();
+    if (deletedCount > 0) {
+      s08_fixReferencesAfterDelete();
+      SpreadsheetApp.flush();
+    }
 
     const skippedNote = skippedCount > 0 ? (" (" + skippedCount + " דולגו — כבר לא מסומנות)") : "";
-    return { success: true, msg: "🗑️ נמחקו " + deletedCount + " שורות (ללא Drive)" + skippedNote, deleted: deletedCount, skipped: skippedCount };
+    const blockedNote = blockedRows.length ? (" | ⛔ לא נמחקו (יש אירועים ביומן): שורות " + blockedRows.join(", ")) : "";
+    return {
+      success: blockedRows.length === 0,
+      msg: "🗑️ נמחקו " + deletedCount + " שורות (ללא Drive)" + skippedNote + blockedNote,
+      deleted: deletedCount,
+      skipped: skippedCount,
+      blocked: blockedRows
+    };
   } catch (e) {
     Logger.log("[S11 QA] שגיאת qa_deleteE17Findings: " + e.message);
     return { success: false, msg: "❌ שגיאה: " + e.message };
@@ -652,7 +699,8 @@ function _qa_extractRowVars(rowData) {
     t:      (rowData[19] || "").toString().trim(),  // T=20
     u:      (rowData[20] || "").toString().trim(),  // U=21
     txtUrl: (rowData[23] || "").toString().trim(),  // X=24
-    col27:  (rowData[26] || "").toString().trim()   // AA=27
+    col27:  (rowData[26] || "").toString().trim(),  // AA=27
+    isGate: _s08_gateIdentity(rowData[25]) !== null // Z=26 — שורה מהצנרת החדשה (עברה את שער הזהות)
   };
 }
 
@@ -662,14 +710,17 @@ function _qa_extractRowVars(rowData) {
 // M/S/T/N ונועלת (V) כדי ששאר הקודים (E01-E34) לא ייגעו בה שוב.
 // N לא תקין → flag בלבד (אין ערך תיקון ידוע) — השורה לא ננעלת עד לתיקון
 // ידני. M/S/T מתוקנים תמיד כשאפשר, גם אם N דורש בדיקה ידנית.
+// [Task #293] רק לשורות ישנות ורפואיות: בצנרת החדשה N לא נכתב, והסטטוס נבדק ב-E35. מסמך לא רפואי
+// שיש לו אירועים — ב-E35. רשימת פריטים חסרים (S10_MISSING) לא נמחקת.
 // ══════════════════════════════════════════════════════════════════
 function _qa_check_E0A(v, row, eventsFileIds) {
   const findings = [];
   if (!v.fileId || !eventsFileIds || !eventsFileIds[v.fileId]) return findings;
+  if (v.isGate || v.l !== QA_STATUS.MEDICAL) return findings;
 
   const nValid  = (v.n === "חולץ מלא" || v.n === "חולץ חלקי");
   const needsM  = (v.m !== "חולץ ליומן אירועים" && v.m !== "חולץ ליומן אירועים רפואי");
-  const needsST = !!(v.s || v.t);
+  const needsST = !!(v.s || v.t) && v.s !== QA_STATUS.MISSING_CODE;
 
   if (nValid) {
     findings.push({
@@ -696,6 +747,44 @@ function _qa_check_E0A(v, row, eventsFileIds) {
 }
 
 // ══════════════════════════════════════════════════════════════════
+// [E35 — Task #293] מודל הסטטוסים — M מול יומן_אירועים_רפואי ומול הקטגוריה (L). רצה על כל השורות, גם על
+// נעולות (E0A / E0B), כי סטטוס שהשתנה אחרי הנעילה לא נתפס בשום קוד אחר. כותבת ל-M בלבד, ורק אחרי בחירה בחלון.
+//   יש אירועים + לא רפואי              → דגל לבדיקה, בלי שינוי סטטוס
+//   יש אירועים + M ממתין / לוגו / כפול → דגל לבדיקה, בלי שינוי סטטוס
+//   יש אירועים + M אחר שאינו "חולץ"    → "חולץ ליומן אירועים רפואי"
+//   אין אירועים + לא רפואי שכבר סווג   → "סווג — לא רפואי"
+//   אין אירועים + נעילת E0A            → הצגה בלבד (למשל כפול שממתין למחיקה)
+// ══════════════════════════════════════════════════════════════════
+function _qa_check_E35(v, row, eventsFileIds, qaDismissNote) {
+  const findings  = [];
+  const hasEvents = !!eventsFileIds[v.fileId];
+  const isNonMed  = !!v.l && v.l !== QA_STATUS.MEDICAL && QA_VALID_L.indexOf(v.l) !== -1;
+
+  if (hasEvents) {
+    const isDone = QA_STATUS.DONE.indexOf(v.m) !== -1;
+    let flagText = "";
+    if (isNonMed)                                    flagText = "⚠️ E35 — מסמך " + v.l + " עם אירועים ביומן הרפואי";
+    else if (QA_STATUS.HOLD.indexOf(v.m) !== -1)     flagText = "⚠️ E35 — יש אירועים ביומן, אבל M='" + v.m + "'";
+
+    if (flagText) {
+      if (v.u !== flagText) {
+        findings.push({ row: row, code: "E35", col: 21, desc: flagText.replace("⚠️ E35 — ", "") + " — נדרשת בדיקה, הסטטוס לא משתנה", fix: "flag", value: flagText });
+      }
+    } else if (!isDone) {
+      findings.push({ row: row, code: "E35", col: 13, desc: "יש אירועים ביומן, אבל M='" + v.m + "' — יתוקן ל-'" + QA_STATUS.DONE_WRITE + "'", fix: "write", value: QA_STATUS.DONE_WRITE });
+    }
+    return findings;
+  }
+
+  if (isNonMed && v.i && QA_STATUS.NONMED_WRONG.indexOf(v.m) !== -1) {
+    findings.push({ row: row, code: "E35", col: 13, desc: "מסמך " + v.l + " שכבר סווג, אבל M='" + v.m + "' — יתוקן ל-'" + QA_STATUS.NONMED + "'", fix: "write", value: QA_STATUS.NONMED });
+  } else if (qaDismissNote === QA_E0A_LOCK_MARKER) {
+    findings.push({ row: row, code: "E35", desc: "השורה נעולה כאילו חולצה, אבל אין לה אירועים ביומן — לידיעה בלבד, לא ייכתב", fix: "info", value: "" });
+  }
+  return findings;
+}
+
+// ══════════════════════════════════════════════════════════════════
 // [E0B — Task #203] נעילה חלקית — שורה מאושרת/אומתה ידנית (M) עם קובץ
 // TXT (X) וכל עמודות הנתונים E-M מלאות: מסמנת נעילה חלקית (V) כדי ששאר
 // הקודים (E01-E34) לא ייגעו בה שוב, אך E0A ימשיך לבדוק אותה בכל ריצה
@@ -710,6 +799,7 @@ function _qa_check_E0B(v, row, qaDismissNote) {
   const findings = [];
 
   if (qaDismissNote) return findings;
+  if (v.isGate) return findings; // [Task #293] שורה מהצנרת החדשה — לא ננעלת
 
   const mValid = QA_E0B_VALID_M.indexOf(v.m) !== -1;
   if (!mValid) return findings;
@@ -753,7 +843,8 @@ function _qa_check_E03(v, row) {
 
 function _qa_check_E04(v, row) {
   const findings = [];
-  if (v.m === "הומר ל-TXT" && v.s) {
+  // [Task #293] S07_ERR — קריאת הזהות תנוסה שוב; הסיבה נשמרת
+  if (!v.isGate && v.m === "הומר ל-TXT" && v.s && v.s !== "S07_ERR") {
     findings.push({ row: row, code: "E04", col: 19, desc: "M=הומר + S='" + v.s + "' — שגיאה ישנה", fix: "clear_st" });
   }
   return findings;
@@ -761,7 +852,7 @@ function _qa_check_E04(v, row) {
 
 function _qa_check_E05(v, row) {
   const findings = [];
-  if (v.m === "עבר סיווג" && v.s) {
+  if (!v.isGate && v.m === "עבר סיווג" && v.s) {
     findings.push({ row: row, code: "E05", col: 19, desc: "M=עבר סיווג + S='" + v.s + "' — שגיאה ישנה", fix: "clear_st" });
   }
   return findings;
@@ -769,7 +860,7 @@ function _qa_check_E05(v, row) {
 
 function _qa_check_E06(v, row) {
   const findings = [];
-  if (v.m === "מאושר" && v.s) {
+  if (!v.isGate && v.m === "מאושר" && v.s) {
     findings.push({ row: row, code: "E06", col: 19, desc: "M=מאושר + S='" + v.s + "' — שגיאה ישנה", fix: "clear_st" });
   }
   return findings;
@@ -777,7 +868,7 @@ function _qa_check_E06(v, row) {
 
 function _qa_check_E07(v, row) {
   const findings = [];
-  if (v.m === "עבר סיווג" && !v.n) {
+  if (!v.isGate && v.m === "עבר סיווג" && !v.n) { // [Task #293] בצנרת החדשה N לא נכתב
     findings.push({ row: row, code: "E07", col: 14, desc: "M=עבר סיווג + N ריק", fix: "write", value: "חולץ מלא" });
   }
   return findings;
@@ -907,6 +998,7 @@ function _qa_computeDuplicateGroups(allData, fileIdRowMap) {
 }
 function _qa_check_E11_E12(v, row, allData, fileIdRowMap) {
   const findings = [];
+  if (v.isGate) return findings; // [Task #293] R ו-AA של הצנרת החדשה מנוהלים ב-S08
   if (!(v.r && (v.r.indexOf("כפול מאושר") === 0 || v.r.indexOf("חשוד ככפול") === 0))) {
     return findings;
   }
@@ -965,7 +1057,7 @@ function _qa_check_E32(v, row, allData, lastRow, txtContent, rowData) {
   return findings;
 }
 
-function _qa_check_E13(v, row) {
+function _qa_check_E13(v, row, eventsFileIds) {
   const findings = [];
   // [Task #203] תיקון שורש — E13 עברה מ"דגל בלבד" ל"תיקון פעיל". התנאי
   // המקורי (v.u === "✅ אושר ידנית") הפסיק לתפוס שורות שכבר סומנו בעבר —
@@ -981,7 +1073,9 @@ function _qa_check_E13(v, row) {
     (v.u === "✅ אושר ידנית") ||
     (v.u === "נשלח ללמידה") ||
     (v.u === "⚠️ U=אושר אך M≠מאושר");
-  if (isApprovedEvidence && QA_E13_VALID_M_AFTER_APPROVAL.indexOf(v.m) === -1) {
+  // [Task #293] רק מסמך רפואי ישן בלי אירועים — לא רפואי או מסמך שחולץ נבדקים ב-E35, ואסור להחזיר אותם ל"מאושר"
+  const isOldMedical = !v.isGate && v.l === QA_STATUS.MEDICAL && !(eventsFileIds && eventsFileIds[v.fileId]);
+  if (isOldMedical && isApprovedEvidence && QA_E13_VALID_M_AFTER_APPROVAL.indexOf(v.m) === -1) {
     findings.push({ row: row, code: "E13", col: 13, desc: "U מעיד על אישור קודם + M='" + v.m + "' — מתקן M ל-'מאושר'", fix: "write", value: "מאושר" });
   }
   return findings;
@@ -996,15 +1090,16 @@ function _qa_check_E14(v, row) {
 
 }function _qa_check_E15(v, row, eventsFileIds) {
   const findings = [];
-  if ((v.m === "חולץ לגליונות" || v.m === "חולץ ליומן אירועים" || v.m === "חולץ ליומן אירועים רפואי") && v.fileId && eventsFileIds && !eventsFileIds[v.fileId]) {
-    findings.push({ row: row, code: "E15", col: 21, desc: "M=חולץ לגליונות אך File_ID לא נמצא ב-" + QA_EVENTS_SHEET, fix: "clear_u", value: "" });
+  if ((v.m === "חולץ לגליונות" || v.m === "חולץ ליומן אירועים" || v.m === "חולץ ליומן אירועים רפואי") && v.fileId && eventsFileIds && !eventsFileIds[v.fileId] &&
+      v.u !== "⚠️ E15 — מסומן כחולץ, אבל אין אירועים ביומן") { // [Task #293] דגל במקום ניקוי U
+    findings.push({ row: row, code: "E15", col: 21, desc: "M='" + v.m + "' אך File_ID לא נמצא ב-" + QA_EVENTS_SHEET, fix: "flag", value: "⚠️ E15 — מסומן כחולץ, אבל אין אירועים ביומן" });
   }
   return findings;
 }
 
-function _qa_check_E16(v, row) {
+function _qa_check_E16(v, row, eventsFileIds) {
   const findings = [];
-  if (v.fileId.indexOf("OCR_") === 0) {
+  if (v.fileId.indexOf("OCR_") === 0 && !(eventsFileIds && eventsFileIds[v.fileId])) { // [Task #306] שורה עם אירועים לא מסומנת למחיקה
     let driveState = "";
     try {
       DriveApp.getFileById(v.fileId);
@@ -1017,13 +1112,24 @@ function _qa_check_E16(v, row) {
   return findings;
 }
 
-function _qa_check_E17_E22(v, row) {
+function _qa_check_E17_E22(v, row, eventsFileIds) {
   const findings = [];
-  if (v.fileId) {
+  // [Task #293] לוגו שנמחק — המקור הועבר לאשפה בכוונה (S05), והשורה נשארת כיומן מחיקות
+  if (v.fileId && v.m !== QA_STATUS.LOGO_DELETED) {
     try {
       DriveApp.getFileById(v.fileId);
     } catch (e) {
       const shortId = v.fileId.length > 10 ? (v.fileId.substring(0, 6) + "..." + v.fileId.substring(v.fileId.length - 4)) : v.fileId;
+
+      // [Task #306] שורה שיש לה אירועים ביומן לא מסומנת למחיקה
+      if (eventsFileIds && eventsFileIds[v.fileId]) {
+        const lostText = "⚠️ מקור חסר (Drive) — יש אירועים ביומן, לא למחיקה";
+        if (v.u !== lostText) {
+          findings.push({ row: row, code: "E17", col: 21, desc: "מקור חסר/לא נגיש ב-Drive (" + shortId + "), אבל יש למסמך אירועים ביומן — לא מסומן למחיקה", fix: "flag", value: lostText });
+        }
+        return findings;
+      }
+
       const isUnrecoverable = (v.m === "ממתין להמרה ל-TXT") && !v.txtUrl;
 
       if (isUnrecoverable) {
@@ -1104,10 +1210,12 @@ function _qa_check_E25_E31(v, row, rowData, txtContent) {
   return findings;
 }
 
-function _qa_check_E27(v, row, rowData) {
+function _qa_check_E27(v, row, rowData, eventsFileIds) {
   const findings = [];
   const docTitleE27 = (rowData[8] || "").toString().trim();
-  if (v.fileId && v.m === "הומר ל-TXT" && docTitleE27 && (v.n === "חולץ מלא" || v.n === "חולץ חלקי")) {
+  // [Task #293] רק מסמך רפואי ישן בלי אירועים — כל השאר ב-E35
+  if (!v.isGate && v.l === QA_STATUS.MEDICAL && !(eventsFileIds && eventsFileIds[v.fileId]) &&
+      v.fileId && v.m === "הומר ל-TXT" && docTitleE27 && (v.n === "חולץ מלא" || v.n === "חולץ חלקי")) {
     findings.push({ row: row, code: "E27", col: 13, desc: "Doc_Title מלא + Extraction_Status='" + v.n + "' (S07 הושלם) אך Pipeline_Status עדיין 'הומר ל-TXT'", fix: "write", value: "עבר סיווג" });
   }
   return findings;
@@ -1174,13 +1282,13 @@ function _qa_checkRow(rowData, row, allData, lastRow, eventsFileIds, fileIdRowMa
   findings = findings.concat(_qa_check_E10(v, row));
   findings = findings.concat(_qa_check_E11_E12(v, row, allData, fileIdRowMap));
   findings = findings.concat(_qa_check_E32(v, row, allData, lastRow, txtContent, rowData));
-  findings = findings.concat(_qa_check_E13(v, row));
+  findings = findings.concat(_qa_check_E13(v, row, eventsFileIds));
   findings = findings.concat(_qa_check_E14(v, row));
   findings = findings.concat(_qa_check_E15(v, row, eventsFileIds));
-  findings = findings.concat(_qa_check_E16(v, row));
-  findings = findings.concat(_qa_check_E17_E22(v, row));
+  findings = findings.concat(_qa_check_E16(v, row, eventsFileIds));
+  findings = findings.concat(_qa_check_E17_E22(v, row, eventsFileIds));
   findings = findings.concat(_qa_check_E25_E31(v, row, rowData, txtContent));
-  findings = findings.concat(_qa_check_E27(v, row, rowData));
+  findings = findings.concat(_qa_check_E27(v, row, rowData, eventsFileIds));
   findings = findings.concat(_qa_check_E28(v, row));
   findings = findings.concat(_qa_check_E30(v, row, txtContent));
   findings = findings.concat(_qa_check_E34(v, row));
@@ -1677,6 +1785,10 @@ function _qa_applyFixes(sheet, findings) {
 
         case "clear_u":
           sheet.getRange(f.row, 21).clearContent();
+          break;
+
+        case "info":
+          // [Task #293] הצגה בלבד — לא נכתב דבר בגליון
           break;
       }
       appliedCount++;
