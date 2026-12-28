@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — DevSyncInspector.gs
- * @version 3.6 | @updated 14/12/2026 17:42 | @service DEV_SYNC
+ * @version 3.7 | @updated 28/12/2026 22:10 | @service DEV_SYNC
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/DevSyncInspector.gs
  * @description מנוע סנכרון ודיווח בין עורך GAS לגיטהאב — 15 עמודות + אזור מרחבי, לכמה פרויקטי Apps Script
  *          (DEV_SYNC_PROJECTS: הפרויקט הראשי ← src/infrastructure, פרויקט הצפייה ← src/viewer).
@@ -23,7 +23,7 @@
  *            devSync_getGitFilesMap, devSync_fetchGitFileContent, devSync_extractVersionLine,
  *           devSync_extractImpactsText, devSync_parseVersionParts, devSync_extractDate,
  *             devSync_OpenSheet, onSelectionChange, devSync_BackupCodeToRow70Dynamic
- * @changes [v3.6] Task #302 — סריקה וסנכרון לכמה פרויקטים (ראשי + צפייה); אזור @impacts הוזז לשורות 55-57
+ * @changes [v3.7] Task #305 — תיקון הגדרת החיתוך בתאי גיבוי הקוד
  */
 // ════════════════════════════════════════════════════════════════════
 // קבועי מערכת
@@ -841,15 +841,15 @@ function devSync_BackupCodeToRow70Dynamic(sheet, fileName, scriptId) {
         for (var c = 0; c < chunks.length; c++) {
           var chunkCell = sheet.getRange(DEV_SYNC_BACKUP_ROW_START + c, targetColumnIndex);
           chunkCell.setValue(chunks[c]);
-          // [תיקון, Task #199] setTextWrapStrategy מבודד ב-try/catch משלו —
+          // [תיקון, Task #199] setWrapStrategy מבודד ב-try/catch משלו —
           // נמצא בבדיקה חיה שיכול להיכשל (Cannot read properties of
           // undefined (reading 'CLIP')) ולעצור את כל הלולאה באמצע, ולגרום
           // לחלקים הבאים לא להיכתב כלל. עכשיו כשל בעיצוב לא עוצר את כתיבת
           // התוכן של שאר החלקים.
           try {
-            chunkCell.setTextWrapStrategy(SpreadsheetApp.TextWrapStrategy.CLIP);
+            chunkCell.setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP); // [Task #305]
           } catch (wrapErr) {
-            Logger.log("משימה 199: setTextWrapStrategy נכשל בחלק " + c + " עבור " + fileName + ": " + wrapErr.message);
+            Logger.log("משימה 199: setWrapStrategy נכשל בחלק " + c + " עבור " + fileName + ": " + wrapErr.message);
           }
         }
 
