@@ -1,10 +1,10 @@
 /**
  * MedicalPilot — EditorToGitHub.gs
- * @version 100.5 | @updated 14/12/2026 17:42 | @service S10
+ * @version 100.6 | @updated 28/12/2026 21:53 | @service S10
  * @git https://raw.githubusercontent.com/cohenamos07/MedicalPilot/main/src/infrastructure/EditorToGitHub.gs
  * @description מנוע סנכרון קוד מהעורך לגיטהאב — קריאת קובץ מעורך GAS ודחיפתו לריפוזיטורי.
  * @impacts מנוע סנכרון קוד מהעורך לגיטהאב — דוחף קבצי GAS לריפוזיטורי.
- *          מסנכרן 22 קבצי תשתית + יוצר VERSIONS.md ו-INDEX.md אוטומטית.
+ *          מסנכרן 19 קבצי תשתית + יוצר VERSIONS.md ו-INDEX.md אוטומטית.
  *          תלויות: GITHUB_PAT ב-Script Properties.
  *          נקרא מהתפריט ומ-DevSyncInspector — אינו חלק מזרימת עיבוד אוטומטי.
  *          [v100.4] Menu_PROD הוסר מרשימת הסנכרון (Task #201 — הקובץ מנוטרל כ-Menu_PROD_DL).
@@ -15,9 +15,9 @@
  * @functions getFileContentFromEditor, pushFileToGitHub, syncEditorFileToGitHub, _getFilesList,
  *            syncAllFilesToGitHub, pushVersionsFile, updateIndexFile, _extractVersionLine,
  *            testSyncIngestion, testSyncMenuLab, testSyncMain, testSyncGitHubSync, testSyncEditorToGitHub,
- *            testSyncServiceFolders, testSyncAuthCheck, testSyncS08Validate, testSyncColumnMap,
+ *            testSyncAuthCheck, testSyncS08Validate, testSyncColumnMap,
  *            testSyncS06, testSyncS07, testSyncS08Sidebar
- * @changes [v100.5] Task #302 — מזהה פרויקט כפרמטר רשות בקריאה מהעורך ובסנכרון קובץ בודד
+ * @changes [v100.6] Task #238 — הוסרו מרשימת הסנכרון 3 קבצים שנמחקו מהעורך
  */
 
 // ══════════════════════════════════════════════════════════════════
@@ -136,7 +136,6 @@ function _getFilesList() {
     { name: "GitToEditor",        path: "src/infrastructure/GitToEditor.gs" },
     { name: "Main",               path: "src/infrastructure/Main.gs" },
     { name: "Menu_LAB",           path: "src/infrastructure/Menu_LAB.gs" },
-    { name: "Mod_Brain_OCR",      path: "src/infrastructure/Mod_Brain_OCR.gs" },
     { name: "Mod_Ingestion",      path: "src/infrastructure/Mod_Ingestion.gs" },
     { name: "NetworkDiagnostics", path: "src/infrastructure/NetworkDiagnostics.gs" },
     { name: "QA_Tests",           path: "src/infrastructure/QA_Tests.gs" },
@@ -145,8 +144,6 @@ function _getFilesList() {
     { name: "S06_ConvertTXT",     path: "src/infrastructure/S06_ConvertTXT.gs" },
     { name: "S07_Classify",       path: "src/infrastructure/S07_Classify.gs" },
     { name: "S08_Validate",       path: "src/infrastructure/S08_Validate.gs" },
-    { name: "S_Scheduler",        path: "src/infrastructure/S_Scheduler.gs" },
-    { name: "Service_Folders",    path: "src/infrastructure/Service_Folders.gs" },
     { name: "System_Doc_Builder", path: "src/infrastructure/System_Doc_Builder.gs" },
     { name: "System_HealthCheck", path: "src/infrastructure/System_HealthCheck.gs" },
     { name: "System_Logger",      path: "src/infrastructure/System_Logger.gs" }
@@ -290,7 +287,6 @@ function testSyncMenuLab()        { syncEditorFileToGitHub("Menu_LAB",          
 function testSyncMain()           { syncEditorFileToGitHub("Main",                "src/infrastructure/Main.gs"); }
 function testSyncGitHubSync()     { syncEditorFileToGitHub("GitHubSync",          "src/infrastructure/GitHubSync.gs"); }
 function testSyncEditorToGitHub() { syncEditorFileToGitHub("EditorToGitHub",      "src/infrastructure/EditorToGitHub.gs"); }
-function testSyncServiceFolders() { syncEditorFileToGitHub("Service_Folders",     "src/infrastructure/Service_Folders.gs"); }
 function testSyncAuthCheck()      { syncEditorFileToGitHub("Auth_Check",          "src/infrastructure/Auth_Check.gs"); }
 function testSyncS08Validate()    { syncEditorFileToGitHub("S08_Validate",        "src/infrastructure/S08_Validate.gs"); }
 function testSyncColumnMap()      { syncEditorFileToGitHub("COLUMN_MAP",          "src/infrastructure/COLUMN_MAP.gs"); }
