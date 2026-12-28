@@ -1,35 +1,23 @@
 /**
  * MedicalPilot — S04_DriveSync.gs
- * @version 1.3.0 | @updated 29/11/2026 19:57 | @service S04
+ * @version 1.4.0 | @updated 28/12/2026 21:05 | @service S04
  * @git https://raw.githubusercontent.com/cohenamos07/MedicalPilot/main/src/infrastructure/S04_DriveSync.gs
  * @description סריקת תיקיית הקליטה בדרייב וקליטת קבצים חדשים לגליון ניהול_מיילים
- *          (שורה לכל קובץ, Source="Drive_Manual"). [v1.3.0] קובץ נבדק אם הזמן שלו (המאוחר מבין
+ *          (שורה לכל קובץ, Source="Drive_Manual"). קובץ נבדק אם הזמן שלו (המאוחר מבין
  *          תאריך ההעלאה לתיקייה ותאריך השינוי) מאוחר מ-7 ימים לפני הסריקה האחרונה; קבצי גוגל
- *          (מסמך/גליון) וקבצים באשפה מדולגים; כפילות — לפי File_ID או לפי שם קובץ שכבר קיים.
+ *          (מסמך/גליון) וקבצים באשפה מדולגים; כפילות — לפי File_ID בלבד. קובץ עם שם שכבר קיים
+ *          נקלט, ו-S05 קובע לפי טביעה אם הוא כפול מדויק.
+ *          ליבה בלי חלונות (_s04_sync) — מתאימה גם להרצה מתוזמנת; syncDriveFiles מוסיפה הודעת סיום.
  * @impacts סריקת Drive וקליטת קבצים לגליון ניהול_מיילים.
- *          כותב לעמודות A-H ו-W. מונע כפילויות לפי File_ID.
- *          תלויות: Drive API, גליון ניהול_מיילים, Service_Folders.
- *          מופעל מהתפריט — אינו חלק מזרימת עיבוד אוטומטי.
- *          [v1.3.0] ניהול_מיילים: קורא A-H פעם אחת לכל הרצה (File_ID, Source_Title, Attachment_Name)
- *          וכותב A-H בלבד בשורה חדשה (appendRow). Script Properties: DRIVE_SYNC_LAST_RUN (קריאה וכתיבה).
- *          תלות: SHEET_CONFIG (COLUMN_MAP.gs) — FIRST_DATA_ROW של ניהול_מיילים.
+ *          ניהול_מיילים: קורא A-H פעם אחת לכל הרצה (File_ID, Source_Title, Attachment_Name)
+ *          וכותב A-H בלבד בשורה חדשה (appendRow); B ו-G — שעון ישראל, dd/MM/yyyy HH:mm:ss.
+ *          Script Properties: DRIVE_SYNC_LAST_RUN (קריאה וכתיבה).
+ *          תלויות: Drive API, גליון ניהול_מיילים, Service_Folders, SHEET_CONFIG (COLUMN_MAP.gs).
+ *          מופעל מהאייקון — אינו חלק מזרימת עיבוד אוטומטי.
  * @callers ViewEngine.gs (אייקון "[ S04 Drive ]" — syncDriveFiles) | syncDriveFiles_LAB — הרצה מהעורך
  * @functions getLastRunDate | saveLastRunDate | _s04_buildExistingIndex | preventDuplicates |
- *          _s04_scanFrom | _s04_fileTime | syncDriveFiles | syncDriveFiles_LAB
- * @changes [v1.3.0] Task #278 — קובץ שהועלה לתיקייה לא נקלט בשקט. שלוש סיבות שתוקנו: (1) ההשוואה
- *          הייתה לפי תאריך השינוי בלבד — קובץ ישן שהועלה עכשיו נחשב "ישן"; עכשיו המאוחר מבין
- *          getDateCreated ו-getLastUpdated (_s04_fileTime). (2) קובץ חדש מופיע ברשימת התיקייה
- *          באיחור של כמה דקות, וזמן הסריקה נשמר בסופה — קובץ שהועלה סמוך לסריקה דולג לתמיד;
- *          עכשיו נבדקים קבצים מ-7 ימים לפני הסריקה האחרונה (S04_LOOKBACK_DAYS, _s04_scanFrom).
- *          (3) preventDuplicates קראה את כל הגליון לכל קובץ ובדקה שם בעמודה E בלבד; עכשיו אינדקס
- *          אחד לכל הרצה (_s04_buildExistingIndex) — File_ID בעמודה A או שם בעמודות E/H, וקובץ
- *          שנוסף נכנס לאינדקס מיד. בנוסף: דילוג על קבצי גוגל (S04_GOOGLE_MIME_PREFIX — שאריות
- *          המרה וקבצים זמניים) ועל קבצים באשפה; שעון ישראל (S04_TIME_ZONE) במקום GMT+3 קבוע;
- *          בהודעת הסיום "זמן הסריקה" במקום "סריקה הבאה תתחיל מ-". אומת מול הקוד החי (diff מדויק,
- *          node --check) ובבדיקה בפועל 29/11/2026: "החיסונים שעשית.pdf" (הועלה 19:43, דולג בסריקה
- *          של 19:47) נקלט לשורה 90; 7 קבצי גוגל דולגו; 0 כפולים; 75 ישנים.
- * שינוי: [v1.2.1] הוספת @impacts וכותרת מלאה לפי סטנדרט
- *         [v1.2.0] [FIX-1] כותרת תקנית לסטנדרט המערכת
+ *          _s04_scanFrom | _s04_fileTime | _s04_stamp | _s04_sync | syncDriveFiles | syncDriveFiles_LAB
+ * @changes [v1.4.0] Task #293 (+ #304) — ליבה בלי חלונות, קליטת שם זהה, תאריך עם שעה
  */
 // ══════════════════════════════════════════════════════════════════
 // ניהול תאריך ריצה אחרונה (Incremental Sync)
@@ -55,37 +43,31 @@ function saveLastRunDate() {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [Task #278] בדיקת כפולים — אינדקס אחד לכל הרצה (קריאת הגליון פעם אחת)
-// קובץ נחשב כפול אם ה-File_ID שלו כבר בעמודה A, או ששמו כבר מופיע
-// בעמודה E (Source_Title) או בעמודה H (Attachment_Name) — כמו קובץ שהגיע
-// קודם מהמייל ונשמר בתיקייה כעותק עם מזהה אחר.
+// [Task #278] אינדקס השורות הקיימות — קריאת הגליון פעם אחת לכל הרצה.
+// [Task #293] קובץ מדולג רק אם ה-File_ID שלו כבר בעמודה A. שם זהה (E / H) נספר לדיווח בלבד: מסמך אחר
+// עם אותו שם היה נעלם בלי הודעה. אותו קובץ שהועלה שוב מזוהה ב-S05 לפי טביעה ("כפול מדויק").
+// כשל בקריאת הגליון נזרק — אינדקס ריק היה גורם לקליטה חוזרת של קבצים שכבר בגליון.
 // ══════════════════════════════════════════════════════════════════
 
 function _s04_buildExistingIndex(sheet) {
   const index = { ids: {}, names: {} };
-  try {
-    const firstDataRow = (SHEET_CONFIG["ניהול_מיילים"] && SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW) || 5;
-    const lastRow      = sheet.getLastRow();
-    if (lastRow < firstDataRow) return index;
+  const firstDataRow = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
+  const lastRow      = sheet.getLastRow();
+  if (lastRow < firstDataRow) return index;
 
-    const data = sheet.getRange(firstDataRow, 1, lastRow - firstDataRow + 1, 8).getValues(); // A-H
-    data.forEach(function(row) {
-      const id    = (row[0] || "").toString().trim(); // A = File_ID
-      const title = (row[4] || "").toString().trim(); // E = Source_Title
-      const att   = (row[7] || "").toString().trim(); // H = Attachment_Name
-      if (id)    index.ids[id]      = true;
-      if (title) index.names[title] = true;
-      if (att)   index.names[att]   = true;
-    });
-  } catch (e) {
-    Logger.log("Error in _s04_buildExistingIndex: " + e.message);
-  }
+  sheet.getRange(firstDataRow, 1, lastRow - firstDataRow + 1, 8).getValues().forEach(function(row) { // A-H
+    const id    = (row[0] || "").toString().trim(); // A = File_ID
+    const title = (row[4] || "").toString().trim(); // E = Source_Title
+    const att   = (row[7] || "").toString().trim(); // H = Attachment_Name
+    if (id)    index.ids[id]      = true;
+    if (title) index.names[title] = true;
+    if (att)   index.names[att]   = true;
+  });
   return index;
 }
 
-function preventDuplicates(index, fileId, fileName) {
-  const name = (fileName || "").toString().trim();
-  return !!(index.ids[fileId] || (name && index.names[name]));
+function preventDuplicates(index, fileId) {
+  return !!index.ids[fileId];
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -101,6 +83,9 @@ function preventDuplicates(index, fileId, fileName) {
 const S04_LOOKBACK_DAYS      = 7;
 const S04_GOOGLE_MIME_PREFIX = "application/vnd.google-apps.";
 const S04_TIME_ZONE          = "Asia/Jerusalem";
+const S04_FOLDER_ID          = "1ZT-C06MdkuVGSZrpAQdp7kzXD68d2VqN";
+const S04_SHEET              = "ניהול_מיילים";
+const S04_MAX_MS             = 240000; // עצירה לפני מגבלת הזמן של גוגל; הרצה חוזרת ממשיכה
 
 function _s04_scanFrom(lastRun) {
   return lastRun ? new Date(lastRun.getTime() - S04_LOOKBACK_DAYS * 24 * 60 * 60 * 1000) : null;
@@ -118,131 +103,81 @@ function _s04_fileTime(file) {
   return created > updated ? created : updated;
 }
 
-// ══════════════════════════════════════════════════════════════════
-// סנכרון Drive — גרסת PROD
-// ══════════════════════════════════════════════════════════════════
-
-function syncDriveFiles() {
-  const folderId  = "1ZT-C06MdkuVGSZrpAQdp7kzXD68d2VqN";
-  const sheetName = "ניהול_מיילים";
-  const ss        = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet     = ss.getSheetByName(sheetName);
-
-  if (!sheet) {
-    SpreadsheetApp.getUi().alert("שגיאה: הגליון '" + sheetName + "' לא נמצא.");
-    return;
-  }
-
-  const lastRun  = getLastRunDate();
-  const scanFrom = _s04_scanFrom(lastRun);
-  const folder   = DriveApp.getFolderById(folderId);
-  const files    = folder.getFiles();
-  const index    = _s04_buildExistingIndex(sheet);
-  let addedCount = 0;
-
-  while (files.hasNext()) {
-    const file = files.next();
-    if (file.isTrashed()) continue;
-    if (file.getMimeType().indexOf(S04_GOOGLE_MIME_PREFIX) === 0) continue;
-
-    const fileTime = _s04_fileTime(file);
-    if (scanFrom && fileTime <= scanFrom) continue;
-
-    const lastUpdatedDate = file.getLastUpdated();
-    const name           = file.getName();
-    const lastUpdatedStr = Utilities.formatDate(lastUpdatedDate, S04_TIME_ZONE, "dd/MM/yyyy");
-    const id             = file.getId();
-    const now            = Utilities.formatDate(new Date(), S04_TIME_ZONE, "dd/MM/yyyy");
-
-    if (!preventDuplicates(index, id, name)) {
-      sheet.appendRow([id, now, "Drive_Manual", "N/A", name, "עמוס ידני", lastUpdatedStr, name]);
-      index.ids[id]     = true;
-      index.names[name] = true;
-      addedCount++;
-    }
-  }
-
-  const currentRunTime = Utilities.formatDate(new Date(), S04_TIME_ZONE, "dd/MM/yyyy HH:mm");
-  saveLastRunDate();
-  SpreadsheetApp.getUi().alert(
-    "הסנכרון הושלם.\nנוספו " + addedCount + " קבצים חדשים.\nזמן הסריקה: " + currentRunTime
-  );
+// [Task #304] תאריך עם שעה ודקות, כמו בקליטה מהמייל (S03)
+function _s04_stamp(date) {
+  return Utilities.formatDate(date, S04_TIME_ZONE, "dd/MM/yyyy HH:mm:ss");
 }
 
 // ══════════════════════════════════════════════════════════════════
-// סנכרון Drive — גרסת LAB (עם לוגים מפורטים)
+// [Task #293] ליבת הסנכרון — בלי הודעות מסך (מתאימה גם להרצה מתוזמנת).
+// זורקת שגיאה אם הגליון או התיקייה לא זמינים. קובץ בודד שנכשל — נרשם, והסריקה ממשיכה; הוא ייבדק שוב
+// בסריקה הבאה (מרווח 7 ימים). זמן הסריקה נשמר רק אם כל התיקייה נסרקה.
 // ══════════════════════════════════════════════════════════════════
 
-function syncDriveFiles_LAB() {
-  Logger.log("--- התחלת ריצת סנכרון LAB ---");
+function _s04_sync() {
+  const t0    = Date.now();
+  const out   = { added: 0, sameName: [], known: 0, old: 0, google: 0, failed: [], stopped: false };
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(S04_SHEET);
+  if (!sheet) throw new Error("הגליון '" + S04_SHEET + "' לא נמצא");
 
-  const folderId  = "1ZT-C06MdkuVGSZrpAQdp7kzXD68d2VqN";
-  const sheetName = "ניהול_מיילים";
-  const ss        = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet     = ss.getSheetByName(sheetName);
-
-  const lastRun  = getLastRunDate();
-  const scanFrom = _s04_scanFrom(lastRun);
-  Logger.log("תאריך סריקה אחרונה: " + (lastRun ? lastRun.toISOString() : "מעולם לא הורץ") +
-    " | נבדקים קבצים מ: " + (scanFrom ? scanFrom.toISOString() : "ההתחלה"));
-
-  if (!sheet) {
-    Logger.log("שגיאה קריטית: הגליון לא נמצא");
-    return;
-  }
-
-  const folder         = DriveApp.getFolderById(folderId);
-  const files          = folder.getFiles();
-  const index          = _s04_buildExistingIndex(sheet);
-  let addedCount       = 0;
-  let skippedCount     = 0;
-  let oldFilesSkipped  = 0;
-  let googleSkipped    = 0;
+  const scanFrom = _s04_scanFrom(getLastRunDate());
+  const index    = _s04_buildExistingIndex(sheet);
+  const files    = DriveApp.getFolderById(S04_FOLDER_ID).getFiles();
 
   while (files.hasNext()) {
+    if (Date.now() - t0 > S04_MAX_MS) { out.stopped = true; break; }
     const file = files.next();
-    if (file.isTrashed()) continue;
+    let name = "";
+    try {
+      name = file.getName();
+      if (file.isTrashed()) continue;
+      if (file.getMimeType().indexOf(S04_GOOGLE_MIME_PREFIX) === 0) { out.google++; continue; }
+      if (scanFrom && _s04_fileTime(file) <= scanFrom) { out.old++; continue; }
 
-    const name = file.getName();
-    if (file.getMimeType().indexOf(S04_GOOGLE_MIME_PREFIX) === 0) {
-      googleSkipped++;
-      continue;
-    }
+      const id = file.getId();
+      if (preventDuplicates(index, id)) { out.known++; continue; }
 
-    const fileTime = _s04_fileTime(file);
-
-    if (scanFrom && fileTime <= scanFrom) {
-      Logger.log("דולג — קובץ ישן: " + name);
-      oldFilesSkipped++;
-      continue;
-    }
-
-    const lastUpdatedDate = file.getLastUpdated();
-    const lastUpdatedStr = Utilities.formatDate(lastUpdatedDate, S04_TIME_ZONE, "dd/MM/yyyy");
-    const id             = file.getId();
-    const now            = Utilities.formatDate(new Date(), S04_TIME_ZONE, "dd/MM/yyyy");
-
-    Logger.log("בודק קובץ חדש/מעודכן: " + name);
-
-    if (!preventDuplicates(index, id, name)) {
-      sheet.appendRow([id, now, "Drive_Manual", "N/A", name, "עמוס ידני", lastUpdatedStr, name]);
-      index.ids[id]     = true;
-      index.names[name] = true;
-      addedCount++;
-      Logger.log("סטטוס: חדש → נוסף לגליון");
-    } else {
-      skippedCount++;
-      Logger.log("סטטוס: כפול → דולג");
+      sheet.appendRow([id, _s04_stamp(new Date()), "Drive_Manual", "N/A", name, "עמוס ידני",
+                       _s04_stamp(file.getLastUpdated()), name]);
+      if (index.names[name.trim()]) out.sameName.push(name);
+      index.ids[id]            = true;
+      index.names[name.trim()] = true;
+      out.added++;
+      Logger.log("[S04] נקלט: " + name);
+    } catch (e) {
+      out.failed.push(name || "קובץ לא מזוהה");
+      Logger.log("[S04] ⚠️ קובץ נכשל: " + name + " — " + e.message);
     }
   }
 
-  saveLastRunDate();
-  Logger.log("--- סיום סנכרון LAB ---");
-  Logger.log("סיכום: " + addedCount + " נוספו | " + skippedCount + " כפולים | " + oldFilesSkipped + " ישנים | " +
-    googleSkipped + " קבצי גוגל");
+  SpreadsheetApp.flush();
+  if (!out.stopped) saveLastRunDate();
+  Logger.log("[S04] סנכרון — " + JSON.stringify(out) + " | " + Math.round((Date.now() - t0) / 1000) + " שניות");
+  return out;
+}
 
-  ss.toast(
-    "סנכרון LAB הסתיים. נוספו: " + addedCount + " | ישנים שדולגו: " + oldFilesSkipped,
+// הפעלה מהאייקון — הליבה + הודעת סיום
+function syncDriveFiles() {
+  let msg;
+  try {
+    const res = _s04_sync();
+    msg = (res.stopped ? "⏸ הסנכרון נעצר בגלל מגבלת זמן — להריץ שוב." : "הסנכרון הושלם.") +
+      "\nנוספו " + res.added + " קבצים חדשים." +
+      (res.sameName.length ? "\nמתוכם עם שם שכבר קיים (S05 יבדוק אם הם כפולים): " + res.sameName.join(", ") : "") +
+      (res.failed.length ? "\n⚠️ לא נקלטו בגלל שגיאה: " + res.failed.join(", ") : "") +
+      "\nזמן הסריקה: " + _s04_stamp(new Date()).substring(0, 16);
+  } catch (e) {
+    Logger.log("[S04] שגיאה: " + e.message);
+    msg = "שגיאה: " + e.message;
+  }
+  SpreadsheetApp.getUi().alert(msg);
+}
+
+// הרצה מהעורך — הליבה + סיכום בהודעה צפה (הפירוט בלוג)
+function syncDriveFiles_LAB() {
+  const res = _s04_sync();
+  SpreadsheetApp.getActiveSpreadsheet().toast(
+    "סנכרון LAB הסתיים. נוספו: " + res.added + " | ישנים שדולגו: " + res.old,
     "סנכרון Drive"
   );
 }
