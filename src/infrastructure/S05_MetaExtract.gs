@@ -1,12 +1,14 @@
 /**
  * MedicalPilot — S05_MetaExtract.gs
- * @version 2.8.0 | @updated 23/12/2026 21:58 | @service S05
+ * @version 2.9.0 | @updated 28/12/2026 21:05 | @service S05
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S05_MetaExtract.gs
  * @description שער מ1 של ניהול_מיילים (extractMetaData) — לכל שורה חדשה: סוג, גודל, החלטת השער וסטטוס pipeline.
  *              שער מ1 — לוגו וקריאוּת (_s05_gateDecision): סוג קובץ, גודל, קריאוּת (קיים, לא ריק, לא
  *              פגום; הצפנת PDF — הערה בלבד), גדול מ-15MB, לוגו (ודאי / בספק; GIF = ודאי), כפול מדויק לפי טביעה.
  *              _s05_planRow הופכת את ההחלטה לתוכנית כתיבה, _s05_applyPlan כותבת. לוגו ודאי — הקובץ לאשפה והשורה
  *              נשארת כיומן מחיקות; כפול מדויק — מסומן למחיקה מבוקרת ב-S08, לא נמחק כאן.
+ *              ליבה בלי חלונות (_s05_run) — עצירה לפני מגבלת הזמן ושמירה אחרי כל שורה; הרצה חוזרת ממשיכה.
+ *              מתאימה גם להרצה מתוזמנת (onlyNew — רק שורות שעוד לא נבדקו). extractMetaData מוסיפה הודעת סיום.
  * @impacts כותב לעמודות M(13), O(15), P(16), S(19), T(20); בלוגו / כפול מדויק גם R(18) ו-AA(27).
  *          דולג על שורות שכבר הומרו ויש להן TXT_URL (עמודה X).
  *          [v2.6.0] כותב רק לשורות שעדיין בשלב של S05 (M ריק / "ממתין להמרה ל-TXT" /
@@ -16,26 +18,32 @@
  *          קריאה: Drive API (md5Checksum, imageMediaMetadata) ותוכן ה-PDF.
  * @callers runS05Icon (ViewEngine.gs, אייקון "S05 לוגו וקריאות" בעמודה E בניהול_מיילים)
  *          _s05_systemType — גם S06 (מתאם הקלט); _s05_bytesToLatin — גם S10 (שער י4)
- * @functions extractMetaData, extractMetaData_LAB, clearMetaData_LAB
- *            S05_OWN_STATUSES (קבוע)
+ * @functions _s05_run, extractMetaData, extractMetaData_LAB, clearMetaData_LAB
+ *            S05_OWN_STATUSES, S05_MAX_MS (קבועים)
  *            S05_GATE (קבוע), _s05_systemType, _s05_bytesToLatin, _s05_gateDecision,
  *            _s05_knownHashes, _s05_md5, _s05_planRow, _s05_applyPlan
- * @changes [v2.8.0] Task #293 — שער מ1 מחובר לייצור
+ * @changes [v2.9.0] Task #293 — עצירת זמן, שמירה אחרי כל שורה, ליבה בלי חלונות
  */
 // [Task #233] הסטטוסים שבתחום של S05 בלבד — S05 כותב לעמודה M רק אם הערך הנוכחי ביניהם
 const S05_OWN_STATUSES = ["", "ממתין להמרה ל-TXT", "לא נתמך"];
 
-function extractMetaData() {
-  // [Task #293 — שלב ד] שער מ1 בייצור: לכל שורה בשלב של S05 (S05_OWN_STATUSES) — החלטת השער
-  // (_s05_gateDecision) → תוכנית כתיבה (_s05_planRow) → כתיבה. לוגו ודאי — הקובץ לאשפה, השורה נשארת
-  // כיומן מחיקות; כפול מדויק — מסומן למחיקה מבוקרת ב-S08 (R "מאושר למחיקה"), לא נמחק כאן.
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheet = ss.getSheetByName("ניהול_מיילים");
-  if (!sheet) return;
+// [Task #293] עצירה לפני מגבלת הזמן של גוגל. שורה שהתחילה — מסתיימת; הרצה חוזרת ממשיכה מהשורה הבאה
+const S05_MAX_MS = 240000;
+
+// [Task #293 — שלב ד] שער מ1 בייצור: לכל שורה בשלב של S05 (S05_OWN_STATUSES) — החלטת השער
+// (_s05_gateDecision) → תוכנית כתיבה (_s05_planRow) → כתיבה. לוגו ודאי — הקובץ לאשפה, השורה נשארת
+// כיומן מחיקות; כפול מדויק — מסומן למחיקה מבוקרת ב-S08 (R "מאושר למחיקה"), לא נמחק כאן.
+// ליבה בלי הודעות מסך. onlyNew=true — רק שורות עם M ריק (הרצה מתוזמנת: בלי בדיקה חוזרת של "לא נתמך"
+// ושל שורות שכבר ממתינות להמרה). מחזיר { total, processed, errors, remaining, counts }
+function _s05_run(onlyNew) {
+  const t0    = Date.now();
+  const out   = { total: 0, processed: 0, errors: 0, remaining: 0, counts: {} };
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("ניהול_מיילים");
+  if (!sheet) throw new Error("גליון ניהול_מיילים לא נמצא");
 
   const firstRow = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
   const lastRow = sheet.getLastRow();
-  if (lastRow < firstRow) return;
+  if (lastRow < firstRow) return out;
 
   const allData = sheet.getRange(firstRow, 1, lastRow - firstRow + 1, 27).getValues();
   const candidates = [];
@@ -43,18 +51,17 @@ function extractMetaData() {
     const fileId   = (allData[i][0] || "").toString().trim();
     const currentM = (allData[i][12] || "").toString().trim();
     // [Task #233] S05 נוגע רק בשורות שעדיין בשלב שלו — כל סטטוס מתקדם יותר נשאר כמו שהוא
-    if (fileId && S05_OWN_STATUSES.indexOf(currentM) !== -1) candidates.push(i);
+    if (fileId && (onlyNew ? currentM === "" : S05_OWN_STATUSES.indexOf(currentM) !== -1)) candidates.push(i);
   }
-  if (candidates.length === 0) {
-    ss.toast("אין שורות בשלב של S05 (M ריק / ממתין להמרה ל-TXT / לא נתמך)", "S05 — שער מ1", 5);
-    return;
-  }
+  out.total = candidates.length;
+  if (candidates.length === 0) return out;
 
   const known = _s05_knownHashes(allData, candidates);
-  let processed = 0, errors = 0;
-  const counts = {};
 
-  candidates.forEach(function (i) {
+  for (let k = 0; k < candidates.length; k++) {
+    // לפחות שורה אחת בכל הרצה, גם אם חישוב הטביעות היה ארוך
+    if (k > 0 && Date.now() - t0 > S05_MAX_MS) break;
+    const i      = candidates[k];
     const rowNum = i + firstRow;
     const fileId = (allData[i][0] || "").toString().trim();
     try {
@@ -64,19 +71,33 @@ function extractMetaData() {
       if (gate.md5 && plan.m !== "לוגו — נמחק" && plan.m !== "כפול מדויק" && !known.file[gate.md5]) {
         known.file[gate.md5] = { row: rowNum, fileId: fileId };
       }
-      counts[plan.m] = (counts[plan.m] || 0) + 1;
-      processed++;
+      out.counts[plan.m] = (out.counts[plan.m] || 0) + 1;
+      out.processed++;
     } catch (e) {
       sheet.getRange(rowNum, 19).setValue("ACCESS");
       sheet.getRange(rowNum, 20).setValue("שגיאת גישה: " + e.message.substring(0, 80));
-      errors++;
+      out.errors++;
     }
-  });
+    SpreadsheetApp.flush(); // נשמר מיד — כדי שלוגו שהועבר לאשפה לא יישאר עם שורה לא מעודכנת
+  }
 
-  sheet.getRange(2, 13).activate();
-  const summary = Object.keys(counts).map(function (k) { return k + ": " + counts[k]; }).join(" | ");
-  Logger.log("[S05] שער מ1 — עובדו: " + processed + " | שגיאות: " + errors + " | " + summary);
-  ss.toast("עובדו: " + processed + " | שגיאות: " + errors + (summary ? " | " + summary : ""), "S05 — שער מ1", 8);
+  out.remaining = out.total - out.processed - out.errors;
+  Logger.log("[S05] שער מ1 — " + JSON.stringify(out) + " | " + Math.round((Date.now() - t0) / 1000) + " שניות");
+  return out;
+}
+
+// הפעלה מהאייקון — הליבה + הודעת סיום
+function extractMetaData() {
+  const ss  = SpreadsheetApp.getActiveSpreadsheet();
+  const res = _s05_run(false);
+  if (res.total === 0) {
+    ss.toast("אין שורות בשלב של S05 (M ריק / ממתין להמרה ל-TXT / לא נתמך)", "S05 — שער מ1", 5);
+    return;
+  }
+  ss.getSheetByName("ניהול_מיילים").getRange(2, 13).activate();
+  const summary = Object.keys(res.counts).map(function (k) { return k + ": " + res.counts[k]; }).join(" | ");
+  ss.toast("עובדו: " + res.processed + " | שגיאות: " + res.errors + (summary ? " | " + summary : "") +
+           (res.remaining ? " | ⏸ נעצר, נשארו " + res.remaining + " — להריץ שוב" : ""), "S05 — שער מ1", 8);
 }
 
 // טביעות ידועות לשער מ1: לוגואים שכבר נמחקו (מעמודה T — "md5:...") וקבצים שכבר בגליון (כל שורה שאינה
