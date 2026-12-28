@@ -1,28 +1,21 @@
 <!--
   MedicalPilot — S11_QADialog.html
-  @version 1.36.0 | @updated 25/08/2026 21:23 | @service S11
+  @version 1.37.0 | @updated 28/12/2026 20:55 | @service S11
   @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S11_QADialog.html
   @description ממשק HTML לדוח ממצאי QA — פתיחה מיידית, סריקה הדרגתית קוד-
                אחרי-קוד (ללא באצ'ים), עצירה על ממצא עם אפשרות תיקון-מיידי
-               או דילוג (חסום עבור E0A — ראה v1.35.0/v1.36.0), טבלת סיכום
-               סופית עם צ'קבוקסים, סינון לפי קוד שגיאה, קיבוץ E11 לפי
-               הפניה, כפתור תקן נבחרים.
+               או דילוג (חסום עבור E0A), טבלת סיכום סופית עם צ'קבוקסים,
+               סינון לפי קוד שגיאה, קיבוץ E11 לפי הפניה, כפתור תקן נבחרים.
+               בזמן תיקון הכפתורים נעולים (לחיצה אחת בלבד). בסיום — סיכום:
+               כמה תוקנו, כמה לידיעה בלבד, ואילו שלבים נכשלו ולא נבדקו.
+               ממצא "info" מוצג בלי תיבת סימון ואינו נשלח לתיקון.
   @callers    S11_QArun.gs (runQAViewMain, template.evaluate)
   @functions  runNextStep, runSingleStep, runBatchesForStep (מושבתת),
               _runNextSubStep, _renderStepReview, _stepResume, _stepSkip,
-              _stepApplySelected, finishScan, initFindings, buildFilterButtons,
+              _setStepBusy, _stepApplySelected, finishScan, _renderScanSummary, initFindings, buildFilterButtons,
               filterBy, renderTable, toggleSelectAll, updateSelectedCount,
               applySelected, closeDeleteE17Modal, doDeleteE17Rows
- @changes [v1.36.0] Task #203 — שינוי שם מכני E00→E0A (תואם S11_QArun.gs
-          v1.46.0): ב-_renderStepReview, תנאי הסתרת btnSkipStep עבר
-          מ-step.code==="E00" ל-step.code==="E0A". תיקון קוסמטי בלבד, אין
-          שינוי לוגיקה — אומת מול הקוד החי (diff נקי, שינוי שורה בודדת).
-          עדכון @description בהתאם (E00→E0A).
- @changes [v1.35.0] Task #203 — E00 (S11_QArun.gs v1.45.0) חוסמת ולא ניתנת
-          לדילוג: כפתור "דלג לקוד הבא" (id חדש btnSkipStep) מוסתר ב-
-          _renderStepReview כש-step.code==="E00", וגלוי כרגיל בכל שאר
-          הקודים. אומת בשטח: E00 לא ניתנת לדילוג, שאר הקודים כן.
- @changes [v1.34.0] Task 166 — MERGED_STEP_GROUPS["E32-E25-E31-E30"]: נוספה קבוצה חמישית { code: "E33", label: "מטא-דאטה חסרה (Drive)" }, כי S11_QArun.gs v1.39.0 מעלה עכשיו ממצאי E33 מאותה שליפת TXT משותפת — בלי הרשומה החדשה, ממצאי E33 היו נופלים בשקט מ-.filter() ולא מגיעים לדוח כלל. נוסף גם badge-E33 ב-CSS (צהוב-כתום, כמו E26-E28) לתצוגה עקבית.
+  @changes    [v1.37.0] Task #293 — נעילת כפתורים בזמן תיקון, סיכום סריקה ודיווח על שלב שנכשל
 -->
 <!DOCTYPE html>
 <html dir="rtl">
@@ -164,6 +157,9 @@
   .badge-E31 { background: #F5C2C7; color: #58151C; }
   .badge-E32 { background: #E2D9F3; color: #4A1C8C; }
   .badge-E33 { background: #FCE8B2; color: #664D03; }
+  .badge-E0A { background: #D4EDDA; color: #155724; }
+  .badge-E0B { background: #D4EDDA; color: #155724; }
+  .badge-E35 { background: #D1ECF1; color: #0C5460; }
 
   .fix-label  { font-size: 11px; color: #666; }
   .fix-auto   { color: #1a7a3c; font-weight: 600; }
@@ -242,6 +238,12 @@
     height: 100%; width: 0%; background: #1976d2; transition: width 0.2s ease;
   }
   .progress-count { font-size: 11px; color: #999; margin-top: 6px; }
+
+  /* [Task #293] סיכום הסריקה */
+  .scan-summary { padding: 8px 14px; font-size: 13px; line-height: 1.6; background: #eaf4ec; border-bottom: 1px solid #c8e0cd; white-space: pre-line; }
+  .scan-summary.has-errors { background: #fdecea; border-bottom-color: #f3c1bb; }
+  .scan-summary.hidden { display: none; }
+  .btn-cancel:disabled { color: #aaa; cursor: default; }
 </style>
 </head>
 <body>
@@ -272,7 +274,7 @@
       </table>
     </div>
     <div style="padding:10px 16px; border-top:1px solid #dde3ea; display:flex; gap:8px;">
-      <button class="btn-fix" onclick="_stepApplySelected()">תקן נבחרים והמשך</button>
+      <button class="btn-fix" id="btnStepFix" onclick="_stepApplySelected()">תקן נבחרים והמשך</button>
       <button class="btn-cancel" id="btnSkipStep" onclick="_stepSkip()">דלג לקוד הבא</button>
     </div>
   </div>
@@ -282,6 +284,8 @@
   <h2>S11 QA — דוח ממצאים</h2>
   <span class="count" id="totalCount"></span>
 </div>
+
+<div class="scan-summary hidden" id="scanSummary"></div>
 
 <div class="toolbar">
   <button class="filter-btn active" onclick="filterBy('all')">כולם</button>
@@ -381,11 +385,13 @@
       // [v1.2.0] Task 94 — מחיקת שורה מלאה (E16), תווית מזהירה
       if (f.fix === 'delete_row') { fixLabel = '🗑 מחיקת שורה';     fixClass = 'fix-delete'; }
 
+      if (f.fix === 'info')       { fixLabel = 'לידיעה בלבד';       fixClass = 'fix-note';   }
+
       // [v1.2.0] Task 94 — שמרנות: E16 (מחיקה הרסנית) לא מסומן כברירת מחדל
       var checkedAttr = (f.fix === 'delete_row') ? '' : 'checked';
 
       tr.innerHTML =
-        '<td><input type="checkbox" class="row-cb" data-idx="' + f.origIdx + '" ' + checkedAttr + '></td>' +
+        '<td>' + (f.fix === 'info' ? 'ℹ️' : '<input type="checkbox" class="row-cb" data-idx="' + f.origIdx + '" ' + checkedAttr + '>') + '</td>' +
         '<td>' + (isE11Sub ? '↳' : f.row) + (isE11Sub ? ' שורה ' + f.row : '') + '</td>' +
         '<td><span class="code-badge badge-' + f.code + '">' + f.code + '</span></td>' +
         '<td>' + f.desc + '</td>' +
@@ -417,7 +423,9 @@ var checkSteps  = <?!= checkStepsJson ?>;
   var activeRow   = <?= activeRow ?>;
   var lastRow     = <?= lastRow ?>;
 var accumulated = [];
-  var debugErrors = [];
+  var debugErrors = [];  // שלבים שנכשלו — מוצגים בסיכום
+  var fixedTotal  = 0;   // [Task #293] ממצאים שתוקנו בעצירות הביניים
+  var _stepBusy   = false; // [Task #293] תיקון בביצוע — לחיצות נוספות לא נקלטות
   var stepIdx     = 0;
 
   // [Task 159 — שלב 3] שלב ממוזג ("E32-E25-E31-E30") משתף שליפת TXT אחת,
@@ -463,8 +471,8 @@ var accumulated = [];
 
    google.script.run
       .withSuccessHandler(function(result) {
-        if (result && result.error) {
-          debugErrors.push(step.code + ':' + result.msg);
+        if (!result || result.error) {
+          debugErrors.push('שלב ' + step.code + ' נכשל ולא נבדק: ' + (result ? result.msg : 'לא התקבלה תשובה מהשרת'));
           stepIdx++;
           runNextStep();
           return;
@@ -497,7 +505,7 @@ var accumulated = [];
       })
       .withFailureHandler(function(err) {
         console.error('[S11 QA] שלב ' + step.code + ' נכשל: ', err);
-        debugErrors.push(step.code + ':FAIL:' + (err && err.message ? err.message : err));
+        debugErrors.push('שלב ' + step.code + ' נכשל ולא נבדק: ' + (err && err.message ? err.message : err));
         stepIdx++;
         runNextStep(); // ממשיכים גם אם שלב בודד נכשל
       })
@@ -509,6 +517,7 @@ var accumulated = [];
   // מה שמתוקן לא נכנס לדוח הסופי (כבר טופל); מה שנשאר לא-מסומן/דולג
   // נכנס לדוח הסופי (accumulated) כרגיל.
   var _stepPendingFindings = [];
+  var _stepCode = '';
 
   // [Task 159 — שלב 3] מריץ את תת-הקבוצה הבאה בתור. כשכל התת-קבוצות של
   // השלב הנוכחי טופלו — עובר לשלב הבא בפועל (stepIdx++).
@@ -520,9 +529,21 @@ var accumulated = [];
     }
     var group = _subStepQueue[_subStepIdx];
     _renderStepReview({ code: group.code, label: group.label }, group.findings);
-    }function _renderStepReview(step, findings) 
-  {
+  }
 
+  // [Task #293] נעילת חלון-הביניים בזמן תיקון. בלי זה כל לחיצה נוספת המשיכה את הסריקה במקביל,
+  // והחלון דילג על ממצאים בלי להציג אותם.
+  function _setStepBusy(busy) {
+    _stepBusy = busy;
+    document.getElementById('btnStepFix').disabled    = busy;
+    document.getElementById('btnSkipStep').disabled   = busy;
+    document.getElementById('btnStepFix').textContent = busy ? '⏳ מתקן, נא להמתין…' : 'תקן נבחרים והמשך';
+    document.querySelectorAll('.step-review-cb').forEach(function(cb) { cb.disabled = busy; });
+  }
+
+  function _renderStepReview(step, findings) {
+
+    _stepCode = step.code;
     _stepPendingFindings = findings.map(function(f, i) { f._stepIdx = i; return f; });
     document.getElementById('stepReviewTitle').textContent =
       '⚠️ נמצאו ' + findings.length + ' ממצאים בקוד ' + step.code + ' — ' + step.label;
@@ -532,7 +553,7 @@ var accumulated = [];
       var checkedAttr = (f.fix === 'delete_row') ? '' : 'checked';
       var tr = document.createElement('tr');
       tr.innerHTML =
-        '<td style="padding:6px 4px;"><input type="checkbox" class="step-review-cb" data-idx="' + i + '" ' + checkedAttr + '></td>' +
+        '<td style="padding:6px 4px;">' + (f.fix === 'info' ? 'ℹ️' : '<input type="checkbox" class="step-review-cb" data-idx="' + i + '" ' + checkedAttr + '>') + '</td>' +
         '<td style="padding:6px 4px;">' + f.row + '</td>' +
         '<td style="padding:6px 4px;">' + f.desc + '</td>';
       tbody.appendChild(tr);
@@ -541,6 +562,7 @@ var accumulated = [];
     // בשלב הזה, וחוזר להיות גלוי בכל שאר הקודים (E01-E34).
     var skipBtn = document.getElementById('btnSkipStep');
     if (skipBtn) skipBtn.style.display = (step.code === 'E0A') ? 'none' : '';
+    _setStepBusy(false);
     document.getElementById('progressOverlay').classList.add('hidden');
     document.getElementById('stepReviewOverlay').classList.remove('hidden');
   }
@@ -553,11 +575,14 @@ var accumulated = [];
   }
 
   function _stepSkip() {
+    if (_stepBusy) return;
+    _stepBusy = true; // משתחרר כשהעצירה הבאה מוצגת
     accumulated = accumulated.concat(_stepPendingFindings);
     _stepResume();
   }
 
   function _stepApplySelected() {
+    if (_stepBusy) return;
     var checkedIdxs = [];
     document.querySelectorAll('.step-review-cb:checked').forEach(function(cb) {
       checkedIdxs.push(parseInt(cb.getAttribute('data-idx')));
@@ -565,6 +590,7 @@ var accumulated = [];
     var toFix   = _stepPendingFindings.filter(function(f) { return checkedIdxs.indexOf(f._stepIdx) !== -1; });
     var toDefer = _stepPendingFindings.filter(function(f) { return checkedIdxs.indexOf(f._stepIdx) === -1; });
 
+    _setStepBusy(true);
     if (toFix.length === 0) {
       accumulated = accumulated.concat(_stepPendingFindings);
       _stepResume();
@@ -574,10 +600,15 @@ var accumulated = [];
     google.script.run
       .withSuccessHandler(function(result) {
         accumulated = accumulated.concat(toDefer);
+        fixedTotal += (result && result.appliedCount) || 0;
+        if (!result || !result.success) {
+          debugErrors.push('תיקון בקוד ' + _stepCode + ' לא הושלם: ' + (result ? result.msg : 'לא התקבלה תשובה מהשרת'));
+        }
         _stepResume();
       })
       .withFailureHandler(function(err) {
         console.error('[S11 QA] _stepApplySelected נכשלה: ', err);
+        debugErrors.push('תיקון בקוד ' + _stepCode + ' נכשל: ' + (err && err.message ? err.message : err));
         accumulated = accumulated.concat(_stepPendingFindings); // fail-safe — לא לאבד ממצאים
         _stepResume();
       })
@@ -625,16 +656,32 @@ var accumulated = [];
   }
   */
 
+  // [Task #293] סיכום הסריקה — מוצג מעל הטבלה, גם כשאין ממצאים
+  function _renderScanSummary(finalFindings) {
+    var infoCount = finalFindings.filter(function(f) { return f.fix === 'info'; }).length;
+    var openCount = finalFindings.length - infoCount;
+    var lines = [];
+    if (fixedTotal > 0) lines.push('✅ תוקנו בסריקה הזו: ' + fixedTotal);
+    if (openCount > 0)  lines.push('⚠️ נשארו לטיפול: ' + openCount);
+    if (infoCount > 0)  lines.push('ℹ️ לידיעה בלבד: ' + infoCount);
+    debugErrors.forEach(function(e) { lines.push('❌ ' + e); });
+    if (lines.length === 0) lines.push('✅ כל השלבים נבדקו — אין ממצאים');
+    else if (debugErrors.length === 0) lines.push('כל ' + checkSteps.length + ' השלבים נבדקו');
+    var box = document.getElementById('scanSummary');
+    box.textContent = lines.join('\n');
+    box.classList.toggle('has-errors', debugErrors.length > 0);
+    box.classList.remove('hidden');
+  }
+
 function finishScan() {
     document.getElementById('progressBarFill').style.width = '100%';
     google.script.run
       .withSuccessHandler(function(result) {
         document.getElementById('progressOverlay').classList.add('hidden');
         var finalFindings = (result && result.findings) ? result.findings : [];
-        if (finalFindings.length === 0) {
-          document.getElementById('totalCount').textContent = '✅ הכול תקין — אין ממצאים';
-        }
+        if (result && result.success === false) debugErrors.push('שמירת הממצאים נכשלה: ' + result.msg);
         window.initFindings(finalFindings);
+        _renderScanSummary(finalFindings);
       })
       .withFailureHandler(function(err) {
         document.getElementById('progressOverlay').classList.add('hidden');
