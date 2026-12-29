@@ -1,6 +1,6 @@
 /**
  * @file        ViewEngine.gs
- * @version 2.20.0 | @updated 23/12/2026 21:30 | @service VIEWENGINE
+ * @version 2.21.1 | @updated 29/12/2026 21:15 | @service VIEWENGINE
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/ViewEngine.gs
  * @description מנוע מבטים ואייקונים לכל הגליונות — נקרא מאייקוני הגליון בלבד, לא חלק מזרימת עיבוד אוטומטי.
  *              ניהול_מיילים — 13 אייקונים בעמודות קבועות (ICON_MAP, לעולם לא נמחקים או מוזזים): expand,
@@ -34,7 +34,7 @@
  *              runToggleSheetFilterIcon — מסנן מובנה, לא כותב נתונים. onEdit (מצב הוספה) — כותב לתא שנערך בעמודות
  *              Specialties / Body_Systems בפרופיל_מטופלים_מטפלים ושומר את הערך הקודם במאפייני המסמך (MS|גליון|תא).
  *              תלויות: S01 (checkSystemMorning) | S02 (checkUserAccess, showGoogleAccessDialog — Auth_Check.gs) |
- *              S03 (runEmailIngestion) | S04 (syncDriveFiles) | S05 (extractMetaData) | S06 (run_MedicalPilot_V2_6_2,
+ *              S03 (runEmailIngestion) | S04 (syncDriveFiles, syncWhatsAppFiles) | S05 (extractMetaData) | S06 (run_MedicalPilot_V2_6_2,
  *              nightlyConvertBatch) | S07 (run_S07_ActiveRow, _processS07Batch) | S08 (showMainSidebar) |
  *              S09 (runS09) | S10 (showS10Sidebar) | S11 (runQAViewMain) | S13 (runS13) | S14 (runS14) |
  *              S15 (runS15Enrich, s15_showValidation) | S16 (showS16Sidebar, _s16_readCatalogBlock) | S17 |
@@ -64,7 +64,7 @@
  *              (+ S12_ARCHIVE_ENABLED, S02_ICON_SCRIPT/LABEL/ROW/TARGETS, SHEET_ICON_ROW/LABEL_ROW/MIN_ROW_HEIGHT/
  *              GROUPS/FILES/CATALOG/LEGACY_SCRIPTS/PLACEMENT, SHEET_STRUCTURE_TRIAL_SHEET,
  *              SHEET_STRUCTURE_TIME_LIMIT_MS, SHEET_STRUCTURE_RESUME_KEY, MULTI_SELECT_COLUMNS)
- * @changes     [v2.20.0] Task #293 (+ #257) — ניהול_מיילים: אייקון "רענן תצוגה", 7 עמודות מקובעות, הערות ריחוף מעודכנות
+ * @changes     [v2.21.1] Task #196 — "רענן תצוגה" גולל לשורה המוצגת הראשונה אחרי סינון
  */
 const VIEW_SHEET_NAME = "ניהול_מיילים";
 const VIEW_TOTAL_COLS = 27;
@@ -74,17 +74,20 @@ const VIEW_TOTAL_COLS = 27;
 // נקרא ע"י runExpandView (הדיספצ'ר) בלבד — קובע איזה מבט/פילטר
 // יופעל כשלוחצים "הרחב" בהתאם למיקום הסמן בזמן הלחיצה.
 // עמודה שלא מופיעה כאן ← ברירת מחדל (_doExpand — ביטול מלא).
+// [Task #196] המספרים תוקנו למיקום האייקונים בפועל — SHEET_ICON_PLACEMENT["ניהול_מיילים"].
+// הזזת אייקון שם מחייבת עדכון גם כאן וגם ב-scrollToCol (VIEW_CONFIG).
 // ══════════════════════════════════════════════════════════════════
 
 const COLUMN_TO_VIEWKEY = {
-  4:  "gmail",
-  6:  "drive",
-  10: "metadata",
-  11: "convert",
-  13: "classify",
-  14: "s08",
-  15: "s09",
-  22: "archive"
+  2:  "whatsapp",
+  3:  "gmail",
+  4:  "drive",
+  5:  "metadata",
+  13: "convert",
+  14: "classify",
+  15: "s08",
+  17: "s09",
+  19: "archive"
 };
 
 // ══════════════════════════════════════════════════════════════════
@@ -299,19 +302,19 @@ const VIEW_CONFIG = {
 
   gmail: {
     label:       "Gmail",
-    scrollToCol: 4,
+    scrollToCol: 3,
     filter:      { col: 3, type: "eq", value: "Gmail" }
   },
 
   whatsapp: {
     label:       "WhatsApp",
-    scrollToCol: 5,
-    filter:      null
+    scrollToCol: 2,
+    filter:      { col: 3, type: "eq", value: "WhatsApp" }
   },
 
   drive: {
     label:       "Drive",
-    scrollToCol: 6,
+    scrollToCol: 4,
     filter:      { col: 3, type: "eq", value: "Drive_Manual" }
   },
 
@@ -327,19 +330,19 @@ const VIEW_CONFIG = {
 
   convert: {
     label:       "S06 מתאם קלט",
-    scrollToCol: 11,
+    scrollToCol: 13,
     filter:      { col: 13, type: "eq", value: "ממתין להמרה ל-TXT" }
   },
 
   classify: {
     label:       "S07 זהות וסיווג",
-    scrollToCol: 13,
+    scrollToCol: 14,
     filter:      { col: 13, type: "eq", value: "הומר ל-TXT" }
   },
 
   s08: {
     label:       "S08 כפולים ותור Claude",
-    scrollToCol: 14,
+    scrollToCol: 15,
     filter:      {
       col:     13,
       type:    "formula",
@@ -349,7 +352,7 @@ const VIEW_CONFIG = {
 
   s09: {
     label:       "S09 חילוץ ליומן",
-    scrollToCol: 15,
+    scrollToCol: 17,
     filter:      { col: 13, type: "eq", value: "מאושר" }
   },
 
@@ -586,9 +589,9 @@ function setupGoogleAccessIcons() {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [v2.8.0] Task 128 — runGmailIcon — עמודה D — S03 Gmail
+// [v2.8.0] Task 128 — runGmailIcon — עמודה C — S03 Gmail
 // switchView הוסרה — _removeActiveFilter תמיד, ללא תלות בסמן.
-// הפעלת פילטר gmail עצמו עברה ל"הרחב" (עמודה D + COLUMN_TO_VIEWKEY)
+// הפעלת פילטר gmail עצמו עברה ל"רענן תצוגה" (עמודה C + COLUMN_TO_VIEWKEY)
 // ══════════════════════════════════════════════════════════════════
 
 function runGmailIcon() {
@@ -606,25 +609,29 @@ function runGmailIcon() {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [v2.8.0] Task 128 — runWhatsAppIcon — עמודה E — S03 WhatsApp (לא פעיל — בפיתוח)
-// switchView הוסרה — _removeActiveFilter תמיד, ללא תלות בסמן
+// [v2.8.0] Task 128 — runWhatsAppIcon — עמודה B — S03 WhatsApp
+// [Task #196] קליטת קבצים חדשים מתיקיית ווטסאפ בדרייב (syncWhatsAppFiles, S04_DriveSync.gs).
+// הפעלת פילטר whatsapp — ב"רענן תצוגה" (עמודה B + COLUMN_TO_VIEWKEY)
 // ══════════════════════════════════════════════════════════════════
 
 function runWhatsAppIcon() {
-  const ui    = SpreadsheetApp.getUi();
-  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIEW_SHEET_NAME);
+  const ui      = SpreadsheetApp.getUi();
+  const sheet   = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(VIEW_SHEET_NAME);
   _removeActiveFilter(sheet);
-  ui.alert(
-    "WhatsApp — בפיתוח",
-    "חיבור WhatsApp טרם הוגדר.\nהפונקציה תחובר בהמשך.",
-    ui.ButtonSet.OK
+  const confirm = ui.alert(
+    "S03 — קליטה מווטסאפ",
+    "האם לסרוק את תיקיית ווטסאפ בדרייב ולקלוט קבצים חדשים?",
+    ui.ButtonSet.YES_NO
   );
+  if (confirm === ui.Button.YES) {
+    syncWhatsAppFiles();
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [v2.8.0] Task 128 — runDriveIcon — עמודה F — S04 Drive
+// [v2.8.0] Task 128 — runDriveIcon — עמודה D — S04 Drive
 // switchView הוסרה — _removeActiveFilter תמיד, ללא תלות בסמן.
-// הפעלת פילטר drive עצמו עברה ל"הרחב" (עמודה F + COLUMN_TO_VIEWKEY)
+// הפעלת פילטר drive עצמו עברה ל"רענן תצוגה" (עמודה D + COLUMN_TO_VIEWKEY)
 // ══════════════════════════════════════════════════════════════════
 
 function runDriveIcon() {
@@ -647,21 +654,36 @@ function runDriveIcon() {
 // switchView מפעילה activate() על שורה 4 (לצורך גלילה לעמודה) —
 // זה דורס את activeRow שהמשתמש עמד עליו. הפונקציה משחזרת אותו.
 // [v2.8.0] נשארת רלוונטית אך ורק דרך runExpandView — המקום היחיד
-// שעדיין קורא switchView (עבור 8 עמודות COLUMN_TO_VIEWKEY).
+// שעדיין קורא switchView (עבור העמודות שב-COLUMN_TO_VIEWKEY).
+// [Task #196] אם הסמן עמד בכותרת, או שהסינון הסתיר את השורה שלו — עוברים לשורה המוצגת הראשונה.
+// בלי זה חלון התצוגה נשאר בתחתית הגליון, והסינון נראה ריק למרות שיש שורות.
 // ══════════════════════════════════════════════════════════════════
 
 function _restoreActiveRowAfterSwitch(sheet, originalRow) {
   const firstRow = SHEET_CONFIG[VIEW_SHEET_NAME].FIRST_DATA_ROW;
-  if (originalRow >= firstRow) {
-    const col = sheet.getActiveCell().getColumn();
+  const lastRow  = sheet.getLastRow();
+  const col      = sheet.getActiveCell().getColumn();
+  SpreadsheetApp.flush();
+
+  if (originalRow >= firstRow && originalRow <= lastRow && !sheet.isRowHiddenByFilter(originalRow)) {
     sheet.getRange(originalRow, col).activate();
+    return;
   }
+
+  for (let row = firstRow; row <= lastRow; row++) {
+    if (!sheet.isRowHiddenByFilter(row)) {
+      sheet.getRange(row, col).activate();
+      return;
+    }
+  }
+
+  SpreadsheetApp.getActiveSpreadsheet().toast("אין כרגע שורות שמתאימות למבט הזה.", "רענן תצוגה");
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [v2.8.0] Task 128 — runS05Icon — עמודה J — S05 לוגו וקריאות
+// [v2.8.0] Task 128 — runS05Icon — עמודה E — S05 לוגו וקריאות
 // switchView הוסרה — _removeActiveFilter תמיד, ללא תלות בסמן.
-// הפעלת פילטר metadata עצמו עברה ל"הרחב" (עמודה J + COLUMN_TO_VIEWKEY)
+// הפעלת פילטר metadata עצמו עברה ל"רענן תצוגה" (עמודה E + COLUMN_TO_VIEWKEY)
 // ══════════════════════════════════════════════════════════════════
 
 function runS05Icon() {
@@ -688,10 +710,10 @@ function runS05Icon() {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [v2.8.0] Task 128 — runS06Icon — עמודה K — S06 מתאם קלט
+// [v2.8.0] Task 128 — runS06Icon — עמודה M — S06 מתאם קלט
 // switchView + originalRow/_restoreActiveRowAfterSwitch (Task 83) הוסרו —
 // אין יותר switchView כאן שדורס activeRow. _removeActiveFilter תמיד.
-// הפעלת פילטר convert עצמו עברה ל"הרחב" (עמודה K + COLUMN_TO_VIEWKEY)
+// הפעלת פילטר convert עצמו עברה ל"רענן תצוגה" (עמודה M + COLUMN_TO_VIEWKEY)
 // ══════════════════════════════════════════════════════════════════
 
 function runS06Icon() {
@@ -727,10 +749,10 @@ function runS06Icon() {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [v2.8.0] Task 128 — runS07Icon — עמודה M — S07 זהות וסיווג
+// [v2.8.0] Task 128 — runS07Icon — עמודה N — S07 זהות וסיווג
 // switchView + originalRow/_restoreActiveRowAfterSwitch (Task 83) הוסרו —
 // אין יותר switchView כאן שדורס activeRow. _removeActiveFilter תמיד.
-// הפעלת פילטר classify עצמו עברה ל"הרחב" (עמודה M + COLUMN_TO_VIEWKEY)
+// הפעלת פילטר classify עצמו עברה ל"רענן תצוגה" (עמודה N + COLUMN_TO_VIEWKEY)
 // ══════════════════════════════════════════════════════════════════
 
 function runS07Icon() {
@@ -767,11 +789,11 @@ function runS07Icon() {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [v2.8.0] Task 128 — runS08ViewIcon — עמודה N — S08 אימות ידני
+// [v2.8.0] Task 128 — runS08ViewIcon — עמודה O — S08 אימות ידני
 // switchView + originalRow/_restoreActiveRowAfterSwitch (Task 83) הוסרו —
 // אין יותר switchView כאן שדורס activeRow. _removeActiveFilter תמיד —
 // פתרון ישיר לחשד השורש של Task 123 ("לא נמצאו נתוני שורה" תחת פילטר ישן).
-// הפעלת פילטר s08 עצמו עברה ל"הרחב" (עמודה N + COLUMN_TO_VIEWKEY)
+// הפעלת פילטר s08 עצמו עברה ל"רענן תצוגה" (עמודה O + COLUMN_TO_VIEWKEY)
 // ══════════════════════════════════════════════════════════════════
 
 function runS08ViewIcon() {
@@ -820,10 +842,10 @@ function runS08ViewIcon() {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// [v2.8.0] Task 128 — runS09ViewIcon — עמודה O — S09 חילוץ אירועים
+// [v2.8.0] Task 128 — runS09ViewIcon — עמודה Q — S09 חילוץ אירועים
 // switchView + originalRow/_restoreActiveRowAfterSwitch (Task 84-fix) הוסרו —
 // אין יותר switchView כאן שדורס activeRow. _removeActiveFilter תמיד.
-// הפעלת פילטר s09 עצמו עברה ל"הרחב" (עמודה O + COLUMN_TO_VIEWKEY)
+// הפעלת פילטר s09 עצמו עברה ל"רענן תצוגה" (עמודה Q + COLUMN_TO_VIEWKEY)
 // ══════════════════════════════════════════════════════════════════
 
 function runS09ViewIcon() {
