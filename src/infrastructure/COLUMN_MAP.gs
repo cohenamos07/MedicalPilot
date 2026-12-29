@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — COLUMN_MAP.gs
- * @version 2.28.2 | @updated 23/12/2026 21:30 | @service COLUMN_MAP
+ * @version 2.28.3 | @updated 29/12/2026 20:55 | @service COLUMN_MAP
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/COLUMN_MAP.gs
  * @description מאגר עמודות מרכזי — Single Source of Truth לכל גיליוני המערכת: SHEET_CONFIG (שורות כותרת,
  *          שורת נתונים ראשונה, קבוצה, עמודות מקובעות), SHEETS_MAP (שם, מספר, אזור, כותבים, קוראים, ערכים
@@ -27,7 +27,7 @@
  *            insertEditorGitLinesColumns, printSheetMap, printColumnDetail,
  *            restoreHeaders, checkWritePermissions, buildSheetFromMap,
  *            buildDevSyncSheet, _promptSheetName, _colToLetter, _letterToCol, _medDate_normalizeDate
- * @changes     [v2.28.2] Task #293 — 7 עמודות מקובעות (A-G) בניהול_מיילים
+ * @changes     [v2.28.3] Task #196 — הערך WhatsApp בעמודה C (Source)
  */
 // ══════════════════════════════════════════════════════════════════
 // תיעוד — מבנה עמודות גליון ניהול_מיילים
@@ -170,8 +170,8 @@ const SHEETS_MAP = {
   "ניהול_מיילים": [
     { col: 1,  name: "File_ID",           zone: "Source Metadata",  writers: ["S03","S04"],                            readers: ["S05","S06"],               values: "מזהה Drive",                                                                           notes: "מזהה ייחודי של הקובץ ב-Drive" },
     { col: 2,  name: "Capture_Date",      zone: "Source Metadata",  writers: ["S03","S04"],                            readers: [],                          values: "תאריך",                                                                                notes: "תאריך כניסה למערכת" },
-    { col: 3,  name: "Source",            zone: "Source Metadata",  writers: ["S03","S04"],                            readers: ["S05"],                     values: "Gmail|Drive_Manual",                                                                   notes: "מקור הרשומה" },
-    { col: 4,  name: "Source_Reference",  zone: "Source Metadata",  writers: ["S03","S04"],                            readers: [],                          values: "מזהה חופשי",                                                                           notes: "מזהה מייל (Gmail) / מזהה תיקייה (Drive)" },
+    { col: 3,  name: "Source",            zone: "Source Metadata",  writers: ["S03","S04"],                            readers: ["S05"],                     values: "Gmail|Drive_Manual|WhatsApp",                                                          notes: "מקור הרשומה" },
+    { col: 4,  name: "Source_Reference",  zone: "Source Metadata",  writers: ["S03","S04"],                            readers: [],                          values: "מזהה חופשי",                                                                           notes: "מזהה מייל (Gmail) / N/A (Drive, WhatsApp)" },
     { col: 5,  name: "Source_Title",      zone: "Source Metadata",  writers: ["S03","S04"],                            readers: [],                          values: "טקסט חופשי",                                                                           notes: "נושא מייל / שם קובץ" },
     { col: 6,  name: "Source_Author",     zone: "Source Metadata",  writers: ["S03","S04"],                            readers: [],                          values: "טקסט חופשי",                                                                           notes: "שולח מייל / עמוס ידני" },
     { col: 7,  name: "Source_Date",       zone: "Source Metadata",  writers: ["S03","S04"],                            readers: [],                          values: "תאריך",                                                                                notes: "תאריך מייל / תאריך עדכון קובץ" },
@@ -203,7 +203,7 @@ const SHEETS_MAP = {
   "ניהול_מיילים_ארכיון": [
     { col: 1,  name: "File_ID",           zone: "Source Metadata",  writers: ["S12"], readers: [], values: "מזהה Drive",                                                                           notes: "זהה ל-ניהול_מיילים — מזהה ייחודי של הקובץ ב-Drive (נשמר, moveTo לא משנה ID)" },
     { col: 2,  name: "Capture_Date",      zone: "Source Metadata",  writers: ["S12"], readers: [], values: "תאריך",                                                                                notes: "זהה ל-ניהול_מיילים — תאריך כניסה מקורי למערכת" },
-    { col: 3,  name: "Source",            zone: "Source Metadata",  writers: ["S12"], readers: [], values: "Gmail|Drive_Manual",                                                                   notes: "זהה ל-ניהול_מיילים — מקור הרשומה המקורי" },
+    { col: 3,  name: "Source",            zone: "Source Metadata",  writers: ["S12"], readers: [], values: "Gmail|Drive_Manual|WhatsApp",                                                          notes: "זהה ל-ניהול_מיילים — מקור הרשומה המקורי" },
     { col: 4,  name: "Source_Reference",  zone: "Source Metadata",  writers: ["S12"], readers: [], values: "מזהה חופשי",                                                                           notes: "זהה ל-ניהול_מיילים" },
     { col: 5,  name: "Source_Title",      zone: "Source Metadata",  writers: ["S12"], readers: [], values: "טקסט חופשי",                                                                           notes: "זהה ל-ניהול_מיילים" },
     { col: 6,  name: "Source_Author",     zone: "Source Metadata",  writers: ["S12"], readers: [], values: "טקסט חופשי",                                                                           notes: "זהה ל-ניהול_מיילים" },
