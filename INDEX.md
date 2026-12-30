@@ -1,5 +1,5 @@
 # MedicalPilot — INDEX
-תאריך עדכון: 30/12/2026 19:36
+תאריך עדכון: 30/12/2026 19:47
 
 ## קבצים src/infrastructure
 - [App_BodyModels.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/App_BodyModels.gs)
@@ -10,13 +10,8 @@
 - [EditorToGitHub.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/EditorToGitHub.gs)
 - [GitHubSync.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/GitHubSync.gs)
 - [GitToEditor.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/GitToEditor.gs)
-- [LAB_Infographic.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/LAB_Infographic.gs)
 - [Main.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/Main.gs)
 - [Menu_LAB.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/Menu_LAB.gs)
-- [Menu_PROD.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/Menu_PROD.gs)
-- [Menu_PROD_DL.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/Menu_PROD_DL.gs)
-- [Mod_Brain_OCR.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/Mod_Brain_OCR.gs)
-- [Mod_Brain_OCR_DL.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/Mod_Brain_OCR_DL.gs)
 - [Mod_Ingestion.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/Mod_Ingestion.gs)
 - [NetworkDiagnostics.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/NetworkDiagnostics.gs)
 - [QA_Tests.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/QA_Tests.gs)
@@ -39,10 +34,6 @@
 - [S16_Sidebar.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/S16_Sidebar.gs)
 - [S16_ValidateMedicalStatus.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/S16_ValidateMedicalStatus.gs)
 - [S17_InfographicApp.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/S17_InfographicApp.gs)
-- [S_Scheduler.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/S_Scheduler.gs)
-- [S_Scheduler_DL.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/S_Scheduler_DL.gs)
-- [Service_Folders.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/Service_Folders.gs)
-- [Service_Folders_DL.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/Service_Folders_DL.gs)
 - [System_Doc_Builder.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/System_Doc_Builder.gs)
 - [System_HealthCheck.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/System_HealthCheck.gs)
 - [System_Logger.gs](https://cdn.jsdelivr.net/gh/cohenamos07/MedicalPilot@main/src/infrastructure/System_Logger.gs)
