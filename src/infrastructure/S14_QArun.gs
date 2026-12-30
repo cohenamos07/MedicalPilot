@@ -1,35 +1,29 @@
 /**
  * MedicalPilot — S14_QArun.gs
- * @version 1.0.0 | @updated 21/08/2026 13:06 | @service S14
+ * @version 1.1.0 | @updated 30/12/2026 20:17 | @service S14
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S14_QArun.gs
  * @description שירות QA/כפילויות על יומן_אירועים_רפואי — Union-Find מותאם מ-S11
- *              (_qa_computeDuplicateGroups, Task 165), עם ניקוד השוואת שדות
- *              ייעודי. לא מוחק שורות — רק מסמן (Duplicate_Flag/Duplicate_Target_Ref,
+ *              (_qa_computeDuplicateGroups, Task 165), עם השוואת שדות
+ *              ייעודית: Event_Date זהה ו-Summary תואם הם תנאי חובה, ובנוסף לפחות אחד
+ *              מהשדות Medical_System / Issuer / Routing_Category זהה.
+ *              לא מוחק שורות — רק מסמן (Duplicate_Flag/Duplicate_Target_Ref,
  *              עמודות J/K). מופעל ע"י runS14ViewIconEvents (ViewEngine.gs),
  *              אייקון "[ S14 QA ]" עמודה D.
  * @impacts     כותב לעמודות J (10, Duplicate_Flag) ו-K (11, Duplicate_Target_Ref)
  *              ביומן_אירועים_רפואי בלבד. כתיבה מרוכזת (setValues על טור שלם) —
  *              לא כתיבת-תא בודדת. לא קורא/כותב ל-Drive/TXT — כל הנתונים כבר
- *              בעמודות הגליון (A-I).
+ *              בעמודות הגליון (A-I). ההפניה ב-K היא מספר שורה: "רענן שורות" (ViewEngine.gs)
+ *              מעדכן אותה אחרי מיון; אחרי מחיקת שורות מהיומן — להריץ את S14 שוב.
  * @callers     runS14ViewIconEvents (ViewEngine.gs) — אייקון "[ S14 QA ]"
  * @functions   runS14, _s14_computeDuplicateGroups, _s14_isDuplicatePair
- * @changes     [v1.0.0] Task #187 — גרסה ראשונה. נכתב, נבדק ותוקן פעמיים אחרי
- *              QA בנתונים חיים: (1) ניקוד שטוח מקורי (5 שדות, סף 3/5) גרם
- *              ל-false-positive מסיבי (45/52 שורות אמיתיות) — Event_Date/
- *              Medical_System/Issuer הם בפועל "זהות הביקור", חוזרים על עצמם
- *              בין כל אירועי אותו מסמך. הוחלף ב-_s14_isDuplicatePair: התאמת
- *              Summary היא תנאי חובה, בשילוב 2+ משדות מטא נוספים. (2) כתיבה
- *              שורה-שורה (עד ~90 קריאות setValue) גרמה לריצה ארוכה — הוחלפה
- *              בכתיבה מרוכזת (2 קריאות setValues). אומת מלא בנתונים חיים:
- *              0 false-positive על 52 שורות אמיתיות, זיהוי+ניקוי נכונים על
- *              זוג כפול מלאכותי.
+ * @changes     [v1.1.0] Task #234 — תאריך אירוע זהה הוא תנאי חובה לכפילות
  */
 
 // ══════════════════════════════════════════════════════════════════
 // [Task #187] קבועים — S14 QA/כפילויות על יומן_אירועים_רפואי
 // ══════════════════════════════════════════════════════════════════
 const S14_DATA_START     = SHEET_CONFIG["יומן_אירועים_רפואי"].FIRST_DATA_ROW; // 5
-const S14_SCORE_THRESHOLD = 2; // [תיקון אחרי QA] מס' שדות מטא (מתוך 4) הנדרשים כתמיכה, בנוסף להתאמת Summary החובה
+const S14_SCORE_THRESHOLD = 1; // [Task #234] מס' שדות מטא (מתוך 3) הנדרשים כתמיכה, בנוסף לתאריך ול-Summary שהם חובה
 const S14_SUMMARY_LENGTH_RATIO_MIN = 0.5; // יחס אורך מינימלי בין שני Summary להכלה — מונע התאמת-שווא על ביטוי קצר גנרי
 
 // ══════════════════════════════════════════════════════════════════
@@ -162,7 +156,9 @@ function _s14_computeDuplicateGroups(allData) {
 // כך שניקוד שטוח סימן false-positive מסיבי (45 מתוך 52 שורות אמיתיות
 // בבדיקה) על אירועים שונים לגמרי מאותו ביקור. כעת: התאמת Summary
 // היא תנאי חובה (השדה היחיד שבאמת מבדיל בין אירועים שונים), בשילוב
-// עם לפחות S14_SCORE_THRESHOLD מתוך 4 שדות מטא-דאטה נוספים תואמים.
+// עם לפחות S14_SCORE_THRESHOLD שדות מטא-דאטה נוספים תואמים.
+// [Task #234] גם Event_Date הוא תנאי חובה: אותו טקסט בתאריך אחר הוא אירוע נפרד
+// (חיסון שנתי, מדידה חוזרת, "ללא שינוי" בבדיקת מעקב). שורה בלי תאריך לא מסומנת.
 // ══════════════════════════════════════════════════════════════════
 function _s14_isDuplicatePair(rowA, rowB) {
   const sumA = (rowA[4] || "").toString().trim().toLowerCase(); // E=Summary
@@ -175,11 +171,12 @@ function _s14_isDuplicatePair(rowA, rowB) {
   const summaryMatch  = lengthRatioOk && (sumA === sumB || sumA.indexOf(sumB) !== -1 || sumB.indexOf(sumA) !== -1);
   if (!summaryMatch) return false;
 
-  let metaScore = 0;
+  // התאריך נבדק רק אחרי התאמת הטקסט — המרת תאריך לכל זוג שורות הייתה מאטה מאוד את הריצה
+  const dateA = _medDate_normalizeDate(rowA[0]); // A=Event_Date — הערך המקורי (תאריך או טקסט)
+  const dateB = _medDate_normalizeDate(rowB[0]);
+  if (!dateA || !dateB || dateA !== dateB) return false;
 
-  const dateA = _medDate_normalizeDate((rowA[0] || "").toString().trim()); // A=Event_Date
-  const dateB = _medDate_normalizeDate((rowB[0] || "").toString().trim());
-  if (dateA && dateB && dateA === dateB) metaScore++;
+  let metaScore = 0;
 
   const sysA = (rowA[2] || "").toString().trim().toLowerCase(); // C=Medical_System
   const sysB = (rowB[2] || "").toString().trim().toLowerCase();
