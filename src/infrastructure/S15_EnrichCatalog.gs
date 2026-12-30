@@ -1,6 +1,6 @@
 /**
  * @file        S15_EnrichCatalog.gs
- * @version     1.11.0 | @updated 27/12/2026 21:39 | @service S15
+ * @version     1.12.0 | @updated 30/12/2026 21:10 | @service S15
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S15_EnrichCatalog.gs
  * @description שירות העשרת קטלוגים ואימותם — מנוע כללי לפי תחום (S15_DOMAINS), תחום עם handler מקבל
  *              פרומפט ופענוח משלו (_s15_getHandler). לכל גליון יעד: סורק שורות שעמודת הסטטוס שלהן ריקה,
@@ -26,6 +26,8 @@
  *              בדיקות_דם — העשרה: קורא B-D, N, P, כותב K-M ו-S; אימות: כותב K-M ו-O-S.
  *              בדיקות_גנטיות — העשרה: קורא B-E ו-M, כותב I-K ו-Q; אימות: כותב I-K, Q, ו-M רק אם שונה.
  *              שורה שעמודת הסטטוס שלה לא ריקה — לא מעובדת שוב בהעשרה.
+ *              ניהול_מיילים — העשרה: עמודה Z (תעודת הזהות), שדה s15 בלבד — צריכת הטוקנים של המסמך לפי תחום;
+ *              קריאה אחת לכמה מסמכים מתחלקת לפי מספר השורות של כל מסמך. לחיצה על "הצע" ב-S16 — ביומן ההרצות בלבד.
  *              מיפוי_קודים — קריאה: BA-BF, BX-CB, J-N (התמחויות, S15_SPECIALTY_FIRST_COL), BG-BL, BS-BW
  *              (S15_LAB_PANEL_FIRST_COL), BM-BR, CC-CH (S15_GEN_GENE_FIRST_COL); כתיבה באישור בלבד: שורה חדשה
  *              או עדכון Raw_Value ב-BA-BF, BG-BL, BM-BR, CC-CH. הקוד מאתר את הבלוקים לפי מספרי עמודה קבועים.
@@ -43,7 +45,7 @@
  *              _s15_findInCatalog | _s15_collectPendingRows | _s15_buildPrompt |
  *              _s15_medCallBatches | _s15_medIngredientKey | _s15_medFindByIngredient |
  *              _s15_medResolveCode | _s15_medParseDose | _s15_medWeekly | _s15_medRowValues |
- *              _s15_callGemini | _s15_cleanCode | _s15_cleanNumber |
+ *              _s15_callGemini | _s15_splitUsage | _s15_saveUsage | _s15_cleanCode | _s15_cleanNumber |
  *              _s15_savePendingCatalog | _s15_getPendingCatalog |
  *              s15_showValidation | _s15_buildValidationPayload |
  *              _s15_suggestTreatmentType | s15_loadRowByNumber | s15_approve |
@@ -62,7 +64,7 @@
  *              _s15_genBuildValidationPayload | s15_genLoadRowByNumber |
  *              _s15_genWriteTraitCatalog | _s15_genWriteGene | _s15_genCleanupPending |
  *              s15_genApprove
- * @changes     [v1.11.0] Task #293 — תרופות: חומר פעיל, ריכוז, תדירות שבועית, מנות
+ * @changes     [v1.12.0] Task #222 — רישום צריכת הטוקנים לפי מסמך
  */
 
 // ══════════════════════════════════════════════════════════════════
@@ -84,10 +86,12 @@ const S15_MED_BATCH_SIZE       = 40; // [Task #293] תרופות בקריאת Ge
 // מספרי עמודות: 1 = A.
 // ══════════════════════════════════════════════════════════════════
 
+// fileIdCol — עמודת File_ID בגליון היעד, לרישום צריכת הטוקנים לפי מסמך ([Task #222])
 const S15_DOMAINS = {
   "תרופות_קבועות": {
     label:            "תרופות",
     nameCol:          1,   // A = Drug_Name
+    fileIdCol:        11, // K = File_ID
     contextCols:      { activeIngredient: 2, dosage: 3, frequency: 4, reason: 5 }, // B-E
     firstTargetCol:   13,  // M = ATC_Code
     statusCol:        18,  // R = Enrich_Status
@@ -100,6 +104,7 @@ const S15_DOMAINS = {
   "הנחיות_רפואיות_ומשימות": {
     label:            "הנחיות",
     nameCol:          3,   // C = Task_Description
+    fileIdCol:        8,  // H = File_ID
     contextCols:      { issuer: 2, taskType: 4, dueDate: 5, medicalSystem: 9 }, // B, D, E, I
     firstTargetCol:   10,  // J = Instruction_Code
     statusCol:        13,  // M = Enrich_Status
@@ -114,6 +119,7 @@ const S15_DOMAINS = {
   "בדיקות_דם": {
     label:            "מעבדה ומדדים",
     nameCol:          2,   // B = Test_Name
+    fileIdCol:        9,  // I = File_ID
     contextCols:      { category: 3, value: 4, specimen: 14, unit: 16 }, // C, D, N, P
     firstTargetCol:   11,  // K = Medical_System (K-M: Medical_System | LOINC_Code | Panel_Code)
     statusCol:        19,  // S = Enrich_Status
@@ -129,6 +135,7 @@ const S15_DOMAINS = {
   "בדיקות_גנטיות": {
     label:            "גנטיקה",
     nameCol:          4,   // D = Finding (שם התכונה)
+    fileIdCol:        8,  // H = File_ID
     contextCols:      { panelName: 2, geneVariant: 3, significance: 5, geneSymbol: 13 }, // B, C, E, M
     firstTargetCol:   9,   // I = Medical_System (I-K: Medical_System | Trait_Code | Panel_Code)
     statusCol:        17,  // Q = Enrich_Status
@@ -183,7 +190,16 @@ function runS15Enrich() {
       });
     }
 
-    const results = handler ? (_s15_callGemini(prompt) || {}).results : _s15_medCallBatches(domain, pending);
+    // [Task #222] צריכת הטוקנים נרשמת גם כשהתשובה נפסלה — הקריאה כבר נעשתה
+    const usageByFile = {};
+    let results;
+    if (handler) {
+      results = (_s15_callGemini(prompt) || {}).results;
+      _s15_splitUsage(usageByFile, pending);
+    } else {
+      results = _s15_medCallBatches(domain, pending, usageByFile);
+    }
+    _s15_saveUsage(ss, domain, usageByFile);
 
     if (!results || results.length === 0) {
       ui.alert("❌ ההעשרה נכשלה — לא התקבלה תשובה תקינה מ-Gemini. בדוק Logger לפירוט.");
@@ -388,7 +404,7 @@ function _s15_collectPendingRows(sheet, domain) {
     Object.keys(domain.contextCols).forEach(function(k) {
       ctx[k] = String(r[domain.contextCols[k] - 1] || "").trim();
     });
-    pending.push({ row: firstDataRow + i, name: name, ctx: ctx });
+    pending.push({ row: firstDataRow + i, name: name, ctx: ctx, fileId: String(r[domain.fileIdCol - 1] || "").trim() });
   });
   return pending;
 }
@@ -448,11 +464,12 @@ function _s15_buildPrompt(domain, pending) {
 // [Task #293] תרופות — קריאות Gemini במנות. מנה שנכשלה: השורות שלה נשארות ממתינות
 // ══════════════════════════════════════════════════════════════════
 
-function _s15_medCallBatches(domain, pending) {
+function _s15_medCallBatches(domain, pending, usageByFile) {
   const results = [];
   for (let start = 0; start < pending.length; start += S15_MED_BATCH_SIZE) {
     const chunk    = pending.slice(start, start + S15_MED_BATCH_SIZE);
     const response = _s15_callGemini(_s15_buildPrompt(domain, chunk));
+    _s15_splitUsage(usageByFile, chunk);   // [Task #222]
     if (!response || !Array.isArray(response.results)) {
       Logger.log("[S15] מנת תרופות נכשלה — שורות " + chunk[0].row + "-" + chunk[chunk.length - 1].row + " נשארו ממתינות");
       continue;
@@ -584,8 +601,12 @@ function _s15_medRowValues(item, result) {
 // קריאת Gemini — טיפול שגיאות זהה ל-_s13_callGemini (HTTP/finishReason/JSON)
 // ══════════════════════════════════════════════════════════════════
 
+let _s15_lastUsage = { tokensIn: 0, tokensOut: 0, tokensThink: 0, seconds: 0 };   // [Task #222] הקריאה האחרונה בלבד
+
 function _s15_callGemini(prompt) {
   let raw = null;
+  const t0 = Date.now();
+  _s15_lastUsage = { tokensIn: 0, tokensOut: 0, tokensThink: 0, seconds: 0 };
   try {
     const apiKey = PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY");
     const url    = "https://generativelanguage.googleapis.com/v1beta/models/" +
@@ -617,6 +638,14 @@ function _s15_callGemini(prompt) {
     }
 
     const json      = JSON.parse(bodyText);
+    const usage     = json.usageMetadata || {};
+    _s15_lastUsage  = {
+      tokensIn:    usage.promptTokenCount     || 0,
+      tokensOut:   usage.candidatesTokenCount || 0,
+      tokensThink: usage.thoughtsTokenCount   || 0,
+      seconds:     Math.round((Date.now() - t0) / 100) / 10
+    };
+    Logger.log("[S15] טוקנים | " + JSON.stringify(_s15_lastUsage));
     const candidate = json.candidates && json.candidates[0];
 
     if (!candidate) {
@@ -652,6 +681,66 @@ function _s15_callGemini(prompt) {
     Logger.log("[S15] שגיאת Gemini: " + e.message +
       (raw ? " | raw (1000 תווים ראשונים): " + raw.substring(0, 1000) : ""));
     return null;
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #222] צריכת טוקנים לפי מסמך — הקריאה האחרונה (_s15_lastUsage) מתחלקת בין המסמכים שבה לפי
+// מספר השורות. העיגול מצטבר, ולכן סכום החלקים שווה בדיוק לצריכה בפועל.
+// ══════════════════════════════════════════════════════════════════
+
+function _s15_splitUsage(usageByFile, items) {
+  if (!items.length || !_s15_lastUsage.tokensIn) return;
+  const rowsOf = {};
+  items.forEach(function(item) { rowsOf[item.fileId] = (rowsOf[item.fileId] || 0) + 1; });
+  let before = 0;
+  Object.keys(rowsOf).forEach(function(fileId) {
+    const after = before + rowsOf[fileId];
+    const sum   = usageByFile[fileId] ||
+                  (usageByFile[fileId] = { calls: 0, rows: 0, tokensIn: 0, tokensOut: 0, tokensThink: 0, seconds: 0 });
+    const share = function(total, unit) {   // unit — דיוק העיגול: 1 לטוקנים, 10 לעשיריות שנייה
+      const at = function(rows) { return Math.round(total * unit * rows / items.length); };
+      return at(after) - at(before);
+    };
+    sum.calls++;
+    sum.rows        += rowsOf[fileId];
+    sum.tokensIn    += share(_s15_lastUsage.tokensIn, 1);
+    sum.tokensOut   += share(_s15_lastUsage.tokensOut, 1);
+    sum.tokensThink += share(_s15_lastUsage.tokensThink, 1);
+    sum.seconds      = Math.round(sum.seconds * 10 + share(_s15_lastUsage.seconds, 10)) / 10;
+    before = after;
+  });
+}
+
+// רישום בתעודת הזהות של המסמך (ניהול_מיילים, עמודה Z, שדה s15 ← תחום), ליד gate / extract / s13. הרצה נוספת
+// על אותו מסמך ותחום מצטברת. בלי תעודת זהות — ביומן ההרצות בלבד. כשל ברישום לא עוצר את ההעשרה.
+function _s15_saveUsage(ss, domain, usageByFile) {
+  try {
+    if (Object.keys(usageByFile).length === 0) return;
+    Logger.log("[S15] טוקנים לפי מסמך | " + domain.label + " | " + JSON.stringify(usageByFile));
+    const sheet = ss.getSheetByName("ניהול_מיילים");
+    const first = SHEET_CONFIG["ניהול_מיילים"].FIRST_DATA_ROW;
+    const ids   = sheet.getRange(first, 1, sheet.getLastRow() - first + 1, 1).getValues();
+    ids.forEach(function(r, i) {
+      const usage = usageByFile[String(r[0] || "").trim()];
+      if (!usage || !String(r[0] || "").trim()) return;
+      try {
+        const cell = sheet.getRange(first + i, 26); // Z = תעודת זהות
+        const raw  = String(cell.getValue() || "").trim();
+        if (!raw) return;
+        const identity = JSON.parse(raw);
+        identity.s15   = identity.s15 || {};
+        const prev     = identity.s15[domain.label] || {};
+        const total    = {};
+        Object.keys(usage).forEach(function(k) { total[k] = Math.round(((prev[k] || 0) + usage[k]) * 10) / 10; });
+        identity.s15[domain.label] = total;
+        cell.setValue(JSON.stringify(identity));
+      } catch (e) {
+        Logger.log("[S15] ⚠️ רישום הטוקנים נכשל בשורה " + (first + i) + ": " + e.message);
+      }
+    });
+  } catch (e) {
+    Logger.log("[S15] ⚠️ רישום הטוקנים נכשל: " + e.message);
   }
 }
 
