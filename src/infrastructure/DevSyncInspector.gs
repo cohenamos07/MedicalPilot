@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — DevSyncInspector.gs
- * @version 3.7 | @updated 28/12/2026 22:10 | @service DEV_SYNC
+ * @version 3.9 | @updated 30/12/2026 19:52 | @service DEV_SYNC
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/DevSyncInspector.gs
  * @description מנוע סנכרון ודיווח בין עורך GAS לגיטהאב — 15 עמודות + אזור מרחבי, לכמה פרויקטי Apps Script
  *          (DEV_SYNC_PROJECTS: הפרויקט הראשי ← src/infrastructure, פרויקט הצפייה ← src/viewer).
@@ -11,19 +11,26 @@
  *          הפרויקט של כל שורה נגזר מתיקיית הגיט בעמודה M (devSync_scriptIdByPath); פרויקט נוסף = שורה
  *          נוספת ב-DEV_SYNC_PROJECTS. שם קובץ זהה ביותר מפרויקט אחד — מוצג פעם אחת ומדווח בהתראת הסריקה.
  *          קובץ שעוד לא בגיט — נתיב בתיקיית הפרויקט שלו, עם סיומת .html לקובץ HTML. INDEX.md — סעיף לכל תיקייה.
+ *          קובץ שקיים בגיט ולא בעורך — סטטוס "🗑 נמחק מהעורך": "סנכרן מהעורך > לגיט" מוחק אותו מהגיט (קובץ אחד,
+ *          אחרי אישור ובדיקה חוזרת מול העורך החי), ו"סנכרן מהגיט > לעורך" חסום עבורו.
+ *          הדוח מוריד מהגיט רק קבצים שטביעת האצבע שלהם (sha) שונה מהקובץ בעורך; הורדה שנכשלה פעמיים —
+ *          סטטוס "⚠ לא נקרא מהגיט", ושני כיווני הסנכרון חסומים עבורה. הפעלה כפולה של הדוח נחסמת (LockService).
+ *          כשל בקריאת העורך או הגיט — הדוח נעצר לפני ניקוי הגליון, ושום קובץ לא נמחק.
  *         ViewEngine אחראי לשורות 1-3, עמודות A-O בשורה 4, רוחב עמודות והקפאות.
  *          תלויות: GITHUB_PAT ב-Script Properties, Apps Script API (קריאה מכל פרויקט ברשימה), GitHub Contents API,
  *          EditorToGitHub.gs (syncEditorFileToGitHub), GitToEditor.gs (syncFileFromGitToEditor).
  * @callers Menu_LAB.gs (devSync_RunScanButton), ViewEngine.gs (איקון סנכרון)
- * @functions devSync_RunScanButton, devSync_countLines, devSync_extractFunctions,
- *            devSync_NavigateToImpacts, devSync_SyncToGit, devSync_SyncToEditor, devSync_scriptIdByPath,
+ * @functions devSync_RunScanButton, devSync_runScan, devSync_gitBlobSha,
+ *            devSync_fetchGitFiles, devSync_gitContentRequest, devSync_decodeGitContent, devSync_countLines, devSync_extractFunctions,
+ *            devSync_NavigateToImpacts, devSync_SyncToGit, devSync_SyncToEditor, devSync_DeleteFromGit,
+ *            devSync_findInEditors, devSync_deleteGitFile, devSync_scriptIdByPath,
  *            devSync_ApplyConditionalFormatting, devSync_buildSpatialArea,
  *            devSync_calcStatus, devSync_calcNotes, devSync_generateAndPushIndex,
  *            devSync_purgeJsDelivr, devSync_pushRawToGitHub, devSync_getEditorFilesMap,
  *            devSync_getGitFilesMap, devSync_fetchGitFileContent, devSync_extractVersionLine,
  *           devSync_extractImpactsText, devSync_parseVersionParts, devSync_extractDate,
  *             devSync_OpenSheet, onSelectionChange, devSync_BackupCodeToRow70Dynamic
- * @changes [v3.7] Task #305 — תיקון הגדרת החיתוך בתאי גיבוי הקוד
+ * @changes [v3.9] Task #238 — דוח מהיר (הורדת קבצים שהשתנו בלבד), סטטוס "לא נקרא" ומניעת הפעלה כפולה
  */
 // ════════════════════════════════════════════════════════════════════
 // קבועי מערכת
@@ -48,6 +55,14 @@ const DEV_SYNC_COLOR_HEADER_TXT    = "#FFFFFF";
 const DEV_SYNC_COLOR_GREEN         = "#B7E1CD";
 const DEV_SYNC_COLOR_YELLOW        = "#FCE8B2";
 const DEV_SYNC_COLOR_RED           = "#F4CCCC";
+const DEV_SYNC_COLOR_GRAY          = "#D9D9D9";
+
+// [Task #238] סטטוסים של קובץ שנמחק מהעורך
+const DEV_SYNC_STATUS_DELETED      = "🗑 נמחק מהעורך";
+const DEV_SYNC_STATUS_GIT_DELETED  = "נמחק מהגיט";
+const DEV_SYNC_STATUS_UNREAD       = "⚠ לא נקרא מהגיט";
+const DEV_SYNC_COLOR_ORANGE        = "#F9CB9C";
+const DEV_SYNC_RETRY_BUDGET_MS     = 120000;   // אחרי שתי דקות של הורדות — בלי ניסיון חוזר, כדי לא להגיע למגבלת 6 הדקות
 
 // מבנה שורות ועמודות
 const DEV_SYNC_HEADER_ROW          = 4;
@@ -76,6 +91,53 @@ function devSync_RunScanButton() {
   const sheet = ss.getSheetByName(DEV_SYNC_SHEET_NAME);
   if (!sheet) { SpreadsheetApp.getUi().alert("גיליון לא נמצא."); return; }
 
+  // [Task #238] מניעת שני דוחות במקביל. הנעילה משתחררת לפני חלון הסיכום, וגם לבד אם ההרצה נעצרה
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(500)) {
+    SpreadsheetApp.getUi().alert("⏳ דוח כבר רץ. יש להמתין לחלון הסיכום שלו.");
+    return;
+  }
+  let message = "";
+  try {
+    message = devSync_runScan(sheet);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+  SpreadsheetApp.getUi().alert(message);
+}
+
+// גוף הדוח — מחזיר את נוסח חלון הסיכום
+function devSync_runScan(sheet) {
+  // [Task #302] סריקת כל הפרויקטים ב-DEV_SYNC_PROJECTS — כל קובץ עורך זוכר את תיקיית הגיט
+  // של הפרויקט שלו; שם קובץ שמופיע ביותר מפרויקט אחד — נרשם פעם אחת ומדווח בהתראה
+  const editorMap  = {};
+  const gitMap     = {};
+  const duplicates = [];
+  const failed     = [];   // [Task #238] קריאות שנכשלו — הדוח נעצר לפני שינוי כלשהו בגליון
+  DEV_SYNC_PROJECTS.forEach(function(project) {
+    const projEditorMap = devSync_getEditorFilesMap(project.scriptId);
+    const projGitMap    = devSync_getGitFilesMap(project.gitFolder, projEditorMap);
+    if (!projEditorMap || Object.keys(projEditorMap).length === 0) failed.push("עורך — פרויקט " + project.label);
+    if (!projGitMap) failed.push("גיט — " + project.gitFolder);
+    if (!projEditorMap || !projGitMap) return;
+    Object.keys(projEditorMap).forEach(function(name) {
+      if (editorMap[name]) { if (duplicates.indexOf(name) === -1) duplicates.push(name); return; }
+      projEditorMap[name].gitFolder = project.gitFolder;
+      editorMap[name] = projEditorMap[name];
+    });
+    Object.keys(projGitMap).forEach(function(name) {
+      if (gitMap[name]) { if (duplicates.indexOf(name) === -1) duplicates.push(name); return; }
+      gitMap[name] = projGitMap[name];
+    });
+  });
+
+  // [Task #238] בלי העצירה הזו, כשל בקריאת העורך היה מציג את כל הקבצים כ"נמחק מהעורך"
+  if (failed.length > 0) {
+    return "❌ הדוח נעצר — הקריאה נכשלה:\n" + failed.join("\n") +
+      "\n\nהגליון לא שונה. יש לנסות שוב, ואם זה חוזר — לבדוק הרשאות (אייקון S02).";
+  }
+
   // מחיקת שורות 5+ בלבד
   const lastRow = sheet.getLastRow();
   if (lastRow >= DEV_SYNC_DATA_START_ROW) {
@@ -94,25 +156,6 @@ function devSync_RunScanButton() {
     ).clearContent().clearFormat();
   }
 
-  // [Task #302] סריקת כל הפרויקטים ב-DEV_SYNC_PROJECTS — כל קובץ עורך זוכר את תיקיית הגיט
-  // של הפרויקט שלו; שם קובץ שמופיע ביותר מפרויקט אחד — נרשם פעם אחת ומדווח בהתראה
-  const editorMap  = {};
-  const gitMap     = {};
-  const duplicates = [];
-  DEV_SYNC_PROJECTS.forEach(function(project) {
-    const projEditorMap = devSync_getEditorFilesMap(project.scriptId);
-    Object.keys(projEditorMap).forEach(function(name) {
-      if (editorMap[name]) { if (duplicates.indexOf(name) === -1) duplicates.push(name); return; }
-      projEditorMap[name].gitFolder = project.gitFolder;
-      editorMap[name] = projEditorMap[name];
-    });
-    const projGitMap = devSync_getGitFilesMap(project.gitFolder);
-    Object.keys(projGitMap).forEach(function(name) {
-      if (gitMap[name]) { if (duplicates.indexOf(name) === -1) duplicates.push(name); return; }
-      gitMap[name] = projGitMap[name];
-    });
-  });
-
   const allNames = Array.from(new Set([
     ...Object.keys(editorMap),
     ...Object.keys(gitMap)
@@ -127,7 +170,8 @@ function devSync_RunScanButton() {
   }
 
   // בניית שורות נתונים
-  const rows = [];
+  const rows   = [];
+  const unread = [];
   allNames.forEach(function(name) {
     if (DEV_SYNC_EXCLUDED.indexOf(name) !== -1) return;
 
@@ -138,8 +182,13 @@ function devSync_RunScanButton() {
     const partsEditor       = devSync_parseVersionParts(versionLineEditor);
     const partsGit          = devSync_parseVersionParts(versionLineGit);
     const editorLines       = editorInfo ? devSync_countLines(editorInfo.source) : "";
-    const gitLines          = gitInfo    ? devSync_countLines(gitInfo.source)    : "";
-    const status            = devSync_calcStatus(!!editorInfo, !!gitInfo, versionLineEditor, versionLineGit);
+    // [Task #238] קובץ שלא נקרא מהגיט — בלי מספר שורות (ולא 0); קובץ זהה לפי טביעת אצבע — "תואם"
+    const gitUnread         = !!(gitInfo && gitInfo.unread);
+    const gitLines          = (gitInfo && !gitUnread) ? devSync_countLines(gitInfo.source) : "";
+    let   status            = devSync_calcStatus(!!editorInfo, !!gitInfo, versionLineEditor, versionLineGit);
+    if (editorInfo && gitUnread)                  status = DEV_SYNC_STATUS_UNREAD;
+    if (editorInfo && gitInfo && gitInfo.sameSha) status = "תואם";
+    if (gitUnread) unread.push(name);
     const notes             = devSync_calcNotes(!!editorInfo, !!gitInfo);
     // [Task #302] קובץ שעוד לא בגיט — תיקיית הפרויקט שלו, וסיומת .html לקובץ HTML
     const gitPath           = gitInfo ? gitInfo.path :
@@ -183,13 +232,16 @@ function devSync_RunScanButton() {
   const indexOk = devSync_generateAndPushIndex(gitMap);
   const purgeOk = indexOk ? devSync_purgeJsDelivr() : false;
 
-  SpreadsheetApp.getUi().alert(
+  return (
     "סנכרון הושלם — " + rows.length + " קבצים.\n" +
     (indexOk && purgeOk ? "✅ INDEX.md + jsDelivr" :
      indexOk            ? "✅ INDEX.md | ⚠️ jsDelivr" :
                           "❌ INDEX.md נכשל") +
     (duplicates.length > 0
       ? "\n⚠️ שם קובץ קיים ביותר מפרויקט אחד (מוצג פעם אחת בלבד): " + duplicates.join(", ")
+      : "") +
+    (unread.length > 0
+      ? "\n⚠️ לא נקראו מהגיט (להריץ דוח שוב מאוחר יותר): " + unread.join(", ")
       : "")
   );
 }
@@ -270,6 +322,10 @@ function devSync_SyncToGit() {
 
   if (!fileName || !gitPath) { ui.alert("נתונים חסרים."); return; }
   if (status === "תואם")     { ui.alert("'" + fileName + "' כבר תואם."); return; }
+  // [Task #238] קובץ שנמחק מהעורך — הגיט מתיישר לפי העורך: מחיקה באישור
+  if (status === DEV_SYNC_STATUS_GIT_DELETED) { ui.alert("'" + fileName + "' כבר נמחק מהגיט."); return; }
+  if (status === DEV_SYNC_STATUS_UNREAD)      { ui.alert("הגרסה של '" + fileName + "' בגיט לא נקראה. יש להריץ דוח שוב לפני סנכרון."); return; }
+  if (status === DEV_SYNC_STATUS_DELETED)     { devSync_DeleteFromGit(sheet, row, String(fileName), String(gitPath)); return; }
 
   // [Task #302] הפרויקט של השורה נגזר מתיקיית הגיט בעמודה M (System_Path)
   const scriptId = devSync_scriptIdByPath(gitPath);
@@ -304,12 +360,97 @@ function devSync_SyncToEditor() {
 
   if (!fileName || !gitPath) { ui.alert("נתונים חסרים."); return; }
   if (status === "תואם")     { ui.alert("'" + fileName + "' כבר תואם."); return; }
+  if (status === DEV_SYNC_STATUS_UNREAD) { ui.alert("הגרסה של '" + fileName + "' בגיט לא נקראה. יש להריץ דוח שוב לפני סנכרון."); return; }
+  // [Task #238] קובץ שנמחק מהעורך לא מוחזר אליו
+  if (status === DEV_SYNC_STATUS_DELETED || status === DEV_SYNC_STATUS_GIT_DELETED) {
+    ui.alert("'" + fileName + "' נמחק מהעורך, ולכן לא יוחזר אליו מכאן.\n\n" +
+             "למחיקה גם מהגיט: האייקון \"סנכרן מהעורך > לגיט\" (תא K2).");
+    return;
+  }
 
   // [Task #302] הפרויקט של השורה נגזר מתיקיית הגיט בעמודה M (System_Path)
   syncFileFromGitToEditor(gitPath, fileName, devSync_scriptIdByPath(gitPath));
   Utilities.sleep(1500);
   sheet.getRange(row, 11).setValue("תואם").setBackground(DEV_SYNC_COLOR_GREEN);
   sheet.getRange(row, 12).setValue("");
+}
+
+// ════════════════════════════════════════════════════════════════════
+// [Task #238] מחיקה מהגיט של קובץ שנמחק מהעורך — קובץ אחד בכל לחיצה
+// ════════════════════════════════════════════════════════════════════
+
+function devSync_DeleteFromGit(sheet, row, fileName, gitPath) {
+  const ui = SpreadsheetApp.getUi();
+
+  // הנתיב חייב להיות קובץ קוד בתיקיית פרויקט מוכרת, באותו שם כמו בעמודה A
+  const validPath = DEV_SYNC_PROJECTS.some(function(p) {
+    return gitPath === p.gitFolder + "/" + fileName + ".gs" || gitPath === p.gitFolder + "/" + fileName + ".html";
+  });
+  if (!validPath) { ui.alert("❌ הנתיב לא תואם לשם הקובץ — לא נמחק דבר:\n" + gitPath); return; }
+
+  const answer = ui.alert(
+    "מחיקת קובץ מהגיט",
+    "הקובץ [" + fileName + "] לא קיים בעורך.\nלמחוק אותו גם מהגיט?\n\n" + gitPath +
+    "\n\nהקובץ יישאר בהיסטוריה של גיטהאב.",
+    ui.ButtonSet.YES_NO
+  );
+  if (answer !== ui.Button.YES) return;
+
+  // בדיקה חוזרת מול העורך החי, רגע לפני המחיקה — הדוח בגליון יכול להיות ישן
+  const found = devSync_findInEditors(fileName);
+  if (found === null) { ui.alert("❌ לא ניתן לקרוא את העורך — לא נמחק דבר. יש לנסות שוב."); return; }
+  if (found) {
+    ui.alert("⚠️ הקובץ [" + fileName + "] קיים בעורך (פרויקט " + found + ") — לא נמחק דבר.\nיש להריץ דוח מחדש.");
+    return;
+  }
+
+  const result = devSync_deleteGitFile(fileName, gitPath);
+  if (!result.ok) { ui.alert("❌ המחיקה נכשלה — [" + fileName + "] נשאר בגיט.\n" + result.error); return; }
+
+  sheet.getRange(row, 11).setValue(DEV_SYNC_STATUS_GIT_DELETED).setBackground(DEV_SYNC_COLOR_GRAY);
+  sheet.getRange(row, 12).setValue("השורה תיעלם בדוח הבא");
+  ui.alert("✅ הקובץ [" + fileName + "] נמחק מהגיט.");
+}
+
+// מחזיר את תווית הפרויקט שבו הקובץ קיים, "" אם לא קיים באף פרויקט, או null אם קריאה כלשהי נכשלה
+function devSync_findInEditors(fileName) {
+  let found = "";
+  for (let i = 0; i < DEV_SYNC_PROJECTS.length; i++) {
+    const map = devSync_getEditorFilesMap(DEV_SYNC_PROJECTS[i].scriptId);
+    if (!map || Object.keys(map).length === 0) return null;
+    if (map[fileName] && !found) found = DEV_SYNC_PROJECTS[i].label;
+  }
+  return found;
+}
+
+function devSync_deleteGitFile(fileName, gitPath) {
+  try {
+    const token = PropertiesService.getScriptProperties().getProperty('GITHUB_PAT');
+    if (!token) return { ok: false, error: "GITHUB_PAT חסר." };
+    const url     = DEV_SYNC_GITHUB_API_BASE + gitPath;
+    const headers = { "Authorization": "token " + token, "Accept": "application/vnd.github.v3+json" };
+
+    const getRes = UrlFetchApp.fetch(url + "?ref=main", { method: "get", headers: headers, muteHttpExceptions: true });
+    if (getRes.getResponseCode() === 404) return { ok: true, error: "" };   // כבר לא קיים בגיט
+    if (getRes.getResponseCode() !== 200) return { ok: false, error: "קריאה מגיטהאב: קוד " + getRes.getResponseCode() };
+
+    const delRes = UrlFetchApp.fetch(url, {
+      method: "delete", headers: headers,
+      contentType: "application/json",
+      payload: JSON.stringify({
+        message: "Delete [" + fileName + "] — removed from Editor",
+        sha:     JSON.parse(getRes.getContentText()).sha,
+        branch:  "main"
+      }),
+      muteHttpExceptions: true
+    });
+    if (delRes.getResponseCode() === 200) return { ok: true, error: "" };
+    Logger.log("[DevSyncInspector] devSync_deleteGitFile: " + delRes.getContentText());
+    return { ok: false, error: "מחיקה בגיטהאב: קוד " + delRes.getResponseCode() };
+  } catch (e) {
+    Logger.log("[DevSyncInspector] devSync_deleteGitFile: " + e.toString());
+    return { ok: false, error: e.message };
+  }
 }
 
 // ════════════════════════════════════════════════════════════════════
@@ -369,6 +510,15 @@ function devSync_ApplyConditionalFormatting(sheet, rowCount) {
       SpreadsheetApp.newConditionalFormatRule()
         .whenTextContains("⬇")
         .setBackground(DEV_SYNC_COLOR_RED).setFontColor("#000000")
+        .setRanges([statusRange]).build(),
+      // [Task #238] לא נקרא מהגיט | נמחק מהעורך / נמחק מהגיט
+      SpreadsheetApp.newConditionalFormatRule()
+        .whenTextEqualTo(DEV_SYNC_STATUS_UNREAD)
+        .setBackground(DEV_SYNC_COLOR_ORANGE).setFontColor("#000000")
+        .setRanges([statusRange]).build(),
+      SpreadsheetApp.newConditionalFormatRule()
+        .whenTextContains("נמחק")
+        .setBackground(DEV_SYNC_COLOR_GRAY).setFontColor("#000000")
         .setRanges([statusRange]).build()
     ];
 
@@ -479,7 +629,7 @@ function devSync_buildSpatialArea(sheet, allNames, editorMap, gitMap) {
 // ════════════════════════════════════════════════════════════════════
 
 function devSync_calcStatus(existsEditor, existsGit, versionLineEditor, versionLineGit) {
-  if (!existsEditor) return "⬇ סנכרן לעורך";
+  if (!existsEditor) return DEV_SYNC_STATUS_DELETED;   // [Task #238]
   if (!existsGit)    return "⬆ סנכרן לגיטהאב";
 
   if (versionLineEditor && versionLineGit && versionLineEditor === versionLineGit) {
@@ -503,7 +653,7 @@ function devSync_calcStatus(existsEditor, existsGit, versionLineEditor, versionL
 
 function devSync_calcNotes(existsEditor, existsGit) {
   if (!existsEditor && !existsGit) return "חסר בשני הצדדים";
-  if (!existsEditor)               return "חסר בעורך";
+  if (!existsEditor)               return "קיים רק בגיט";
   if (!existsGit)                  return "חסר בגיטהאב";
   return "";
 }
@@ -614,7 +764,11 @@ function devSync_getEditorFilesMap(scriptId) {
       "https://script.googleapis.com/v1/projects/" + targetScriptId + "/content",
       { method: "get", headers: { "Authorization": "Bearer " + ScriptApp.getOAuthToken() }, muteHttpExceptions: true }
     );
-    if (response.getResponseCode() !== 200) return map;
+    // [Task #238] כשל בקריאה מוחזר כ-null, כדי שלא ייראה כמו עורך ריק
+    if (response.getResponseCode() !== 200) {
+      Logger.log("devSync_getEditorFilesMap: קוד " + response.getResponseCode());
+      return null;
+    }
     (JSON.parse(response.getContentText()).files || []).forEach(function(file) {
       const isGs   = file.type === "SERVER_JS" && file.name;
       const isHtml = file.type === "HTML"       && file.name;
@@ -629,7 +783,7 @@ function devSync_getEditorFilesMap(scriptId) {
         scriptId:    targetScriptId
       };
     });
-  } catch (e) { Logger.log("devSync_getEditorFilesMap: " + e.toString()); }
+  } catch (e) { Logger.log("devSync_getEditorFilesMap: " + e.toString()); return null; }
   return map;
 }
 
@@ -637,20 +791,26 @@ function devSync_getEditorFilesMap(scriptId) {
 // מפת קבצי גיטהאב — כולל HTML
 // ════════════════════════════════════════════════════════════════════
 
-function devSync_getGitFilesMap(gitFolder) {
+// [Task #238] editorMap — פרמטר רשות: קובץ שטביעת האצבע שלו בגיט זהה לקובץ בעורך לא מורד — התוכן נלקח מהעורך
+function devSync_getGitFilesMap(gitFolder, editorMap) {
   const map = {};
   // [Task #302] gitFolder — פרמטר רשות; ריק = תיקיית הפרויקט הראשי (src/infrastructure)
   const targetFolder = gitFolder || DEV_SYNC_GIT_FOLDER;
   try {
     const token   = PropertiesService.getScriptProperties().getProperty('GITHUB_PAT');
-    if (!token) return map;
+    if (!token) return null;   // [Task #238] כשל = null; תיקייה שעוד לא קיימת בגיט (404) = ריק
     const headers = { "Authorization": "token " + token, "Accept": "application/vnd.github.v3+json" };
     const listRes = UrlFetchApp.fetch(
       "https://api.github.com/repos/cohenamos07/MedicalPilot/contents/" + targetFolder,
       { method: "get", headers: headers, muteHttpExceptions: true }
     );
-    if (listRes.getResponseCode() !== 200) return map;
+    if (listRes.getResponseCode() === 404) return map;
+    if (listRes.getResponseCode() !== 200) {
+      Logger.log("devSync_getGitFilesMap: קוד " + listRes.getResponseCode());
+      return null;
+    }
 
+    const toFetch = [];
     JSON.parse(listRes.getContentText()).forEach(function(item) {
       if (item.type !== "file") return;
       const isGs   = item.name.match(/\.gs$/i);
@@ -658,17 +818,27 @@ function devSync_getGitFilesMap(gitFolder) {
       if (!isGs && !isHtml) return;
       const nameWithoutExt = item.name.replace(/\.(gs|html)$/i, "");
       if (DEV_SYNC_EXCLUDED.indexOf(nameWithoutExt) !== -1) return;
-      const content = devSync_fetchGitFileContent(item.path, token);
-      map[nameWithoutExt] = {
-        path:        item.path,
-        versionLine: devSync_extractVersionLine(content),
-        impactsText: devSync_extractImpactsText(content, !!isHtml),
-        source:      content,
-        isHtml:      !!isHtml,
-        gitFolder:   targetFolder
-      };
+      const editorInfo = (editorMap && editorMap[nameWithoutExt]) || null;
+      const entry = { path: item.path, isHtml: !!isHtml, gitFolder: targetFolder, source: "", unread: false, sameSha: false };
+      map[nameWithoutExt] = entry;
+      if (editorInfo && item.sha && devSync_gitBlobSha(editorInfo.source) === item.sha) {
+        entry.source  = editorInfo.source;
+        entry.sameSha = true;
+      } else {
+        toFetch.push(entry);
+      }
     });
-  } catch (e) { Logger.log("devSync_getGitFilesMap: " + e.toString()); }
+
+    const contents = devSync_fetchGitFiles(toFetch.map(function(e) { return e.path; }), token);
+    toFetch.forEach(function(entry, i) {
+      if (contents[i] === null) entry.unread = true;
+      else entry.source = contents[i];
+    });
+    Object.keys(map).forEach(function(name) {
+      map[name].versionLine = devSync_extractVersionLine(map[name].source);
+      map[name].impactsText = devSync_extractImpactsText(map[name].source, map[name].isHtml);
+    });
+  } catch (e) { Logger.log("devSync_getGitFilesMap: " + e.toString()); return null; }
   return map;
 }
 
@@ -676,19 +846,63 @@ function devSync_getGitFilesMap(gitFolder) {
 // שליפת תוכן קובץ מגיטהאב
 // ════════════════════════════════════════════════════════════════════
 
+// מחזיר null בכשל (ולא טקסט ריק), כדי שכשל לא ייראה כמו קובץ ריק
 function devSync_fetchGitFileContent(filePath, token) {
   try {
-    const response = UrlFetchApp.fetch(
-      "https://api.github.com/repos/cohenamos07/MedicalPilot/contents/" + filePath,
-      { method: "get", headers: { "Authorization": "token " + token, "Accept": "application/vnd.github.v3+json" }, muteHttpExceptions: true }
-    );
-    if (response.getResponseCode() === 200) {
-      return Utilities.newBlob(
-        Utilities.base64Decode(JSON.parse(response.getContentText()).content)
-      ).getDataAsString();
-    }
-  } catch (e) { Logger.log("devSync_fetchGitFileContent: " + e.toString()); }
-  return "";
+    const request = devSync_gitContentRequest(filePath, token);
+    const url     = request.url;
+    delete request.url;
+    return devSync_decodeGitContent(UrlFetchApp.fetch(url, request));
+  } catch (e) { Logger.log("devSync_fetchGitFileContent: " + filePath + ": " + e.toString()); }
+  return null;
+}
+
+function devSync_gitContentRequest(filePath, token) {
+  return {
+    url: DEV_SYNC_GITHUB_API_BASE + filePath,
+    method: "get",
+    headers: { "Authorization": "token " + token, "Accept": "application/vnd.github.v3+json" },
+    muteHttpExceptions: true
+  };
+}
+
+function devSync_decodeGitContent(response) {
+  if (response.getResponseCode() !== 200) return null;
+  return Utilities.newBlob(
+    Utilities.base64Decode(JSON.parse(response.getContentText()).content)
+  ).getDataAsString();
+}
+
+// [Task #238] הורדת כמה קבצים במקביל, וניסיון שני בנפרד לכל קובץ שנכשל. תוצאה לפי סדר הנתיבים; null = לא נקרא
+function devSync_fetchGitFiles(paths, token) {
+  if (paths.length === 0) return [];
+  const startedAt = Date.now();
+  let   contents  = paths.map(function() { return null; });
+  try {
+    const responses = UrlFetchApp.fetchAll(paths.map(function(p) { return devSync_gitContentRequest(p, token); }));
+    contents = responses.map(function(response) {
+      try { return devSync_decodeGitContent(response); } catch (e) { return null; }
+    });
+  } catch (e) { Logger.log("devSync_fetchGitFiles: " + e.toString()); }
+
+  return contents.map(function(content, i) {
+    if (content !== null || Date.now() - startedAt > DEV_SYNC_RETRY_BUDGET_MS) return content;
+    return devSync_fetchGitFileContent(paths[i], token);
+  });
+}
+
+// טביעת האצבע של גיט לקובץ: SHA-1 על "blob <אורך בבתים>\0" ואחריו התוכן ב-UTF-8
+function devSync_gitBlobSha(source) {
+  try {
+    const body   = Utilities.newBlob(source || "").getBytes();
+    const header = Utilities.newBlob("blob " + body.length).getBytes().concat([0]);
+    return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_1, header.concat(body)).map(function(b) {
+      return ("0" + ((b + 256) % 256).toString(16)).slice(-2);
+    }).join("");
+  } catch (e) {
+    Logger.log("devSync_gitBlobSha: " + e.toString());
+    return "";   // בלי טביעת אצבע — הקובץ יורד כרגיל
+  }
 }
 
 // ════════════════════════════════════════════════════════════════════
@@ -821,7 +1035,7 @@ function devSync_BackupCodeToRow70Dynamic(sheet, fileName, scriptId) {
       // הקיימת — כבר קוראת קוד מלא מהעורך דרך Apps Script REST API,
       // כבר נבדקת ועובדת (נקראת גם ממקומות אחרים בקובץ זה).
       // [Task #302] scriptId — הפרויקט של השורה; ריק = הפרויקט הראשי
-      var filesMap  = devSync_getEditorFilesMap(scriptId);
+      var filesMap  = devSync_getEditorFilesMap(scriptId) || {};
       var fileEntry = filesMap[fileName];
 
       if (fileEntry && fileEntry.source) {
