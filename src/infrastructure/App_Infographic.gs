@@ -1,13 +1,15 @@
 <!DOCTYPE html>
 <!--
   MedicalPilot — App_Infographic.html
-  @version     1.13.0 | @updated 27/12/2026 21:39 | @service S17
+  @version     1.14.1 | @updated 30/12/2026 20:32 | @service S17
   @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/App_Infographic.html
   @description דף התצוגה של יישום האינפוגרפיקה לרופא (Task #260). מקבל את כל הנתונים מ-S17 כ-JSON ובונה
                את התצוגה מהקודים בלבד — לא מוצג טקסט חופשי מהגליון. שבע לשוניות:
+               (בטלפון — כפתור תפריט אחד במקום שורת הלשוניות)
                אירוע — מסמך אחד במסך: אייקון, קיצור בינלאומי לפי קוד האירוע, תאריך, קישור למקור ותווית
                  follow-up; ממצאים ממוספרים לצד דמות גוף גבר עם סמנים לפי איבר וצד; פס "מערכתי"; צבע לפי
-                 חומרה, מעוין = s/p, שקוף = חלף; אזור "היסטוריה ורקע" (A9); ניווט בין מסמכים.
+                 חומרה, מעוין = s/p, שקוף = חלף; אזור "היסטוריה ורקע" (A9); ניווט בין מסמכים;
+                 לחיצה על סמן ממוספר בדמות מסמנת את השורה שלו ברשימה.
                היסטוריה — דמות גוף מלאה עם אייקון אחד לכל איבר שמוזכר במסמכים, צבע לפי החומרה הגבוהה; לחיצה פותחת
                  את האיבר בהגדלה על אותה דמות: תמונת האיבר, שכנים בשקיפות, נקודה לכל ממצא לפי חומרה, וממצא שחוזר
                  בין מסמכים מוצג פעם אחת (OV_RULES, ovBuild). סינון משני צידי הרגליים: מערכות גוף והתמחויות (בטלפון —
@@ -36,7 +38,7 @@
   @callers     S17_InfographicApp.gs (s17_renderPage, template.evaluate)
   @functions   eventAbbr | isHxRec | isResolved | statusChip | dotDate | vmark | cmark | sevColor | sevRank | layoutPoint |
                pctPos | esc | iconImg | iconBox | sideChip | chipsFor | labelFor | itemRow | positionsFor | bodySvg |
-               sevLegendHtml | legendHtml | render | renderEvent | matchesFilter | rangeExempt | filteredIndexes |
+               sevLegendHtml | legendHtml | render | renderEvent | bindMarkers | menuToggle | matchesFilter | rangeExempt | filteredIndexes |
                recListHtml | timelineHtml | organPoint | organLabel | labGroups | linkOverlaySvg | secondaryHtml | labRefs |
                ovAny | ovKidneyOther | ovPart | ovPair | ovBone | ovOrganOf | ovBuild | ovItems | ovFits | ovWorst |
                ovIconBox | ovLost | ovPartsOf | ovDotPoints | ovDotHtml | ovPicture | ovRenderOrgan | ovReveal |
@@ -51,7 +53,7 @@
                rangeYearsHtml | rangeOptsHtml | rangeSyncFields | rangeRedrawYears | rangeDrawPop | buildSelect | go |
                renderGuide | hideGuideBar | renderProfile | IPS_HX_DOMAINS | RESOLVED_STATUS | PROB_ZONES | GUIDE |
                OV_RULES | OV_ORGANS | OV_XY | OV_PARTS | OV_VIEWS | OV_PTS
-  @changes     [v1.13.0] Task #293 — היסטוריה לפי איברים, חזרה בדפדפן, כללי תצוגה
+  @changes     [v1.14.1] Task #297 — התראת רגישות בלי קוד תרופה מציגה את שם הגורם, או "לא צוינה" עם התופעה
 -->
 <html dir="rtl" lang="he">
 <head>
@@ -165,6 +167,15 @@
   .marker .ic .code { font-size: 8px; }
   .marker .num { position: absolute; top: -8px; right: -8px; width: 17px; height: 17px; font-size: 10px; }
 
+  /* [Task #297] לחיצה על סמן ממוספר — סימון השורה שלו ברשימה */
+  .marker[data-n] { cursor: pointer; }
+  .marker[data-n]::after { content: ""; position: absolute; inset: -5px; }
+  .marker[data-n]:hover .ic, .marker[data-n]:focus-visible .ic, .marker.hit .ic { box-shadow: 0 0 0 3px #1f2a30; }
+  .marker[data-n]:focus { outline: none; }
+  .marker.hit { z-index: 5; }
+  .item.hit { background: #fff3c4; box-shadow: inset 0 0 0 2px #f2a900; border-radius: 8px; }
+  .lastlvl { margin-top: 10px; padding: 6px 12px; background: #f1f3f4; border-radius: 8px; font-size: 14px; color: #36464e; text-align: center; }
+
   .systemic { border: 2px dashed #9aa6ab; border-radius: 10px; padding: 8px 12px; margin-top: 10px; direction: ltr; }
   .systemic .ttl { font-size: 13px; color: #5b6b73; font-weight: 700; margin-bottom: 4px; }
   .systemic .item { border-bottom: none; }
@@ -185,6 +196,7 @@
   .docnav { display: flex; align-items: center; gap: 8px; order: 10; flex-basis: 100%; }
   .chip.old { background: #eceff1; border-color: #90a4ae; color: #546e7a; font-size: 11px; padding: 0 5px; }
   .docnav.hidden { display: none; }
+  .nav .menubtn { display: none; }   /* [Task #297] כפתור תפריט — בטלפון בלבד */
   .backlink { font-size: 13px; color: #00828e; cursor: pointer; text-decoration: underline; }
 
   /* ── [Task #271] פס פרופיל מטופל — מין וגיל ── */
@@ -316,6 +328,12 @@
         user-select: none; }
   .ct .n { color: #78909c; font-weight: 400; font-size: 12px; }
   .ct .ex { margin-right: auto; color: #90a4ae; font-weight: 400; font-size: 14px; }
+  /* [Task #297] חץ פתיחה וסגירה — סגור: שמאלה, פתוח: למטה */
+  .ct .exa { flex: none; margin-right: auto; width: 22px; height: 22px; border-radius: 50%; background: #dff0f1;
+             display: flex; align-items: center; justify-content: center; }
+  .ct .exa i { display: block; width: 8px; height: 8px; border-left: 3px solid #00646e; border-bottom: 3px solid #00646e;
+               transform: translateX(2px) rotate(45deg); }
+  .ct .exa.open i { transform: translateY(-2px) rotate(-45deg); }
   .cb { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 6px 8px; container-type: inline-size; }
   .cb.ltr { direction: ltr; }
   .cb .zone { margin-bottom: 8px; }
@@ -367,6 +385,9 @@
              border: 2px solid #d32f2f; border-radius: 10px; padding: 6px 10px; margin-bottom: 10px; font-size: 14px; }
   .allergy .ttl { font-weight: 700; color: #b71c1c; }
   .allergy .al { background: #fff; border: 1px solid #d32f2f; border-radius: 12px; padding: 2px 10px; }
+  /* [Task #297] התראות מקובצות לפי סוג — במחשב ובטאבלט הקיבוץ שקוף (contents) והסדר המקורי נשמר; בטלפון שורה לכל סוג */
+  .allergy .alg, .allergy .algi { display: contents; }
+  .allergy .algt { display: none; }
   .allergy.none { background: #f1f3f4; border-color: #c9d3d8; color: #5b6b73; }
   .nowgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; align-items: start; }
   .nowcol { display: flex; flex-direction: column; gap: 12px; }
@@ -482,8 +503,21 @@
   @media (max-width: 600px) {
     body { overflow-x: hidden; }
     .app { padding: 6px 8px; zoom: 1.2; }
-    .tabs { display: flex; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-    .tabs button { flex: 0 0 auto; padding: 7px 10px; white-space: nowrap; }
+    /* [Task #297] כפתור תפריט במקום שורת הלשוניות; הרשימה נפתחת מתחתיו ונסגרת בבחירה */
+    .nav { position: relative; }
+    .nav .menubtn { display: inline-flex; align-items: center; gap: 8px; background: #00828e; color: #fff; border-color: #00828e;
+                    font-weight: 700; min-height: 40px; }
+    .tabs { display: none; }
+    .nav.mopen .tabs { display: flex; flex-direction: column; position: absolute; top: 44px; right: 0; left: 0; z-index: 45;
+                       background: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+    .nav.mopen .tabs button { min-height: 44px; padding: 8px 16px; text-align: right; font-size: 16px; border-bottom: 1px solid #eef1f3 !important; }
+    /* [Task #297] התראות — שורה לכל סוג, כל הפריטים גלויים */
+    .allergy { display: block; padding: 6px 10px; }
+    .allergy .alg { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 8px; padding: 6px 0; border-top: 1px solid #f0b4b4; }
+    .allergy .algt { display: block; font-weight: 700; font-size: 13px; color: #b71c1c; padding-top: 2px; }
+    .allergy .algi { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; }
+    .allergy .alt { display: none; }
+    .allergy .al { max-width: 100%; padding: 1px 8px; border-color: #e9a3a3; border-radius: 8px; overflow-wrap: anywhere; }
     .nav select { min-width: 0; width: 0; }   /* [Task #293] הרשימה הארוכה הרחיבה את כל הדף מעבר למסך */
     .docnav { min-width: 0; max-width: 100%; }
     .main, .labmain { grid-template-columns: minmax(0, 1fr); }
@@ -615,7 +649,8 @@
 <div class="app">
   <div class="nav">
     <span class="profile" id="profile" dir="ltr"></span>
-    <span class="tabs">
+    <button id="btnMenu" type="button" class="menubtn" aria-expanded="false" aria-controls="tabs">☰ <span id="menuName">תפריט</span></button>   <!-- [Task #297] -->
+    <span class="tabs" id="tabs">
       <button id="tabEvent" type="button">אירוע</button>
       <button id="tabHistory" type="button">היסטוריה</button>
       <button id="tabTests" type="button">בדיקות</button>
@@ -785,7 +820,7 @@ function labelFor(rec) {
 }
 
 function itemRow(rec, n) {
-  return '<div class="item' + (isResolved(rec) ? " resolved" : "") + '"><span class="num">' + n + '</span>' + iconBox(rec) +
+  return '<div class="item' + (isResolved(rec) ? " resolved" : "") + '" data-n="' + n + '"><span class="num">' + n + '</span>' + iconBox(rec) +
          '<div class="txt">' + labelFor(rec) + '<span class="chips">' + chipsFor(rec) + '</span></div></div>';
 }
 
@@ -833,6 +868,8 @@ function render() {
   document.getElementById("tabNow").className     = state.mode === "now" ? "active" : "";
   document.getElementById("tabGen").className     = state.mode === "gen" ? "active" : "";
   document.getElementById("tabGuide").className   = state.mode === "guide" ? "active" : "";   // [Task #260]
+  var actTab = document.querySelector("#tabs button.active");   // [Task #297] שם המסך הנוכחי על כפתור התפריט
+  if (actTab) document.getElementById("menuName").textContent = actTab.textContent;
   document.getElementById("docNav").className = "docnav" + (state.mode === "event" ? "" : " hidden");
   // ההודעה — רק במצב אירוע, וכשהמסמך של השורה לא נמצא ביומן המצב וגם לא במעבדה
   document.getElementById("notice").style.display =
@@ -845,6 +882,42 @@ function render() {
   else if (state.mode === "tests") renderTests(card);
   else renderEvent(card);
   navTrack();   // [Task #295] רישום צעד לניווט אחורה — אחרי הציור, כדי לכלול ברירות מחדל של הלשונית
+}
+
+// [Task #297] לחיצה על סמן ממוספר בדמות — סימון השורה באותו מספר ברשימה וגלילה אליה; לחיצה נוספת מבטלת.
+// סמנים שחופפים זה לזה (מסמך עם הרבה ממצאים) — כל לחיצה באותה נקודה עוברת לסמן הבא בערימה, ובסוף מבטלת.
+// בממצא דו־צדדי מסומנים שני הסמנים. הסימון חזותי בלבד — לא נרשם כצעד בכפתור החזרה.
+function bindMarkers(card) {
+  var marks = card.querySelectorAll(".marker[data-n]");
+  var cur = "", first = "";   // המספר המסומן, והמספר שבו התחיל המעבר בערימה
+  function pick(n, on) {
+    Array.prototype.forEach.call(card.querySelectorAll(".marker[data-n], .item[data-n]"), function(el) {
+      el.classList.toggle("hit", on && el.getAttribute("data-n") === n);
+    });
+    cur = on ? n : "";
+    var row = on && card.querySelector('.item[data-n="' + n + '"]');
+    if (row) row.scrollIntoView({ behavior: "smooth", block: window.innerWidth <= 900 ? "center" : "nearest" });
+  }
+  Array.prototype.forEach.call(marks, function(m) {
+    m.onclick = function(e) {
+      var own = m.getAttribute("data-n"), nums = [own];
+      if (e && e.clientX && document.elementsFromPoint) {
+        document.elementsFromPoint(e.clientX, e.clientY).forEach(function(el) {
+          var k = el.classList.contains("marker") ? el : (el.closest ? el.closest(".marker") : null);
+          var n = k && k.getAttribute("data-n");
+          if (n && nums.indexOf(n) === -1) nums.push(n);
+        });
+      }
+      nums.sort(function(a, b) { return a - b; });
+      var at = nums.indexOf(cur);
+      if (at === -1) { first = own; pick(own, true); return; }
+      var next = nums[(at + 1) % nums.length];
+      if (next === first || next === cur) pick(cur, false); else pick(next, true);
+    };
+    m.onkeydown = function(e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); m.onclick(); }
+    };
+  });
 }
 
 function renderEvent(card) {
@@ -882,7 +955,8 @@ function renderEvent(card) {
     n++;
     listHtml += itemRow(p.rec, n);
     p.pts.forEach(function(pt) {
-      markersHtml += '<div class="marker" style="' + pctPos(layoutPoint(pt, used)) + '">' +
+      markersHtml += '<div class="marker" data-n="' + n + '" role="button" tabindex="0" aria-label="ממצא ' + n + '" style="' +
+        pctPos(layoutPoint(pt, used)) + '">' +
         iconBox(p.rec, "onbody") + '<span class="num">' + n + '</span></div>';
     });
   });
@@ -907,9 +981,12 @@ function renderEvent(card) {
       markersHtml + '</div>' +
     '</div></div>';
 
+  // [Task #297] נמען — הבהרה שאין רמה נוספת מתחת למסך הזה
+  if (DATA.recipientMode) html += '<div class="lastlvl">זו רמת הפירוט האחרונה. מסמך המקור זמין לפי בקשה.</div>';
   html += legendHtml();
 
   card.innerHTML = html;
+  bindMarkers(card);   // [Task #297]
   var back = document.getElementById("backLink");
   // [Task #293] חזרה למסך המדויק שממנו נפתח המסמך (כולל איבר פתוח); אחרי דפדוף בין מסמכים — ללשונית
   if (back) back.onclick = function() {
@@ -1955,7 +2032,7 @@ function btileHtml(id, name, n, body, cls, hint) {
     '<div class="ct"' + (body ? ' data-tile="' + esc(id) + '"' : '') + '>' +
       (body ? esc(name) : '<b>' + esc(name) + '</b>') +
       ((n !== "" && n !== null && n !== undefined) ? ' <span class="n">' + esc(String(n)) + '</span>' : '') +
-      (body ? '<span class="ex">' + (open ? '▾' : '◂') + '</span>' : '') + '</div>' +
+      (body ? '<span class="exa' + (open ? ' open' : '') + '"><i></i></span>' : '') + '</div>' +
     (open ? '<div class="cb">' + body + '</div>' : '') + '</div>';
 }
 
@@ -2139,9 +2216,11 @@ function renderNow(card) {
   var notDoc = 'לא תועדו' + (docs ? ' · נבדקו ' + docs + ' מסמכים' : '');
 
   // רצועת אלרגיות — מרשומות יומן המצב עם קוד אירוע A7*, החומר לפי קוד ATC
+  // [Task #297] שם הגורם: קטלוג התרופות לפי הקוד, ואם אין קוד — הגורם שנרשם בשורה (Finding_Cause)
   var seen = {};
+  function allergenName(r) { return (r.allergenCode && now.atcNames[r.allergenCode]) || r.findingCause || r.allergenCode || ""; }
   var allergies = DATA.records.filter(function(r) { return /^A7/.test(r.eventCode || ""); }).filter(function(r) {
-    var k = (r.eventCode || "") + "|" + (r.allergenCode || r.organ.code || "");
+    var k = (r.eventCode || "") + "|" + (allergenName(r).toLowerCase() || r.organ.code || "");
     if (seen[k]) return false; seen[k] = true; return true;
   });
   var html = '<div class="nowwrap">';
@@ -2149,41 +2228,52 @@ function renderNow(card) {
   // אלרגיה/תגובה (A7*) | נוגד קרישה או טסיות (תרופה פעילה, ATC B01A) | איבר שהוסר (מצב איבר OST2) |
   // מכשור או שתל פעיל (A9D שלא חלף) | מחלה פעילה חמורה (אבחנה A8 "פעיל" בחומרה חמור/קריטי). בלי כפילויות.
   var alerts = allergies.map(function(r) {
-    var inn = r.allergenCode ? (now.atcNames[r.allergenCode] || "") : "";
-    return '<span class="al"><b>' + esc(eventAbbr(r.eventCode)) + '</b> · ' +
-      esc(inn || r.allergenCode || "—") + (r.allergenCode && inn ? ' <small>' + esc(r.allergenCode) + '</small>' : '') +
-      vmark(r.verified) + '</span>';
+    var name = allergenName(r);
+    // הגורם לא כתוב במסמך — נאמר במפורש, יחד עם התופעה
+    var body = name ? esc(name) : (r.eventCode === "A7C" ? "תרופה לא צוינה" : "חומר לא צוין") +
+      (r.findingTerm ? ' · <bdi>' + esc(r.findingTerm) + '</bdi>' : '');
+    return { type: eventAbbr(r.eventCode), body: body +
+      (r.allergenCode && name !== r.allergenCode ? ' <small>' + esc(r.allergenCode) + '</small>' : '') + vmark(r.verified) };
   });
   now.meds.forEach(function(m) {
     if (!/^B01A/.test(m.atc || "") || ["ENDED", "OLD"].indexOf(medZone(m, today)) !== -1) return;
-    alerts.push('<span class="al"><b>נוגד קרישה</b> · ' + esc(m.inn) + ' <small>' + esc(m.atc) + '</small>' +
-      cmark(m.coded) + '</span>');
+    alerts.push({ type: "נוגד קרישה", body: esc(m.inn) + ' <small>' + esc(m.atc) + '</small>' + cmark(m.coded) });
   });
   var seenAl = {};
   DATA.records.forEach(function(r) {
-    var k = "", chip = "";
+    var k = "", type = "", chip = "";
     if (r.stateCode === "OST2" && !isHxRec(r)) {
       k = "OST2|" + (r.organ.code || "") + "|" + (r.sideCode || "");
-      chip = '<b>הוסר</b> · ' + esc(r.organ.name || r.organ.code || "—") + ' ' + sideChip(r.sideCode);
+      type = "הוסר";
+      chip = esc(r.organ.name || r.organ.code || "—") + ' ' + sideChip(r.sideCode);
     } else if (r.eventCode === "A9D" && r.itemStatus !== RESOLVED_STATUS && r.itemStatus !== HX_NEGATED) {
       k = "A9D|" + (r.findingTerm || r.organ.code || "");
-      chip = '<b>שתל</b> · <bdi>' + esc(r.findingTerm || r.organ.name || "—") + '</bdi>';
+      type = "שתל";
+      chip = '<bdi>' + esc(r.findingTerm || r.organ.name || "—") + '</bdi>';
     } else if (/^A8/.test(r.eventCode || "") && r.itemStatus === "פעיל" &&
                (r.severity.code === "SEV2" || r.severity.code === "SEV3")) {
       if (r.notProblem) return;   // [Task #293]
       k = "A8|" + (r.canon || r.findingTerm || r.diagnosis.name || "").toLowerCase();
-      chip = '<b>פעיל חמור</b> · <bdi>' + esc(r.canon || r.findingTerm || r.diagnosis.name || "—") + '</bdi>';
+      type = "פעיל חמור";
+      chip = '<bdi>' + esc(r.canon || r.findingTerm || r.diagnosis.name || "—") + '</bdi>';
     }
     if (!k) return;
     if (seenAl[k]) { if (r.verified) seenAl[k].verified = true; return; }
-    seenAl[k] = { chip: chip, verified: r.verified };
+    seenAl[k] = { type: type, body: chip, verified: r.verified };
     alerts.push(seenAl[k]);
   });
-  alerts = alerts.map(function(a) {
-    return typeof a === "string" ? a : '<span class="al">' + a.chip + vmark(a.verified) + '</span>';
+  // [Task #297] קיבוץ לפי סוג — לתצוגת הטלפון. order שומר במחשב ובטאבלט על הסדר המקורי של ההתראות
+  var alTypes = [], alBy = {};
+  alerts.forEach(function(a, i) {
+    if (!alBy[a.type]) { alBy[a.type] = ""; alTypes.push(a.type); }
+    alBy[a.type] += '<span class="al" style="order:' + (i + 1) + '"><span class="alt"><b>' + esc(a.type) + '</b> · </span>' +
+      a.body + vmark(a.verified) + '</span>';
   });
+  var alertsHtml = alTypes.map(function(t) {
+    return '<span class="alg"><span class="algt">' + esc(t) + '</span><span class="algi">' + alBy[t] + '</span></span>';
+  }).join("");
   html += '<div class="allergy' + (alerts.length ? "" : " none") + '"><span class="ttl">⚠ התראות</span>' +
-    (alerts.length ? alerts.join("") : '<span>' + notDoc + '</span>') + '</div>';
+    (alerts.length ? alertsHtml : '<span>' + notDoc + '</span>') + '</div>';
 
   // [Task #260 סבב 1] ארבע עמודות בגובה המסך, מימין לשמאל: בעיות | תרופות | הנחיות | רקע ומצב.
   // גלילה פנימית בכל עמודה; לחיצה על כותרת עמודה — הגדלה חלקית (חצי רוחב), לחיצה נוספת — חזרה.
@@ -2798,6 +2888,19 @@ function go(delta) {
 
 document.getElementById("btnPrev").addEventListener("click", function() { go(-1); });
 document.getElementById("btnNext").addEventListener("click", function() { go(1); });
+// [Task #297] תפריט בטלפון — נפתח בכפתור, נסגר בבחירת מסך, בלחיצה מחוץ לתפריט או ב-Escape
+function menuToggle(open) {
+  document.querySelector(".nav").classList.toggle("mopen", open);
+  document.getElementById("btnMenu").setAttribute("aria-expanded", open ? "true" : "false");
+}
+document.getElementById("btnMenu").addEventListener("click", function() {
+  menuToggle(!document.querySelector(".nav").classList.contains("mopen"));
+});
+document.getElementById("tabs").addEventListener("click", function() { menuToggle(false); });
+document.addEventListener("pointerdown", function(e) {
+  if (!document.getElementById("tabs").contains(e.target) && !document.getElementById("btnMenu").contains(e.target)) menuToggle(false);
+});
+document.addEventListener("keydown", function(e) { if (e.key === "Escape") menuToggle(false); });
 document.getElementById("tabEvent").addEventListener("click", function() { setMode("event"); });
 document.getElementById("tabHistory").addEventListener("click", function() { setMode("history"); });
 document.getElementById("tabLab").addEventListener("click", function() { setMode("lab"); });
@@ -2873,7 +2976,8 @@ var GUIDE = {
         "<li>אין להסתמך על התצוגה לבדה להחלטה קלינית. מסמכי המקור זמינים לפי בקשה.</li></ul>" },
       { t: "הלשוניות", b:
         "<ul><li><b>אירוע</b> — מסמך מקור אחד בכל פעם: הממצאים שלו על דמות הגוף וברשימה. מעבר בין מסמכים: " +
-        "\"הקודם\" / \"הבא\", הרשימה הנפתחת, או החיצים במקלדת. הסדר — מהחדש לישן.</li>" +
+        "\"הקודם\" / \"הבא\", הרשימה הנפתחת, או החיצים במקלדת. הסדר — מהחדש לישן. " +
+        "לחיצה על סמן ממוספר בדמות מסמנת את השורה שלו ברשימה; כשסמנים חופפים — לחיצה חוזרת עוברת לסמן הבא. בטלפון — המסכים נפתחים מכפתור התפריט ☰.</li>" +
         "<li><b>היסטוריה</b> — דמות הגוף עם אייקון אחד לכל איבר שמוזכר במסמכים. לחיצה על איבר פותחת אותו בהגדלה, עם נקודה " +
         "לכל ממצא; ממצא שחוזר בכמה מסמכים מופיע פעם אחת. לצד הדמות — \"מה היה\": ניתוחים, אשפוזים, בעיות שחלפו, תרופות שהסתיימו, " +
         "היסטוריה משפחתית, וציר זמן.</li>" +
@@ -2948,7 +3052,8 @@ var GUIDE = {
       { t: "Tabs", b:
         "<ul><li><b>אירוע (Event)</b> — one source document at a time: its findings on the body and in a list. " +
         "Move between documents with the \"הקודם\" (previous) and \"הבא\" (next) buttons, the drop-down list, or the arrow keys. " +
-        "Order: newest to oldest.</li>" +
+        "Order: newest to oldest. Tap a numbered marker on the figure to highlight its row in the list; where markers overlap, tap again for the next one. " +
+        "On a phone, the ☰ menu button opens the list of tabs.</li>" +
         "<li><b>היסטוריה (History)</b> — the body figure with one icon for each organ mentioned in the documents. Click an organ to " +
         "enlarge it, with a dot for each finding; a finding repeated in several documents appears once. Beside the figure — " +
         "\"מה היה\" (past): surgeries, admissions, resolved problems, stopped medications, family history, and a timeline.</li>" +
@@ -3058,9 +3163,8 @@ function renderProfile() {
 }
 
 // [Task #260 סבב 2] הסבר סימן האימות — בשורת התחתית של כל הלשוניות
-document.getElementById("footer").innerHTML = '<span class="vchk">✓</span> אומת מול המסמך המקורי · ' +
-  'פריט בלי ✓ — טרם אומת מול המסמך · <span class="cchk">#</span> הקוד אומת מול הקטלוג' + (DATA.builtAt ? ' · נטען: ' + esc(DATA.builtAt) : '') +
-  (DATA.recipientMode ? ' · מסמכי המקור זמינים לפי בקשה' : '');   // [Task #296] קובץ לנמען — בלי קישורי מקור
+document.getElementById("footer").innerHTML = '<span class="vchk">✓</span> אומר שפריט זה אומת מול המסמך המקורי · ' +
+  'פריט בלי ✓ הוא טרם אומת' + (DATA.builtAt ? ' · נטען: ' + esc(DATA.builtAt) : '');   // [Task #297] נוסח קצר; הסבר # — במקרא ובמדריך
 renderProfile();
 if (!DATA.error) buildSelect();
 render();
