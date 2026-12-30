@@ -1,6 +1,6 @@
 /**
  * @file        S07_Classify.gs
- * @version 2.17.0 | @updated 23/12/2026 21:58 | @service S07
+ * @version 2.17.1 | @updated 30/12/2026 21:10 | @service S07
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S07_Classify.gs
  * @description שערים מ2 (זהות) + מ3 (סיווג תוכן) לשורות "הומר ל-TXT" חדשות (I ו-Z ריקים) — פירוט למטה.
  *              מסלול ישן (executeS07Classification) — קוד מת עד סוף הפיתוח: סיווג בעזרת Gemini,
@@ -39,7 +39,7 @@
  *              _s07_identityCall | _s07_norm | _s07_issuerKnown | _s07_gateCheck
  *              S07_RUN (קבוע) | _s07_isGateRow | _s07_knownIssuers | _s07_adapterBody | _s07_gatePlan
  *              _s07_gateRow | _s07_gateBatch | _s07_gateActiveRow
- * @changes     [v2.17.0] Task #293 — שערים מ2-מ3 מחוברים לייצור במקום הסיווג הישן
+ * @changes     [v2.17.1] Task #222 — רישום גם של טוקני הפלט בתעודת הזהות
  */
 // ══════════════════════════════════════════════════════════════════
 // גשר לתפריט
@@ -1022,7 +1022,7 @@ function _s07_gateRow(ss, sheet, data, i, firstRow) {
 
   if (plan.identity) {
     plan.identity.gate = { verdict: gate.verdict, reasons: gate.reasons, source: call.source,
-                           tokensIn: call.tokensIn, tokensThink: call.tokensThink, seconds: call.seconds };
+                           tokensIn: call.tokensIn, tokensOut: call.tokensOut, tokensThink: call.tokensThink, seconds: call.seconds };
     _s09n_writeIdentity(sheet, row, plan.identity);
   }
   sheet.getRange(row, 13).setValue(plan.m);
