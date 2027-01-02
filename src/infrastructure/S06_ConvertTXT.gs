@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — S06_ConvertTXT.gs
- * @version 1.9.0 | @updated 23/12/2026 21:58 | @service S06
+ * @version 1.10.1 | @updated 02/01/2027 21:40 | @service S06
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S06_ConvertTXT.gs
  * @description מתאם קלט (שער מ1א) — המרה חינמית לטקסט של שורות "ממתין להמרה ל-TXT", שורה פעילה או אצווה עד
  *              מגבלת הזמן (_s06_adapterActiveRow / _s06_adapterBatch); קישור הקובץ נכתב ל-X, ספק ← תור Claude.
@@ -11,13 +11,14 @@
  *              המתאם — המרה חינמית של גוגל לכל סוגי הקבצים, בלי בינה מלאכותית
  *              (_s06_freeConvert): PDF/תמונה — זיהוי תווים בעברית; Word/Excel — עותק זמני שמועבר לאשפה; מסמך
  *              גוגל/גליון/טקסט — קריאה ישירה. קובץ טקסט: 4 שורות הכותרת במבנה הקיים ("לא זוהה" + מורכבות בקוד)
+ *              פרטי כרטיס אשראי וחשבון בנק מוסתרים בטקסט לפני השמירה (_s06_maskFinancial, הסימון S06_MASK).
  *              ואחריהן הטקסט המלא לפי שורות. בדיקת טקסט משובש (_s06_textQuality, סף GARBLE_RATIO 10%).
  * @impacts     ניהול_מיילים: כותב לעמודות M(13), O(15), P(16), Q(17), S(19), T(20), X(24), U(21).
  *              תלויות: GEMINI_API_KEY, מנהל_משאבים, Drive API, גליון ניהול_מיילים.
  *              מתאם הקלט: Drive API (עותקים זמניים לאשפה), DocumentApp, SpreadsheetApp,
  *              S05_MetaExtract.gs (_s05_systemType); _s06_saveTxt כותב לתיקיית Converted_TXT.
  * @callers     runS06Icon (ViewEngine.gs, אייקון "S06 מתאם קלט" בעמודה M בניהול_מיילים): שורה — run_MedicalPilot_V2_6_2,
- *              אצווה — nightlyConvertBatch. _s06_textQuality — גם S07-S09; _s06_freeConvert — גם S08 (שער הכפולים)
+ *              אצווה — nightlyConvertBatch. _s06_textQuality — גם S07-S09; _s06_maskFinancial — גם S07, S19; _s06_freeConvert — גם S08 (שער הכפולים)
  * @functions   run_MedicalPilot_V2_6_2, _processBatch, _processRow,
  *              execute_Visual_Path, execute_Direct_Path, execute_Doc_Path,
  *              execute_Image_Path, execute_Text_Path, execute_Sheet_Path,
@@ -28,8 +29,8 @@
  *              _visualPathFallbackFreeText_S06
  *              S06_ADAPTER (קבוע), _s06_freeConvert, _s06_textQuality, _s06_sheetToText, _s06_buildTxt, _s06_saveTxt,
  *              S06_RUN (קבוע), _s06_adapterPlan, _s06_txtFolder, _s06_adapterRow, _s06_adapterBatch, _s06_adapterActiveRow,
- *              s06_diagnostics_ErrorCodeSummary
- * @changes     [v1.9.0] Task #293 — מתאם הקלט מחובר לייצור במקום ההמרה ב-Gemini
+ *              s06_diagnostics_ErrorCodeSummary, S06_MASK (קבוע), _s06_maskFinancial, _s06_maskTokens
+ * @changes     [v1.10.1] Task #197 — הסתרת פרטי תשלום: נוספו צורות הכתיבה של ההמרה החדשה
  */
 // ══════════════════════════════════════════════════════════════════
 // פונקציית ליבה — קריאת Gemini דרך מנהל מחלצים
@@ -933,6 +934,7 @@ function _s06_freeConvert(fileId) {
     }
 
     res.text  = String(text || "").replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    res.text  = _s06_maskFinancial(res.text).text; // [Task #197] לפני כל ספירה, שמירה או השוואה
     res.chars = res.text.length;
     res.words = res.text ? res.text.split(/\s+/).filter(function (w) { return w !== ""; }).length : 0;
     res.lines = res.text ? res.text.split("\n").filter(function (l) { return l.trim() !== ""; }).length : 0;
@@ -954,6 +956,80 @@ function _s06_freeConvert(fileId) {
   }
   res.ms = Date.now() - t0;
   return res;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #197] הסתרת פרטי תשלום בטקסט: כרטיס אשראי (מספר מלא, מספר מוסתר, 4 ספרות אחרונות, תוקף, שובר)
+// וחשבון בנק (IBAN ומספר חשבון). הזיהוי לפי ההקשר — רק במסמך שמוזכר בו כרטיס אשראי או בנק — כדי לא לפגוע
+// במספרים רפואיים, בסכומים ובמספרי חוזה. מחזיר { text, found }: found — הערכים שהוסתרו, לשימוש בזיכרון בלבד;
+// אסור לרשום אותם ביומן או בגליון.
+// ══════════════════════════════════════════════════════════════════
+const S06_MASK = "[הוסתר]";
+
+function _s06_maskFinancial(text) {
+  const src = String(text || "");
+  const found = {};
+  const add = function (v) { if (v) found[v] = true; };
+  const isCard = /אשראי|בספרו\S? \d{4}|ישראכרט|מסטרקארד|דיינרס|אמריקן אקספרס|visa|mastercard|isracard|amex/i.test(src);
+  const isBank = /בנק|סניף|IBAN/i.test(src);
+  const each = function (re, fn) { let m; while ((m = re.exec(src)) !== null) { fn(m); if (m.index === re.lastIndex) re.lastIndex++; } };
+
+  // IBAN ישראלי (19 ספרות אחרי ספרות הביקורת; בהמרה נוספות או חסרות לפעמים). אחרי בנק וסניף — מספר החשבון
+  each(/IL\d{2}[ -]?(?:\d[ -]?){16,23}\d(?!\d)/gi, function (m) {
+    add(m[0]);
+    add(m[0].replace(/\D/g, "")); // אותן ספרות בלי האותיות
+    const account = m[0].replace(/\D/g, "").substring(8).replace(/^0+/, "");
+    if (account.length >= 5) add(account);
+  });
+  each(/(?:^|[^\d])(\d{19,24})[\s]?IL(?![A-Za-z])/g, function (m) { // בהמרה מ-PDF האותיות עוברות לפעמים לסוף
+    add(m[0].replace(/^[^\d]/, "")); add(m[1]);
+    const account = m[1].substring(8).replace(/^0+/, "");
+    if (account.length >= 5) add(account);
+  });
+
+  if (isCard) {
+    each(/(?:\d[ -]?){14,16}/g, function (m) { // מספר מלא — רק אם ספרת הביקורת תקינה
+      const d = m[0].replace(/\D/g, "");
+      let sum = 0;
+      d.split("").reverse().forEach(function (c, i) { const n = Number(c) * (i % 2 ? 2 : 1); sum += n > 9 ? n - 9 : n; });
+      if (/^[3-6]/.test(d) && sum % 10 === 0) add(m[0].trim());
+    });
+    const last4 = function (v) { add(v); };
+    each(/[xX*•]{4,}[\s-]?(\d{4})(?!\d)/g, function (m) { add(m[0]); last4(m[1]); });
+    each(/(?:אשראי|ישראכרט|מסטרקארד|דיינרס|visa|mastercard)[^\d]{0,40}?(\d{4})(?![\d,.]?\d)/gi, function (m) {
+      if (!/^(19|20)\d\d$/.test(m[1])) last4(m[1]);
+    });
+    each(/(?:בספרו\S?\s+|\.{2,}\s?)(\d{4})(?!\d|[.,]\d)/g, function (m) { if (!/^(19|20)\d\d$/.test(m[1])) last4(m[1]); });
+    each(/(?:^|[^\d.,\/])(\d{4})[\s|]+(?:ישראכרט|ויזה|מסטרקארד|visa|mastercard)/gi, function (m) { if (!/^(19|20)\d\d$/.test(m[1])) last4(m[1]); });
+    if (/כ\.א\./.test(src)) { // קבלת תרומה: טור כרטיס אשראי — ספרות אחרונות ואחריהן סכום
+      each(/(?:^|[^\d.,\/])(\d{4})[\s|]+(?=[\d,]+\.\d{2}(?!\d))/g, function (m) { if (!/^(19|20)\d\d$/.test(m[1])) last4(m[1]); });
+    }
+    each(/(?:^|[^\d.,\/])(\d{4})[\s|]+\d[\s|]+(?:ש"ח|₪)/g, function (m) { if (!/^(19|20)\d\d$/.test(m[1])) last4(m[1]); }); // ספרות אחרונות, מספר תשלומים ומטבע
+    each(/בתוקף[^\d]{0,12}(\d{2}\/\d{2})(?![\/\d])/g, function (m) { add(m[1]); });
+    each(/(?:^|[^\d\/])(\d{2}\/\d{2})[\s|]+בתוקף/g,     function (m) { add(m[1]); });
+    each(/שובר[^\d]{0,6}(\d{6,9})(?!\d)/g,               function (m) { add(m[1]); });
+    each(/(?:^|\D)(\d{6,9})[\s|:]+שובר/g,                function (m) { add(m[1]); });
+    each(/אשראי[^\d]{0,10}\d{4}[^\d]{1,5}\d{3}[^\d]{1,5}(\d{7,9})(?!\d)/g, function (m) { add(m[1]); });
+  }
+
+  if (isBank) { // "חשבון" ולא "חשבונית" או "חשבון חוזה"; בין המילה למספר מותרים מספרי בנק וסניף
+    each(/חשבון(?!ית)(?![\s|]*חוזה)[^\d]{0,15}(?:\d{2,3}[^\d]{1,5}){0,2}(\d{5,8})(?!\d|[.,]\d)/g, function (m) { add(m[1]); });
+  }
+
+  const list = Object.keys(found);
+  return { text: _s06_maskTokens(src, list), found: list };
+}
+
+// החלפת ערכים שלמים בלבד — מספר שהוא חלק ממספר ארוך יותר או מסכום לא מוחלף
+function _s06_maskTokens(text, tokens) {
+  let out = String(text || "");
+  tokens.slice().sort(function (a, b) { return b.length - a.length; }).forEach(function (v) {
+    const safe = v.replace(/[.*+?^${}()|[\]\\\/-]/g, "\\$&");
+    out = out.replace(new RegExp("(^|[^\\d])" + safe + "(?!\\d|[.,]\\d)", "g"), function (m, before, at, all) {
+      return /\d[.,]$/.test(all.substring(0, at) + before) ? m : before + S06_MASK;
+    });
+  });
+  return out;
 }
 
 // איכות הטקסט — אחוז המילים שמערבבות ספרה ואות עברית באותה מילה (למשל "0ח48סמ407").
