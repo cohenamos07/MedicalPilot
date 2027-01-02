@@ -1,6 +1,6 @@
 /**
  * @file        S17_InfographicApp.gs
- * @version 1.13.0 | @updated 27/12/2026 21:39 | @service S17
+ * @version 1.14.0 | @updated 02/01/2027 20:17 | @service S17
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S17_InfographicApp.gs
  * @description יישום האינפוגרפיקה לרופא (Task #260) — צד השרת. בונה את נתוני התצוגה מהקודים בלבד (לא
  *              מקריאת המסמך) ומגיש את App_Infographic.html בשתי דרכים: יישום ווב (doGet, גישה "רק אני")
@@ -18,6 +18,7 @@
  *                Doc_Date (s17_docDates), המינון מהמסמך האחרון שיש בו מינון (s17_medDose), "הופסק" ותאריך "נכון ל-";
  *                הנחיות (קוד, יעד, תאריך יעד, פתוחה/בוצעה) — יעד שזהה לתאריך המסמך נחשב בלי יעד, נוסח קבוע לא מוצג,
  *                הנחיה זהה פעם אחת; מספר המסמכים שנבדקו (s17_countSourceDocs).
+ *                המלצה לתביעת ביטוח (INS10) לא נכנסת לנתוני התצוגה בכלל.
  *              גנטיקה (s17_buildGen) — שורה לכל תכונה (מאוחדת לפי Trait_Code; שורה בלי קוד לא מוצגת), נטייה 0-3, ACMG.
  *              בעיות רפואיות — שם אחיד לפי מילון שמות נרדפים (S17_PROBLEM_SYNONYMS); ממצא שאינו בעיה והסבר כללי
  *                ממכתב ייעוץ גנטי מסומנים ולא נכנסים לרשימת הבעיות.
@@ -53,7 +54,8 @@
  *              הרשאות: openById, script.container.ui (auth_07/auth_08 ב-Auth_Check.gs).
  *              תלויות: ViewEngine.gs (_labInfographic_buildRecord, _labInfographic_loadIconMap,
  *              _labInfographic_blobToDataUri, LAB_INFOGRAPHIC_TRIGGER_ICON_FILE_ID,
- *              LAB_INFOGRAPHIC_SPECIALTY_FILTER), S13_ExtractMedical.gs (S13_BODY_SYSTEMS), appsscript.json
+ *              LAB_INFOGRAPHIC_SPECIALTY_FILTER), S13_ExtractMedical.gs (S13_BODY_SYSTEMS),
+ *              S15_EnrichCatalog.gs (_s15_isInsuranceRow), appsscript.json
  *              (בלוק webapp), פרויקט הצפייה MedicalPilot_Viewer (S18_LinkViewer.gs — מבנה הלשוניות ותבנית
  *              המזהה).
  * @callers     יישום ווב (doGet) | אייקון ביומן_אירועים_רפואי, תא E2 (runInfographicAppIconEvents) |
@@ -75,7 +77,7 @@
  *              S17_OWNER_KEY_PROP, S17_VIEW_SETTINGS, S17_OWNER_HASH_KEY, S17_WA_BASE, S17_LINK_COLS,
  *              S17_MAP_COL_LINK, S17_REF_BLOCK_LABEL, S17_MAIL_SHEET_NAME, S17_ORGAN_PACK_ID,
  *              S17_ORGAN_VIEW_ICONS, S17_PROBLEM_SYNONYMS, S17_NOT_PROBLEM, S17_BOILERPLATE_INSTR)
- * @changes     [v1.13.0] Task #293 — המסמך האחרון קובע, כללי תצוגה, תמונות איברים
+ * @changes     [v1.14.0] Task #197 — המלצות לתביעת ביטוח לא מוצגות
  */
 
 // ══════════════════════════════════════════════════════════════════
@@ -577,7 +579,9 @@ function s17_buildNow(ss) {
   const atcNames = {};
   s17_readCatalogBlock(codeSheet, S17_MAP_COL_ATC).forEach(function(o) { atcNames[o.code] = o.name; });
   const instrNames = {};
-  s17_readCatalogBlock(codeSheet, S17_MAP_COL_INSTR).forEach(function(o) { instrNames[o.code] = o.name; });
+  s17_readCatalogBlock(codeSheet, S17_MAP_COL_INSTR).forEach(function(o) {
+    if (!_s15_isInsuranceRow(o.code, "")) instrNames[o.code] = o.name;   // [Task #197]
+  });
 
   const docDates = s17_docDates(ss);
   const groups = {};
@@ -628,6 +632,8 @@ function s17_buildNow(ss) {
   const instructions = [];
   const openByText = {};
   s17_readSheetObjects(ss, S17_INSTR_SHEET_NAME).forEach(function(r) {
+    // [Task #197] המלצה לתביעת ביטוח — ענייני המטופל, לא מוצגת לצוות רפואי
+    if (_s15_isInsuranceRow(r["Instruction_Code"], r["Task_Type"])) return;
     const text = r["Task_Description"] || "";
     if (S17_BOILERPLATE_INSTR.test(text)) return;
     const due = (r["Due_Date"] && r["Due_Date"] !== r["Instruction_Date"]) ? r["Due_Date"] : "";
