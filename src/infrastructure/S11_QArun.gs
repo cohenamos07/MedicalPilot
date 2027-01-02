@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — S11_QArun.gs
- * @version 1.47.0 | @updated 28/12/2026 20:43 | @service S11
+ * @version 1.48.0 | @updated 02/01/2027 20:45 | @service S11
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S11_QArun.gs
  * @description בקרת סטטוסים על ניהול_מיילים, לפי ציר ההתקדמות S03→S09, בחלון S11_QADialog.html: בדיקה לפי קוד על
  *              כל הגליון, רשימת ממצאים ותיקון נבחרים. קודים פעילים: E0A, E35, E0B, E01-E08, E11-E17, E22, E27, E28.
@@ -29,7 +29,7 @@
  *            _qa_calculateDuplicates_E32, _qa_buildSummary, _qa_validateCol, _qa_clearStaleUFlag_Task163,
  *            _qa_applyFixes, findAnchorRowAndAuditVerified, qa_migrateNotesFromR_Task93,
  *            qa_migrateNoteColToColumn27_Task130, qa_findOrphanDuplicateRef_Task93
- * @changes [v1.47.0] Task #293 (+ #306) — מודל סטטוסים (E35), התאמה לצנרת החדשה, הגנת אירועים במחיקה
+ * @changes [v1.48.0] Task #197 — הסטטוס "חולץ ליומן אירועים ביטוחי" חוקי
  */
 // ══════════════════════════════════════════════════════════════════
 // קבועים
@@ -64,7 +64,8 @@ const QA_VALID_M = [
   "ממתין ל-Claude",
   "סווג — לא רפואי",
   "לוגו — נמחק",
-  "כפול מדויק"
+  "כפול מדויק",
+  "חולץ ליומן אירועים ביטוחי" // [Task #197] S19
 ];
 
 // [Task #293] מודל הסטטוסים — משמש את E0A, E13, E15, E17-E22, E27, E35
