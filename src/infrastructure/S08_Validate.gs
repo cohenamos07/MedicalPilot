@@ -1,7 +1,7 @@
 /**
  * MedicalPilot — S08_Validate.gs
  * @file        S08_Validate.gs
- * @version 1.2.0 | @updated 23/12/2026 21:58 | @service S08
+ * @version 1.3.0 | @updated 02/01/2027 20:45 | @service S08
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S08_Validate.gs
  * @description שער מ4 (כפולים) לשורות "עבר סיווג", וחלון האימות: תור Claude (אישור / תיקון ערכים), למידה ומחיקה
  *              מבוקרת. שורה תקינה ← "מאושר" (כניסה ל-S09); כפול / גרסה ← "ממתין ל-Claude".
@@ -10,7 +10,7 @@
  *              שער מ4 — כפולים לפי תוכן (_s08_contentDupGate, מופעל מ-_s08_gateRow): שורה או אצווה.
  *              וטו תאריך / מזהה שונה; מזהה נפוץ (כמו ת"ז) לא נחשב;
  *              השוואת טקסטי מתאם הקלט (S06) לפי מספרים, מילים ורצף שורות → "כפול" או "גרסה".
- *              מסמך שיש לו אירועים ביומן — לא נמחק (_s08_eventCounts), גם במחיקה המרוכזת.
+ *              מסמך שיש לו אירועים ביומן הרפואי או הביטוחי — לא נמחק (_s08_eventCounts), גם במחיקה המרוכזת.
  * @callers     runS08ViewIcon (ViewEngine.gs, אייקון "S08 כפולים ותור Claude" בעמודה O בניהול_מיילים) | S08_Sidebar.html
  *              _s08_gateIdentity, _s08_eventCounts — גם S09
  * @functions   showMainSidebar, _s08_getRowData, s08_loadRowData,
@@ -30,7 +30,7 @@
  *              _s08_compareText, _s08_sameDateRows, _s08_dupPlan, _s08_dupCheck, _s08_gateRow, _s08_gateBatch,
  *              _s08_gateActiveRow, _s08_isNewPathRow, _s08_formatDateForDisplay,
  *              S08_QUEUE (קבוע), _s08_isQueueRow, _s08_validDate, _s08_queuePlan, s08_resolveQueue, _s08_eventCounts
- * @changes     [v1.2.0] Task #293 (+ #306) — שער מ4 בייצור, תור Claude והגנת אירועים במחיקה
+ * @changes     [v1.3.0] Task #197 — הגנת המחיקה כוללת את היומן הביטוחי; שעת האישור לפי שעון ישראל
  */
 
 // ══════════════════════════════════════════════════════════════════
@@ -830,7 +830,7 @@ function s08_delete(row, deleteWhich) {
     if (eventCount > 0) {
       return {
         success: false,
-        msg: "⛔ שורה " + targetRow + " לא נמחקה — יש לה " + eventCount + " שורות ביומן_אירועים_רפואי. " +
+        msg: "⛔ שורה " + targetRow + " לא נמחקה — יש לה " + eventCount + " שורות ביומן האירועים. " +
              "בזוג כפול יש למחוק את השורה שאין לה אירועים."
       };
     }
@@ -1009,7 +1009,7 @@ function s08_deleteApproved() {
       try {
         const fileId = (sheet.getRange(row, 1).getValue() || "").toString().trim();
         if (fileId && eventCounts[fileId]) {
-          Logger.log("[S08] s08_deleteApproved — דולגה שורה " + row + ": " + eventCounts[fileId] + " שורות ביומן_אירועים_רפואי");
+          Logger.log("[S08] s08_deleteApproved — דולגה שורה " + row + ": " + eventCounts[fileId] + " שורות ביומן האירועים");
           blockedRows.push(row);
           return;
         }
@@ -1630,7 +1630,7 @@ function s08_resolveQueue(row, title, issuer, date, category, note, learn) {
     identity.gate = Object.assign({ reasons: [] }, old.gate || {}, {
       verdict:    "אושר ידנית",
       doubtCode:  cur.code,
-      approvedAt: Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), "dd/MM/yyyy HH:mm")
+      approvedAt: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm")
     });
     _s09n_writeIdentity(sheet, row, identity);
     sheet.getRange(row, 19).setValue("");
@@ -1654,6 +1654,7 @@ function s08_resolveQueue(row, title, issuer, date, category, note, learn) {
 }
 
 // [Task #306] מספר שורות ביומן_אירועים_רפואי לכל File_ID (עמודה L) — שורה עם אירועים לא נמחקת
+// [Task #197] נספרות גם השורות ב-יומן_אירועים_ביטוחי
 function _s08_eventCounts(ss) {
   const counts = {};
   const events = ss.getSheetByName("יומן_אירועים_רפואי");
@@ -1665,5 +1666,14 @@ function _s08_eventCounts(ss) {
     const id = (r[0] || "").toString().trim();
     if (id) counts[id] = (counts[id] || 0) + 1;
   });
+  const insurance = ss.getSheetByName("יומן_אירועים_ביטוחי");
+  const insFirst  = SHEET_CONFIG["יומן_אירועים_ביטוחי"].FIRST_DATA_ROW;
+  if (insurance && insurance.getLastRow() >= insFirst) {
+    insurance.getRange(insFirst, _sheetColByName("יומן_אירועים_ביטוחי", "File_ID"), insurance.getLastRow() - insFirst + 1, 1)
+      .getValues().forEach(function (r) {
+        const id = (r[0] || "").toString().trim();
+        if (id) counts[id] = (counts[id] || 0) + 1;
+      });
+  }
   return counts;
 }
