@@ -1,6 +1,6 @@
 /**
  * @file        ViewEngine.gs
- * @version 2.21.1 | @updated 29/12/2026 21:15 | @service VIEWENGINE
+ * @version 2.22.0 | @updated 31/12/2026 21:11 | @service VIEWENGINE
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/ViewEngine.gs
  * @description מנוע מבטים ואייקונים לכל הגליונות — נקרא מאייקוני הגליון בלבד, לא חלק מזרימת עיבוד אוטומטי.
  *              ניהול_מיילים — 13 אייקונים בעמודות קבועות (ICON_MAP, לעולם לא נמחקים או מוזזים): expand,
@@ -11,6 +11,8 @@
  *                S12 ארכיון (runArchiveView) — חסום כברירת מחדל (S12_ARCHIVE_ENABLED=false), הודעה בלבד.
  *              יומן_אירועים_רפואי — S10 שערי יומן ותור Claude, S13 פיצול ליעדים, S14 חזרות בין מסמכים, רענון שורות
  *                (מיון A-M ותיקון הפניות הכפילות J/K), אינפוגרפיקה (S17).
+ *              יומן_אירועים_ביטוחי — רענון שורות (מיון לפי מבוטח ותאריך, S_Row); אימות וחזרות — שלב 3 של #197.
+ *              כיסויי_פוליסה — סינון, S01/S02.
  *              יומן_מצב_רפואי — רענון שורות, QA כפולים, אימות S16, כרטיס אינפוגרפי ישן (_LAB; פונקציות
  *                _labInfographic_* משמשות גם את S17).
  *              מיפוי_קודים — רענון למידת קודי האירוע. תרופות_קבועות ושאר גליונות היעד — העשרה (S15) ואימות.
@@ -23,6 +25,7 @@
  * @impacts     ניהול_מיילים: פילטרים בלבד — לא כותב ערכים לתאים; runStatusCheck כותב צבע רקע לשורות שגויות.
  *              יומן_אירועים_רפואי: runS14ViewIconEvents כותב J/K בעקיפין (runS14, S14_QArun.gs); refreshMedicalEventsRows
  *              ממיינת את A-M, כותבת S_Row (G) ומעדכנת את J/K לשורה החדשה. updateSheetIconLabels — תוויות שורה 3 בלבד.
+ *              יומן_אירועים_ביטוחי: refreshInsuranceEventsRows ממיינת את כל העמודות וכותבת S_Row.
  *              מיפוי_קודים: refreshCodeMapLearning כותב לבלוק אירועים E-I בלבד (Raw_Value בשורה הריקה הבאה).
  *              runInfographicIconMedicalStatus_LAB — קריאה בלבד (יומן_מצב_רפואי, בלוקים A-D / E-I / J-N / Y-AC
  *              דרך _s16_readCatalogBlock, LAB_INFOGRAPHIC_SPECIALTY_MAP_FIRST_COL=10, תיקיית האייקונים
@@ -50,6 +53,7 @@
  *              runS09ViewIcon | runS10ViewIcon | runQAView | runArchiveView | _s12_archiveRow | _s12_moveFileByUrl |
  *              runStatusCheck | setupIcons | cleanAndResetIcons | debugIcons | runExpandViewEvents |
  *              runS10ViewIconEvents | runS13ViewIconEvents | runS14ViewIconEvents | refreshMedicalEventsRows |
+ *              _sheetColByName | refreshInsuranceEventsRows | runRefreshRowsIconInsurance |
  *              runRefreshRowsIconEvents | setupMedicalEventsIcons | runSortLearningExamplesIcon |
  *              refreshMedicalStatusRows | _codeMap_buildLookup | refreshCodeMapLearning | runRefreshIconCodeMap |
  *              runRefreshRowsIconMedicalStatus | _qaMedicalStatus_isDuplicatePair |
@@ -63,8 +67,8 @@
  *              _sheetStructure_ownedScripts | runRefreshIcon | runVerifyIcon | runQAIcon | _sheetAction_notAvailable
  *              (+ S12_ARCHIVE_ENABLED, S02_ICON_SCRIPT/LABEL/ROW/TARGETS, SHEET_ICON_ROW/LABEL_ROW/MIN_ROW_HEIGHT/
  *              GROUPS/FILES/CATALOG/LEGACY_SCRIPTS/PLACEMENT, SHEET_STRUCTURE_TRIAL_SHEET,
- *              SHEET_STRUCTURE_TIME_LIMIT_MS, SHEET_STRUCTURE_RESUME_KEY, MULTI_SELECT_COLUMNS)
- * @changes     [v2.21.1] Task #196 — "רענן תצוגה" גולל לשורה המוצגת הראשונה אחרי סינון
+ *              SHEET_STRUCTURE_TIME_LIMIT_MS, SHEET_STRUCTURE_RESUME_KEY, MULTI_SELECT_COLUMNS, INSURANCE_EVENTS_SHEET_NAME)
+ * @changes     [v2.22.0] Task #197 — אייקונים ורענון שורות ליומן_אירועים_ביטוחי, אייקונים ל-כיסויי_פוליסה
  */
 const VIEW_SHEET_NAME = "ניהול_מיילים";
 const VIEW_TOTAL_COLS = 27;
@@ -1472,6 +1476,82 @@ function runRefreshRowsIconEvents() {
   }
 }
 // ══════════════════════════════════════════════════════════════════
+// [Task #197] רענון שורות ביומן_אירועים_ביטוחי — מיון לפי מבוטח ואז תאריך, ועדכון S_Row מול ניהול_מיילים לפי
+// File_ID. העמודות מאותרות לפי שם ב-SHEETS_MAP (COLUMN_MAP.gs) ולא לפי מספר קבוע — הסדר שונה מהיומן הרפואי.
+// ══════════════════════════════════════════════════════════════════
+const INSURANCE_EVENTS_SHEET_NAME = "יומן_אירועים_ביטוחי";
+
+function _sheetColByName(sheetName, colName) {
+  const def = (SHEETS_MAP[sheetName] || []).filter(function(c) { return c.name === colName; })[0];
+  if (!def) throw new Error("עמודה " + colName + " לא מוגדרת לגליון " + sheetName);
+  return def.col;
+}
+
+function refreshInsuranceEventsRows() {
+  try {
+    const name  = INSURANCE_EVENTS_SHEET_NAME;
+    const ss    = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss.getSheetByName(name);
+    const mail  = ss.getSheetByName(VIEW_SHEET_NAME);
+    if (!sheet) return { error: "גליון '" + name + "' לא נמצא." };
+    if (!mail)  return { error: "גליון '" + VIEW_SHEET_NAME + "' לא נמצא." };
+
+    const first   = SHEET_CONFIG[name].FIRST_DATA_ROW;
+    const numRows = sheet.getLastRow() - first + 1;
+    if (numRows < 1) return { sorted: 0, updated: 0, notFound: 0 };
+
+    // המיון על כל העמודות המוגדרות — כדי שכל שורה תזוז בשלמותה
+    sheet.getRange(first, 1, numRows, SHEETS_MAP[name].length).sort([
+      { column: _sheetColByName(name, "Insured_Name"), ascending: true },
+      { column: _sheetColByName(name, "Event_Date"),   ascending: true }
+    ]);
+
+    const rowByFileId = {};
+    const mailFirst   = SHEET_CONFIG[VIEW_SHEET_NAME].FIRST_DATA_ROW;
+    const mailRows    = mail.getLastRow() - mailFirst + 1;
+    if (mailRows > 0) {
+      mail.getRange(mailFirst, 1, mailRows, 1).getValues().forEach(function(r, i) {
+        const id = (r[0] || "").toString().trim();
+        if (id) rowByFileId[id] = mailFirst + i;
+      });
+    }
+
+    let updated = 0, notFound = 0;
+    const sRows = sheet.getRange(first, _sheetColByName(name, "File_ID"), numRows, 1).getValues().map(function(r) {
+      const id = (r[0] || "").toString().trim();
+      if (rowByFileId[id]) { updated++; return [rowByFileId[id]]; }
+      if (id) notFound++;
+      return [""];
+    });
+    sheet.getRange(first, _sheetColByName(name, "S_Row"), numRows, 1).setValues(sRows);
+    return { sorted: numRows, updated: updated, notFound: notFound };
+  } catch (e) {
+    Logger.log("[ViewEngine] שגיאה ב-refreshInsuranceEventsRows: " + e.toString());
+    return { error: e.message };
+  }
+}
+
+function runRefreshRowsIconInsurance() {
+  const ui = SpreadsheetApp.getUi();
+  const confirm = ui.alert(
+    "רענון שורות",
+    "גליון: " + INSURANCE_EVENTS_SHEET_NAME + "\n" +
+    "האם למיין את הגליון (מבוטח → תאריך) ולעדכן שורת מקור (S_Row) מול ניהול_מיילים?",
+    ui.ButtonSet.YES_NO
+  );
+  if (confirm !== ui.Button.YES) return;
+  const result = refreshInsuranceEventsRows();
+  if (result.error) { ui.alert("שגיאה", result.error, ui.ButtonSet.OK); return; }
+  ui.alert(
+    "רענון שורות — הושלם",
+    "מוין: " + result.sorted + " שורות\n" +
+    "עודכנו (S_Row נמצא): " + result.updated + "\n" +
+    "לא נמצא מקור: " + result.notFound,
+    ui.ButtonSet.OK
+  );
+}
+
+// ══════════════════════════════════════════════════════════════════
 // [v2.5.0] setupMedicalEventsIcons — הכנסת 2 איקונים אוטומטית
 // לגליון יומן_אירועים_רפואי — שורה 2
 // עמודה A = runExpandViewEvents | עמודה C = runS10ViewIconEvents
@@ -2537,6 +2617,21 @@ const SHEET_ICON_PLACEMENT = {
     { col: 7, icon: "S01" },
     { col: 8, icon: "S02" }
   ]},
+  // [Task #197] אותם אייקונים ואותם תאים כמו ביומן הרפואי; בלי אינפוגרפיקה ובלי S13. אימות וחזרות — יחוברו בשלב 3
+  "יומן_אירועים_ביטוחי": { row3Base: "#CFE2F3",
+    colWidths: { 1: 105, 2: 90, 3: 110, 4: 150 }, icons: [
+    { col: 1, icon: "REFRESH", label: "[ רענן שורות ]" },
+    { col: 3, icon: "VERIFY" },
+    { col: 4, icon: "QA", label: "[ חזרות בין מסמכים ]" },
+    { col: 7, icon: "S01" },
+    { col: 8, icon: "S02" }
+  ]},
+  "כיסויי_פוליסה": { row3Base: "#CFE2F3",
+    colWidths: { 1: 120, 2: 220 }, icons: [
+    { col: 1, icon: "FILTER" },
+    { col: 3, icon: "S01" },
+    { col: 4, icon: "S02" }
+  ]},
   "יומן_מצב_רפואי": { row3Base: "#CFE2F3", icons: [
     { col: 1, icon: "REFRESH", label: "[ רענן שורות ]" },
     { col: 2, icon: "VERIFY",  label: "[ S16 אימות ]" },
@@ -2909,6 +3004,7 @@ function runRefreshIcon() {
   switch (name) {
     case MEDICAL_EVENTS_SHEET_NAME: runRefreshRowsIconEvents();        return;
     case MEDICAL_STATUS_SHEET_NAME: runRefreshRowsIconMedicalStatus(); return;
+    case INSURANCE_EVENTS_SHEET_NAME: runRefreshRowsIconInsurance();   return; // [Task #197]
     case CODE_MAP_SHEET_NAME:       runRefreshIconCodeMap();           return;
     case "ניהול_משימות":
       if (typeof task_RefreshList === "function") { task_RefreshList(); return; }
