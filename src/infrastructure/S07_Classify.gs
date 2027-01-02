@@ -1,6 +1,6 @@
 /**
  * @file        S07_Classify.gs
- * @version 2.17.1 | @updated 30/12/2026 21:10 | @service S07
+ * @version 2.18.0 | @updated 02/01/2027 21:40 | @service S07
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S07_Classify.gs
  * @description שערים מ2 (זהות) + מ3 (סיווג תוכן) לשורות "הומר ל-TXT" חדשות (I ו-Z ריקים) — פירוט למטה.
  *              מסלול ישן (executeS07Classification) — קוד מת עד סוף הפיתוח: סיווג בעזרת Gemini,
@@ -38,8 +38,8 @@
  *              S07_GATE (קבוע) | S07_OWNER_ISSUER (קבוע) | _s07_identityPrompt | _s07_identityExamples
  *              _s07_identityCall | _s07_norm | _s07_issuerKnown | _s07_gateCheck
  *              S07_RUN (קבוע) | _s07_isGateRow | _s07_knownIssuers | _s07_adapterBody | _s07_gatePlan
- *              _s07_gateRow | _s07_gateBatch | _s07_gateActiveRow
- * @changes     [v2.17.1] Task #222 — רישום גם של טוקני הפלט בתעודת הזהות
+ *              _s07_gateRow | _s07_gateBatch | _s07_gateActiveRow | _s07_dropFinancial
+ * @changes     [v2.18.0] Task #197 — פרטי כרטיס אשראי וחשבון בנק לא נשמרים בתעודת הזהות
  */
 // ══════════════════════════════════════════════════════════════════
 // גשר לתפריט
@@ -740,7 +740,7 @@ function _s07_identityPrompt(examplesBlock) {
 - doctor — שם הרופא החתום או המטפל, אם כתוב. אם אין — ריק
 - date — תאריך ביצוע הבדיקה / הניתוח / הביקור, או תאריך המסמך אם אינו רפואי, בפורמט DD/MM/YYYY. לא תאריך הדפסה או הורדה. אם אין תאריך — ריק. לעולם אל תנחש תאריך
 - identifier — מספר מזהה של המסמך עצמו שכתוב בו (מספר דוח, הזמנה, דגימה, פתולוגיה, קבלה, תביעה). לא מספר תעודת זהות של המטופל, לא מספר טלפון ולא מספר חבר. אם אין — ריק
-- key_values — עד ${S07_GATE.MAX_KEY_VALUES} ערכים מספריים מתוכן המסמך, כל אחד בדיוק כפי שנכתב (ללא יחידה): תוצאות, מדידות, סכומים. לא טווחי נורמה / ערכי ייחוס, לא מספר טלפון, תעודת זהות או מיקוד. אם אין — מערך ריק
+- key_values — עד ${S07_GATE.MAX_KEY_VALUES} ערכים מספריים מתוכן המסמך, כל אחד בדיוק כפי שנכתב (ללא יחידה): תוצאות, מדידות, סכומים. לא טווחי נורמה / ערכי ייחוס, לא מספר טלפון, תעודת זהות או מיקוד. לעולם לא פרטי כרטיס אשראי (גם לא 4 ספרות אחרונות, תוקף או שובר) ולא מספר בנק, סניף או חשבון. אם אין — מערך ריק
 - אל תמציא מידע שאינו במסמך${examplesBlock || ""}`;
 }
 
@@ -1007,6 +1007,18 @@ function _s07_gatePlan(call, gate) {
   return plan;
 }
 
+// [Task #197] הזהות נקראת מהמסמך המקורי, שבו פרטי התשלום גלויים. במסמך שהוסתר בו משהו (S06_MASK בטקסט) —
+// נשמרים רק ערכים שמופיעים בטקסט המוסתר. בכל מסמך — ערך שהוא עצמו IBAN או מספר כרטיס מוסתר נמחק.
+function _s07_dropFinancial(identity, body) {
+  const masked = String(body || "").indexOf(S06_MASK) !== -1;
+  const keep = function (v) {
+    if (/[xX*•]{4,}\s?-?\d{4}|IL\d{2}[ -]?(?:\d[ -]?){16,23}\d/i.test(v)) return false;
+    return !masked || !/\d/.test(v) || String(body).indexOf(v) !== -1;
+  };
+  identity.key_values = (identity.key_values || []).filter(keep);
+  if (identity.identifier && !keep(identity.identifier)) identity.identifier = "";
+}
+
 // שורה אחת: קריאת זהות + שער → כתיבה. data — כל שורות הגליון (A-Z), i — אינדקס השורה בתוכן
 function _s07_gateRow(ss, sheet, data, i, firstRow) {
   const row    = i + firstRow;
@@ -1017,6 +1029,7 @@ function _s07_gateRow(ss, sheet, data, i, firstRow) {
   const textOk = !!body.trim() && _s06_textQuality(body).ratio <= S06_ADAPTER.GARBLE_RATIO;
 
   const call = _s07_identityCall(fileId, body, _s07_identityExamples(ss, fileId, body));
+  if (call.identity) _s07_dropFinancial(call.identity, body); // [Task #197] לפני הבדיקות והכתיבה
   const gate = call.identity ? _s07_gateCheck(call.identity, body, textOk, _s07_knownIssuers(ss, data, i)) : null;
   const plan = _s07_gatePlan(call, gate);
 
