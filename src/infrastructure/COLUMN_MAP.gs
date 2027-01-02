@@ -1,6 +1,6 @@
 /**
  * MedicalPilot — COLUMN_MAP.gs
- * @version 2.28.3 | @updated 29/12/2026 20:55 | @service COLUMN_MAP
+ * @version 2.31.0 | @updated 02/01/2027 20:45 | @service COLUMN_MAP
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/COLUMN_MAP.gs
  * @description מאגר עמודות מרכזי — Single Source of Truth לכל גיליוני המערכת: SHEET_CONFIG (שורות כותרת,
  *          שורת נתונים ראשונה, קבוצה, עמודות מקובעות), SHEETS_MAP (שם, מספר, אזור, כותבים, קוראים, ערכים
@@ -10,6 +10,7 @@
  *          הנחיות_רפואיות_ומשימות (13), דוגמאות_למידה (8), דוגמאות_למידה_S10 (11), מנהל_משאבים (11 — לא
  *          ב-SHEET_CONFIG עד #291), מסנכרן_קבצים (15), פרופיל_מטופלים_מטפלים (21), ניהול_משימות (SHEET_CONFIG
  *          בלבד), מיפוי_קודים (98: בלוקים צמודים A-CM, רזרבה AN-AZ ו-CN, טווחי_ייחוס CO-CT).
+ *          יומן_אירועים_ביטוחי (27), כיסויי_פוליסה (27).
  *          תלויים ישירים: S03 (A-H), S05 (M,O,P,R,S,T), S06 (M,O,P,Q,S,T,X,Y,Z), S07 (I,J,K,L,M,N,Q,R,S,T),
  *          S08 (I,J,K,L,M,U), S09 (יומן_אירועים_רפואי, גליון S10), S13 (5 גליונות היעד), S15 / S16 / S17
  *          (גליונות היעד ובלוקי מיפוי_קודים).
@@ -19,7 +20,7 @@
  *          printSheetMap, restoreHeaders, checkWritePermissions — כלי אבחון ידני בלבד; restoreHeaders אינה
  *          ניתנת להרצה ישירה מהעורך (getUi()).
  *          _medDate_normalizeDate — נורמליזציית תאריך משותפת, נקראת מ-S07, S08 ו-S11.
- * @callers System_Doc_Builder (buildSheetFromMap, buildMedicalEventsSheet), ViewEngine (restoreHeaders,
+ * @callers System_Doc_Builder (buildSheetFromMap, buildMedicalEventsSheet), ViewEngine (restoreHeaders, refreshInsuranceEventsRows,
  *          setupSheetStructure — GROUP / FROZEN_ROWS / FROZEN_COLS (פרופיל_מטופלים_מטפלים: 5), אייקונים, מצב הוספה H/I), כל שירותי
  *          ה-Pipeline, S15_EnrichCatalog (SHEET_CONFIG — גליונות היעד ובלוקי הקטלוג), S17_InfographicApp
  *          (פרופיל_מטופלים_מטפלים — כולל קישורי ההפצה R-U מ-Task #299, שיוך_איברים, טווחי_ייחוס), QA_Tests (תוכניות זמניות)
@@ -27,7 +28,7 @@
  *            insertEditorGitLinesColumns, printSheetMap, printColumnDetail,
  *            restoreHeaders, checkWritePermissions, buildSheetFromMap,
  *            buildDevSyncSheet, _promptSheetName, _colToLetter, _letterToCol, _medDate_normalizeDate
- * @changes     [v2.28.3] Task #196 — הערך WhatsApp בעמודה C (Source)
+ * @changes     [v2.31.0] Task #197 — סגירת אירוע ללא תביעה (Claim_Status), קודי החלטה ב-S19
  */
 // ══════════════════════════════════════════════════════════════════
 // תיעוד — מבנה עמודות גליון ניהול_מיילים
@@ -70,6 +71,22 @@ const SHEET_CONFIG = {
     FIRST_DATA_ROW: 5,  // שורת נתונים ראשונה — כל לולאה מתחילה כאן
     GROUP:          "א1",
     FROZEN_COLS:    6
+  },
+  // [Task #197] יומן אירועים ביטוחי — שורה לכל אירוע (קבלה, הגשה, החלטה, ערעור, תשלום)
+  "יומן_אירועים_ביטוחי": {
+    FROZEN_ROWS:    4,
+    HEADER_ROW:     4,
+    FIRST_DATA_ROW: 5,
+    GROUP:          "א1",
+    FROZEN_COLS:    4
+  },
+  // [Task #197] קטלוג כיסויים מהפוליסות — שורה לכל סעיף, מקור לבדיקת התביעות
+  "כיסויי_פוליסה": {
+    FROZEN_ROWS:    4,
+    HEADER_ROW:     4,
+    FIRST_DATA_ROW: 5,
+    GROUP:          "א2",
+    FROZEN_COLS:    2
   },
   "דוגמאות_למידה": {
     FROZEN_ROWS:    4,  // שורות 1-4 מוקפאות — לא לגעת בקוד
@@ -180,7 +197,7 @@ const SHEETS_MAP = {
     { col: 10, name: "Doc_Issuer",        zone: "Content Metadata", writers: ["S07","S08","S09"],                      readers: [],                          values: "טקסט חופשי",                                                                           notes: "מנפיק המסמך" },
     { col: 11, name: "Doc_Date",          zone: "Content Metadata", writers: ["S07","S08","S09"],                      readers: [],                          values: "תאריך",                                                                                notes: "תאריך המסמך עצמו" },
     { col: 12, name: "Doc_Category",      zone: "Content Metadata", writers: ["S07","S08","S09"],                      readers: [],                          values: "רפואי|חשבונאי|משפטי|ביטוחי|אחר",                                                       notes: "קטגוריה" },
-    { col: 13, name: "Pipeline_Status",   zone: "סטטוסים",          writers: ["S05","S06","S07","S08","S09"],          readers: ["S06","QA"],                values: "ממתין להמרה ל-TXT|הומר ל-TXT|עבר סיווג|ממתין לאימות|מאושר|חולץ ליומן אירועים|חולץ ליומן אירועים רפואי|ממתין ל-Claude|סווג — לא רפואי",         notes: "סטטוס הרשומה ב-pipeline. [Task #293] מסלול S09 החדש: ריק/ממתין להמרה ל-TXT → חולץ ליומן אירועים רפואי | ממתין ל-Claude (כפול חשוד / אין אירועים) | סווג — לא רפואי" },
+    { col: 13, name: "Pipeline_Status",   zone: "סטטוסים",          writers: ["S05","S06","S07","S08","S09"],          readers: ["S06","QA"],                values: "ממתין להמרה ל-TXT|הומר ל-TXT|עבר סיווג|ממתין לאימות|מאושר|חולץ ליומן אירועים|חולץ ליומן אירועים רפואי|חולץ ליומן אירועים ביטוחי|ממתין ל-Claude|סווג — לא רפואי",         notes: "סטטוס הרשומה ב-pipeline. [Task #293] מסלול S09 החדש: ריק/ממתין להמרה ל-TXT → חולץ ליומן אירועים רפואי | ממתין ל-Claude (כפול חשוד / אין אירועים) | סווג — לא רפואי" },
     { col: 14, name: "Extraction_Status", zone: "סטטוסים",          writers: ["S07"],                                  readers: [],                          values: "ממתין|חולץ חלקי|חולץ מלא",                                                             notes: "סטטוס חילוץ תוכן" },
     { col: 15, name: "File_Type",         zone: "טכני",             writers: ["S05","S06"],                            readers: ["QA"],                      values: "SYSTEM_PDF|SYSTEM_IMG|SYSTEM_GDOC|SYSTEM_DOCX|SYSTEM_TXT|SYSTEM_SHEET",          notes: "סוג קובץ לפי MIME" },
     { col: 16, name: "File_Size",         zone: "טכני",             writers: ["S05","S06"],                            readers: ["QA"],                      values: "XX KB|XX MB",                                                                          notes: "גודל קובץ" },
@@ -252,6 +269,66 @@ const SHEETS_MAP = {
     { col: 11, name: "Duplicate_Target_Ref", zone: "טכני",   writers: ["S14"], readers: ["S14"], values: "מספר שורה",            notes: "[Task #187] שורת העוגן בקבוצת הכפילות — Union-Find לפי מספר שורה, נגזר מחדש בכל סריקת S14" },
     { col: 12, name: "File_ID",              zone: "טכני",   writers: ["S09"], readers: ["S11","S13"], values: "Drive ID",       notes: "מזהה קובץ מקורי בדרייב — הועבר לכאן מעמודה G כדי לפנות מקום ל-S_Row. נקרא ע\"י S11 (בדיקת כפילות מול ניהול_מיילים) ו-S13 (חילוץ מהמסמך המקורי)" },
     { col: 13, name: "Source_Citation",      zone: "תוכן",   writers: ["S09"], readers: [],            values: "טקסט חופשי",    notes: "[Task #293 שלב 5] ציטוט מהמקור התומך בפריט — לשימוש עתידי בשער הבדיקה (שער 7, בדיקה 1: נאמנות למקור)" }
+  ],
+  // [Task #197] המידע הביטוחי בתחילת הגליון, עמודות המערכת בסופו. עמודה חדשה — תמיד אחרי האחרונה
+  "יומן_אירועים_ביטוחי": [
+    { col: 1, name: "Event_Date", zone: "אירוע", writers: ["S19"], readers: [], values: "תאריך DD/MM/YYYY", notes: "תאריך האירוע: הנפקת הקבלה, הגשת התביעה או מועד ההחלטה" },
+    { col: 2, name: "Event_Type", zone: "אירוע", writers: ["S19"], readers: [], values: "קבלה|הגשה|החלטה|ערעור|תשלום", notes: "סוג האירוע" },
+    { col: 3, name: "Insured_Name", zone: "אירוע", writers: ["S19"], readers: [], values: "טקסט חופשי", notes: "שם המבוטח" },
+    { col: 4, name: "Issuer", zone: "אירוע", writers: ["S19"], readers: [], values: "טקסט חופשי", notes: "הגוף שהמסמך קשור אליו: מבטח, או ספק השירות בקבלה" },
+    { col: 5, name: "Insurance_Branch", zone: "אירוע", writers: ["S19"], readers: [], values: "בריאות|שיניים|סיעוד|חיים|רכב|דירה|ביטוח לאומי|אחר", notes: "ענף הביטוח" },
+    { col: 6, name: "Claim_Status", zone: "תביעה", writers: ["S19","עמוס"], readers: [], values: "הוגש|אושר|אושר חלקית|נדחה|בערעור|שולם|נסגר ללא תביעה", notes: "מצב התביעה; ריק בקבלה שעוד לא נתבעה. \"נסגר ללא תביעה\" — בחירה ידנית של עמוס: האירוע סגור, ולא יומלץ לתבוע עליו" },
+    { col: 7, name: "Claim_Number", zone: "תביעה", writers: ["S19"], readers: [], values: "טקסט", notes: "מספר תביעה — מקשר בין שורות של אותה תביעה" },
+    { col: 8, name: "Amount_Submitted", zone: "תביעה", writers: ["S19"], readers: [], values: "מספר (ש\"ח)", notes: "הסכום שהוגש, או סכום הקבלה" },
+    { col: 9, name: "Amount_Approved", zone: "תביעה", writers: ["S19"], readers: [], values: "מספר (ש\"ח)", notes: "הסכום שאושר לתשלום" },
+    { col: 10, name: "Summary", zone: "תוכן", writers: ["S19"], readers: [], values: "טקסט חופשי", notes: "תקציר האירוע" },
+    { col: 11, name: "Decision_Code", zone: "החלטה", writers: ["S19"], readers: [], values: "D01-D10, D99", notes: "קוד החלטה — רשימה סגורה, S19_DECISION_CODES ב-S19_Insurance.gs" },
+    { col: 12, name: "Decision_Reason", zone: "החלטה", writers: ["S19"], readers: [], values: "טקסט חופשי", notes: "נימוק ההחלטה כפי שכתוב במסמך" },
+    { col: 13, name: "Action_Required", zone: "החלטה", writers: ["S19"], readers: [], values: "טקסט חופשי", notes: "פעולה נדרשת מהמבוטח" },
+    { col: 14, name: "Deadline", zone: "החלטה", writers: ["S19"], readers: [], values: "תאריך DD/MM/YYYY", notes: "מועד אחרון — רק אם כתוב במסמך; התיישנות לא מחושבת" },
+    { col: 15, name: "Service_Date", zone: "שירות", writers: ["S19"], readers: [], values: "תאריך DD/MM/YYYY", notes: "מועד השירות או מקרה הביטוח" },
+    { col: 16, name: "Service_Code", zone: "שירות", writers: ["S19"], readers: [], values: "טקסט", notes: "קוד השירות כפי שמודפס במסמך (למשל 93307)" },
+    { col: 17, name: "Receipt_Number", zone: "שירות", writers: ["S19"], readers: [], values: "טקסט", notes: "מספר קבלה — מקשר בין תביעות על אותה הוצאה" },
+    { col: 18, name: "Policy_Number", zone: "פוליסה", writers: ["S19"], readers: [], values: "טקסט", notes: "מספר פוליסה" },
+    { col: 19, name: "Coverage_Code", zone: "פוליסה", writers: ["S19"], readers: [], values: "קוד מ-כיסויי_פוליסה", notes: "הסעיף בפוליסה שהאירוע נבדק מולו" },
+    { col: 20, name: "Medical_Event_Ref", zone: "קישור", writers: ["S19"], readers: [], values: "Drive ID", notes: "מזהה המסמך הרפואי הקשור — לא מספר שורה, כי שורות זזות" },
+    { col: 21, name: "S_Row", zone: "טכני", writers: ["VIEWENGINE"], readers: [], values: "מספר שורה", notes: "שורת המקור בניהול_מיילים — מתעדכן ב\"רענן שורות\" (refreshInsuranceEventsRows)" },
+    { col: 22, name: "Validation_Status", zone: "טכני", writers: ["S19"], readers: [], values: "עבר בדיקות|ממתין ל-Claude|מאומת", notes: "סטטוס אימות" },
+    { col: 23, name: "Extraction_Status", zone: "טכני", writers: [], readers: [], values: "ריק", notes: "שמור לעתיד — אין עדיין גליונות יעד" },
+    { col: 24, name: "Duplicate_Flag", zone: "טכני", writers: [], readers: [], values: "כפול מאושר — שורה X", notes: "סימון חזרה בין מסמכים — שלב 3 של #197" },
+    { col: 25, name: "Duplicate_Target_Ref", zone: "טכני", writers: [], readers: [], values: "מספר שורה", notes: "שורת העוגן של החזרה — שלב 3 של #197" },
+    { col: 26, name: "File_ID", zone: "טכני", writers: ["S19"], readers: ["VIEWENGINE"], values: "Drive ID", notes: "מזהה המסמך — זהה ל-File_ID בניהול_מיילים" },
+    { col: 27, name: "Source_Citation", zone: "תוכן", writers: ["S19"], readers: [], values: "טקסט חופשי", notes: "ציטוט מהמסמך" }
+  ],
+  // [Task #197] סעיפי הכיסוי מהפוליסות — מקור לבדיקה, לא אירועים. נקראים מהמסמך ע"י Claude ונכתבים בתוכנית זמנית
+  "כיסויי_פוליסה": [
+    { col: 1, name: "Coverage_Code", zone: "כיסוי", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט", notes: "קוד הכיסוי: פוליסה + פרק + סעיף (למשל HB-6-13)" },
+    { col: 2, name: "Coverage_Name", zone: "כיסוי", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט חופשי", notes: "שם הכיסוי" },
+    { col: 3, name: "Service_Type", zone: "כיסוי", writers: ["CLAUDE"], readers: ["S19"], values: "התייעצות|הדמיה ומעבדה|ניתוח|אשפוז|השתלה|תרופה|טיפול אונקולוגי|פיזיותרפיה ושיקום|החלמה וסיעוד|הסעה|שיניים|הריון ופוריות|ביקור רופא|אי כושר|כללי|אחר", notes: "סוג השירות — לפיו מנוע ההמלצות מתאים אירוע רפואי לכיסוי" },
+    { col: 4, name: "Reimbursement_Pct", zone: "החזר", writers: ["CLAUDE"], readers: ["S19"], values: "אחוז", notes: "אחוז ההחזר" },
+    { col: 5, name: "Benefit_Kind", zone: "החזר", writers: ["CLAUDE"], readers: ["S19"], values: "שיפוי|פיצוי|שירות", notes: "שיפוי = החזר הוצאה; פיצוי = סכום קבוע, גם בלי קבלה" },
+    { col: 6, name: "Max_Amount", zone: "החזר", writers: ["CLAUDE"], readers: ["S19"], values: "מספר", notes: "תקרת ההחזר לפי המהדורה — צמודה למדד, הסכום היום עשוי להיות גבוה יותר" },
+    { col: 7, name: "Max_Unit", zone: "החזר", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט חופשי", notes: "היחידה של התקרה: להתייעצות, ליום, לחודש, לתקופה" },
+    { col: 8, name: "Deductible", zone: "החזר", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט חופשי", notes: "השתתפות עצמית" },
+    { col: 9, name: "Preapproval", zone: "תנאים", writers: ["CLAUDE"], readers: ["S19"], values: "כן|לא|לא צוין", notes: "האם נדרש אישור מראש" },
+    { col: 10, name: "Claim_Order", zone: "תנאים", writers: ["CLAUDE"], readers: ["S19"], values: "מהשקל הראשון|אחרי השב״ן|אחרי סל הבריאות|לא צוין", notes: "סדר התביעה מול כללית מושלם ומבטחים אחרים" },
+    { col: 11, name: "Waiting_Period", zone: "תנאים", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט חופשי", notes: "תקופת אכשרה או המתנה" },
+    { col: 12, name: "Conditions", zone: "תנאים", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט חופשי", notes: "תנאים, הגבלות וחריגים" },
+    { col: 13, name: "Offset_Rule", zone: "תנאים", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט חופשי", notes: "כלל הקיזוז מול מבטחים אחרים" },
+    { col: 14, name: "Service_Codes", zone: "תנאים", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט", notes: "קודי שירות שמודפסים בפוליסה" },
+    { col: 15, name: "Insurer", zone: "פוליסה", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט חופשי", notes: "המבטח" },
+    { col: 16, name: "Payer_Type", zone: "פוליסה", writers: ["CLAUDE"], readers: ["S19"], values: "שב״ן|קבוצתי|פרטי|ציבורי", notes: "סוג המבטח" },
+    { col: 17, name: "Policy_Name", zone: "פוליסה", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט חופשי", notes: "שם הפוליסה" },
+    { col: 18, name: "Policy_Number", zone: "פוליסה", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט", notes: "מספר הפוליסה, אם ידוע" },
+    { col: 19, name: "Insurance_Branch", zone: "פוליסה", writers: ["CLAUDE"], readers: ["S19"], values: "בריאות|שיניים|סיעוד|חיים|רכב|דירה|ביטוח לאומי|אחר", notes: "ענף הביטוח" },
+    { col: 20, name: "Chapter", zone: "פוליסה", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט", notes: "פרק בפוליסה" },
+    { col: 21, name: "Clause", zone: "פוליסה", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט", notes: "סעיף בפוליסה" },
+    { col: 22, name: "Edition", zone: "פוליסה", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט", notes: "מהדורת החוברת (למשל ינואר 2016)" },
+    { col: 23, name: "Valid_From", zone: "פוליסה", writers: ["CLAUDE"], readers: ["S19"], values: "תאריך DD/MM/YYYY", notes: "תחילת תקופת הביטוח" },
+    { col: 24, name: "Valid_To", zone: "פוליסה", writers: ["CLAUDE"], readers: ["S19"], values: "תאריך DD/MM/YYYY", notes: "סוף תקופת הביטוח" },
+    { col: 25, name: "Validation_Status", zone: "טכני", writers: ["CLAUDE"], readers: ["S19"], values: "עבר בדיקות|ממתין ל-Claude|מאומת", notes: "סטטוס אימות" },
+    { col: 26, name: "File_ID", zone: "טכני", writers: ["CLAUDE"], readers: ["S19"], values: "Drive ID", notes: "מזהה מסמך הפוליסה — זהה ל-File_ID בניהול_מיילים" },
+    { col: 27, name: "Source_Citation", zone: "תוכן", writers: ["CLAUDE"], readers: ["S19"], values: "טקסט חופשי", notes: "ציטוט מהפוליסה" }
   ],
   // [Task 184] גליון יעד — תרופות קבועות שחולצו ע"י S09 (כותרות אנגלית)
 
