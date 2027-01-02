@@ -1,7 +1,7 @@
 /**
  * MedicalPilot — S09_ExtractMedical.gs
  * @file    S09_ExtractMedical.gs
- * @version 2.5.0 | @updated 23/12/2026 21:30 | @service S09
+ * @version 2.6.0 | @updated 02/01/2027 20:45 | @service S09
  * @git https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S09_ExtractMedical.gs
  * @description חילוץ אירועים רפואיים ממסמך מאושר ליומן_אירועים_רפואי — שורה לכל נושא / ממצא נבדל, כולל
  *          Routing_Category מתוך Enum סגור של 7 ערכים. הפענוח לגליונות היעד — ב-S13, לא כאן.
@@ -11,6 +11,7 @@
  *          "עבר בדיקות" או "ממתין ל-Claude: סיבות". מסמך שחולץ בלי השלמה, ועוד לא עבר ל-S13 — מושלם באותו
  *          אייקון; השורות הקיימות לא משתנות, רק מתווספות שורות חסרות.
  *          מסלול ישן (_s09_*): שורה "מאושר" בלי תעודת זהות של השערים — שורה בודדת בלבד; האצווה הישנה — קוד מת.
+ *          מסמך ביטוחי או חשבונאי שסווג (_s19_isClaimRow) — שורה בודדת מועברת ל-S19_Insurance.gs; לא באצווה.
  *          דוגמאות למידה (few-shot) מגליון דוגמאות_למידה_S10, מקובצות לפי Source_File_ID. נחלצים גם מחלות
  *          רקע (Event_Type="מחלת רקע") והיסטוריה ורקע — היסטוריה משפחתית (קרובי דם בלבד), אורח חיים, חיסון,
  *          מכשור ושתלים — כשורת "מצב רפואי" נפרדת לכל נושא (בסיס ל-A9 ב-S13); רק מידע על המטופל עצמו.
@@ -21,7 +22,8 @@
  *          כתיבה: יומן_אירועים_רפואי — שורות חדשות בלבד; ניהול_מיילים — עמודות M, S, T (סטטוס, קוד ופירוט
  *          שגיאה / חוסרים) ו-Z (שדה extract בתעודת הזהות: טוקנים, מספר שורות, complete, byTopic).
  *          תלויות: GEMINI_API_KEY (S09_GEMINI_MODEL), Drive API, COLUMN_MAP.gs, S06 / S07 (טקסט המתאם),
- *          S08_Validate.gs (_s08_gateIdentity, _s08_eventCounts), S10_Validate.gs (_s10_jgate*).
+ *          S08_Validate.gs (_s08_gateIdentity, _s08_eventCounts), S10_Validate.gs (_s10_jgate*),
+ *          S19_Insurance.gs (_s19_isClaimRow, _s19_processRow).
  * @callers runS09ViewIcon (ViewEngine.gs — אייקון "S09 חילוץ ליומן" בעמודה Q בניהול_מיילים; שורות 1-4 = אצווה)
  * @functions runS09 | _s09_processSingleRow | _s09_processBatch | _s09_checkRow |
  *          _s09_processRow | _s09_fetchFewShotExamples | _s09_buildFewShotBlock |
@@ -32,7 +34,7 @@
  *          _s09n_buildEventsPrompt | _s09n_buildCompletionBlock | _s09n_buildCodedPrompt | _s09n_extractEvents |
  *          _s09n_callGemini | _s09n_cleanIdentity | _s09n_normalizeDate | _s09n_writeIdentity |
  *          _s09n_findDuplicate | _s09n_dupNumbers | _s09n_checkEvent | _s09n_writeEvents
- * @changes [v2.5.0] Task #293 — השלמה לפי נושאים, חידוד כללי החילוץ, צמצום ספקות שווא
+ * @changes [v2.6.0] Task #197 — מסמך תביעה או קבלה מועבר למסלול הביטוח (S19)
  */
 // ══════════════════════════════════════════════════════════════════
 // קבועים
@@ -81,6 +83,11 @@ function runS09() {
 // ══════════════════════════════════════════════════════════════════
 
 function _s09_processSingleRow(ss, sheet, row) {
+  // [Task #197] מסמך ביטוחי או חשבונאי שכבר סווג → יומן_אירועים_ביטוחי (S19_Insurance.gs)
+  if (_s19_isClaimRow(sheet, row)) {
+    SpreadsheetApp.getUi().alert(_s19_processRow(ss, sheet, row).msg);
+    return;
+  }
   // [Task #293] שורה שעברה את כל השערים (M="מאושר" ו-gate בתעודת הזהות, Z) → המסלול החדש.
   // כל שורה אחרת → המסלול הישן, ללא שינוי. האצווה (_s09_processBatch) נשארת במסלול הישן בלבד.
   if (_s09n_isNewPath(sheet, row)) {
