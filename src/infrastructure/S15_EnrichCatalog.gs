@@ -1,6 +1,6 @@
 /**
  * @file        S15_EnrichCatalog.gs
- * @version     1.12.0 | @updated 30/12/2026 21:10 | @service S15
+ * @version     1.13.0 | @updated 02/01/2027 20:17 | @service S15
  * @git         https://api.github.com/repos/cohenamos07/MedicalPilot/contents/src/infrastructure/S15_EnrichCatalog.gs
  * @description שירות העשרת קטלוגים ואימותם — מנוע כללי לפי תחום (S15_DOMAINS), תחום עם handler מקבל
  *              פרומפט ופענוח משלו (_s15_getHandler). לכל גליון יעד: סורק שורות שעמודת הסטטוס שלהן ריקה,
@@ -12,6 +12,8 @@
  *                קריאות Gemini במנות של 40 (S15_MED_BATCH_SIZE); חיפוש בקטלוג גם לפי חומר פעיל; בקוד — ריכוז אינו
  *                מנה, ותדירות שבועית. נטילה לסירוגין או מרווח שאין לו עמודה — השורה נשארת "הוצע".
  *              הנחיות_רפואיות_ומשימות — בלוק BX-CB, INS00-INS09, רשימה סגורה (לעולם לא קוד חדש) → "מאומת".
+ *                שורת תביעת ביטוח (INS10 / סוג "תביעת ביטוח", _s15_isInsuranceRow) אינה הנחיה רפואית: לא נשלחת
+ *                להעשרה, INS10 לא מוצע להנחיה רפואית, ובחלון האימות קוד היעד שלה הוא קוד כיסוי מכיסויי_פוליסה.
  *              בדיקות_דם — בלוק BG-BL, מפתח LOINC (קטלוג פתוח); פאנל מרשימה סגורה BS-BW (ברירת מחדל PNL-L00).
  *              בדיקות_גנטיות — בלוק BM-BR, מפתח GTR-nnn (קוד פנימי; תכונה חדשה — הקוד הפנוי הבא, אותו שם
  *                מנורמל — קוד אחד); פאנל PNL-G (ברירת מחדל PNL-G00); גן שאינו בבלוק CC-CH — הצעה ממתינה.
@@ -31,6 +33,7 @@
  *              מיפוי_קודים — קריאה: BA-BF, BX-CB, J-N (התמחויות, S15_SPECIALTY_FIRST_COL), BG-BL, BS-BW
  *              (S15_LAB_PANEL_FIRST_COL), BM-BR, CC-CH (S15_GEN_GENE_FIRST_COL); כתיבה באישור בלבד: שורה חדשה
  *              או עדכון Raw_Value ב-BA-BF, BG-BL, BM-BR, CC-CH. הקוד מאתר את הבלוקים לפי מספרי עמודה קבועים.
+ *              כיסויי_פוליסה — קריאה בלבד: קודי הכיסוי ושמותיהם, לחלון האימות של שורת ביטוח.
  *              Script Properties: S15_PENDING_CATALOG (הצעות קטלוג, JSON), S16_CURRENT_PAYLOAD (S16_PROP_KEY).
  *              תלויות: SHEET_CONFIG (COLUMN_MAP.gs), CODE_MAP_SHEET_NAME (ViewEngine.gs), S13_BODY_SYSTEMS
  *              (S13_ExtractMedical.gs, עם בדיקת typeof), S16_PROP_KEY (S16_ValidateMedicalStatus.gs, עם בדיקת
@@ -63,8 +66,9 @@
  *              _s15_genGeneDomain | _s15_genShowValidation | _s15_genReadOptions |
  *              _s15_genBuildValidationPayload | s15_genLoadRowByNumber |
  *              _s15_genWriteTraitCatalog | _s15_genWriteGene | _s15_genCleanupPending |
- *              s15_genApprove
- * @changes     [v1.12.0] Task #222 — רישום צריכת הטוקנים לפי מסמך
+ *              s15_genApprove |
+ *              _s15_isInsuranceRow | _s15_coverageOptions
+ * @changes     [v1.13.0] Task #197 — הפרדת שורות תביעת ביטוח מהנחיות רפואיות
  */
 
 // ══════════════════════════════════════════════════════════════════
@@ -400,6 +404,9 @@ function _s15_collectPendingRows(sheet, domain) {
     const name   = String(r[domain.nameCol - 1] || "").trim();
     const status = String(r[domain.statusCol - 1] || "").trim();
     if (!name || status) return;
+    // [Task #197] שורת תביעת ביטוח אינה הנחיה רפואית — לא נשלחת להעשרה
+    if (domain.handler === "instructions" &&
+        _s15_isInsuranceRow(r[domain.firstTargetCol - 1], r[domain.contextCols.taskType - 1])) return;
     const ctx = {};
     Object.keys(domain.contextCols).forEach(function(k) {
       ctx[k] = String(r[domain.contextCols[k] - 1] || "").trim();
@@ -1140,6 +1147,10 @@ function _s15_formatDate(value) {
 
 const S15_INSTR_KINDS          = ["מתמשכת", "משימה"];
 const S15_INSTR_DEFAULT_CODE   = "INS00";
+// [Task #197] שורת המלצה לתביעת ביטוח בגליון ההנחיות — מזוהה לפי הקוד (J) או לפי הסוג (D)
+const S15_INSURANCE_CODE       = "INS10";
+const S15_INSURANCE_TYPE       = "תביעת ביטוח";
+const S15_COVERAGE_SHEET       = "כיסויי_פוליסה";
 const S15_SPECIALTY_FIRST_COL  = 10; // J = Specialty_Code בבלוק מקצוע_רפואי במיפוי_קודים
 const S15_SPECIALTY_WIDTH      = 5;  // J-N: Code | Normalized_Value | Description | Raw_Value | Icon_Link
 
@@ -1153,6 +1164,38 @@ function _s15_getHandler(domain) {
   if (domain && domain.handler === "genetics")     return _s15_genHandler(); // [Task #264]
   return null;
 }
+// ══════════════════════════════════════════════════════════════════
+// [Task #197] האם השורה היא המלצה לתביעת ביטוח ולא הנחיה רפואית. די באחד
+// משני הסימנים, כדי ששורה שאחד התאים בה השתנה לא תוצג לצוות רפואי.
+// משמש גם את S17_InfographicApp.gs.
+// ══════════════════════════════════════════════════════════════════
+
+function _s15_isInsuranceRow(code, taskType) {
+  return String(code || "").trim().toUpperCase() === S15_INSURANCE_CODE ||
+         String(taskType || "").trim() === S15_INSURANCE_TYPE;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// [Task #197] קודי הכיסוי ושמותיהם מגליון כיסויי_פוליסה — קריאה בלבד.
+// עמודות לפי שם הכותרת; גליון או עמודה חסרים — רשימה ריקה.
+// ══════════════════════════════════════════════════════════════════
+
+function _s15_coverageOptions(ss) {
+  const sheet = ss.getSheetByName(S15_COVERAGE_SHEET);
+  const cfg   = SHEET_CONFIG[S15_COVERAGE_SHEET];
+  if (!sheet || !cfg || sheet.getLastRow() < cfg.FIRST_DATA_ROW) return [];
+  const width   = sheet.getLastColumn();
+  const headers = sheet.getRange(cfg.HEADER_ROW, 1, 1, width).getValues()[0];
+  const codeCol = headers.indexOf("Coverage_Code");
+  const nameCol = headers.indexOf("Coverage_Name");
+  if (codeCol === -1 || nameCol === -1) return [];
+  return sheet.getRange(cfg.FIRST_DATA_ROW, 1, sheet.getLastRow() - cfg.FIRST_DATA_ROW + 1, width).getValues()
+    .filter(function(r) { return String(r[codeCol] || "").trim(); })
+    .map(function(r) {
+      return { code: String(r[codeCol]).trim().toUpperCase(), name: String(r[nameCol] || "").trim() };
+    });
+}
+
 // ══════════════════════════════════════════════════════════════════
 // מטפל ההנחיות — מחזיק את הרשימות הסגורות שנקראו לבניית הפרומפט,
 // כדי שהפענוח יבדוק מולן בדיוק את אותם קודים.
@@ -1182,6 +1225,7 @@ function _s15_instrBuildPrompt(ss, domain, pending, catalog, state) {
 
   let typesList = "";
   catalog.forEach(function(entry) {
+    if (entry.code === S15_INSURANCE_CODE) return; // [Task #197] לא מוצע להנחיה רפואית
     const m = entry.desc.match(/ברירת מחדל:\s*(מתמשכת|משימה)/);
     state.codes[entry.code] = { name: entry.name, defaultKind: m ? m[1] : "" };
     typesList += "\n  " + entry.code + " = " + entry.name + " — " + entry.desc +
@@ -1316,13 +1360,20 @@ function _s15_instrShowValidation(ss, sheet, ui) {
 // ══════════════════════════════════════════════════════════════════
 // רשימות הבחירה בחלון — סוגי הנחיות (רשימה סגורה) וקודי יעד מהקטלוג
 // (התמחויות ותרופות). קריאה בלבד ממיפוי_קודים.
+// [Task #197] שורת ביטוח — רק INS10 וקודי כיסוי; הנחיה רפואית — כל השאר, בלי INS10.
 // ══════════════════════════════════════════════════════════════════
 
-function _s15_instrReadOptions(ss) {
-  const typeOptions = _s15_readCatalog(ss, _s15_getDomain(S15_INSTR_SHEET)).map(function(e) {
+function _s15_instrReadOptions(ss, isInsurance) {
+  const typeOptions = _s15_readCatalog(ss, _s15_getDomain(S15_INSTR_SHEET)).filter(function(e) {
+    return (e.code === S15_INSURANCE_CODE) === !!isInsurance;
+  }).map(function(e) {
     const m = e.desc.match(/ברירת מחדל:\s*(מתמשכת|משימה)/);
     return { code: e.code, name: e.name, desc: e.desc, defaultKind: m ? m[1] : "" };
   });
+
+  if (isInsurance) {
+    return { typeOptions: typeOptions, targetGroups: [{ label: "כיסויי ביטוח", options: _s15_coverageOptions(ss) }] };
+  }
 
   const specialties = _s15_readCatalog(ss, { catalogFirstCol: S15_SPECIALTY_FIRST_COL, catalogWidth: S15_SPECIALTY_WIDTH });
   const medDomain   = _s15_getDomain(S15_VALIDATION_SHEET);
@@ -1354,7 +1405,7 @@ function _s15_instrBuildValidationPayload(ss, sheet, row) {
   const text = str(get(C.text));
   if (!text) return null;
 
-  const options = _s15_instrReadOptions(ss);
+  const options = _s15_instrReadOptions(ss, _s15_isInsuranceRow(get(C.code), get(C.rawType)));
 
   const bodySystemOptions = [];
   if (typeof S13_BODY_SYSTEMS !== "undefined") {
@@ -1452,7 +1503,8 @@ function s15_instrApprove(row, v) {
     const text = String(sheet.getRange(row, C.text).getValue() || "").trim();
     if (!text) return { success: false, msg: "❌ שורה " + row + " ריקה" };
 
-    const options = _s15_instrReadOptions(ss);
+    const isInsurance = _s15_isInsuranceRow(sheet.getRange(row, C.code).getValue(), sheet.getRange(row, C.rawType).getValue());
+    const options = _s15_instrReadOptions(ss, isInsurance);
 
     const code = String(v.code || "").toUpperCase().replace(/\s/g, "");
     if (!options.typeOptions.some(function(o) { return o.code === code; })) {
